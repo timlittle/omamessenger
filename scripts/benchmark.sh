@@ -18,7 +18,10 @@ settle="${BENCH_SETTLE:-20}"
 samples="${BENCH_SAMPLES:-3}"
 interval="${BENCH_INTERVAL:-10}"
 ticks="$(getconf CLK_TCK)"
-work="$(mktemp -d)"
+# Scratch on disk under build/, never the RAM-backed /tmp.
+scratch_root="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)/build/benchmark-tmp"
+mkdir -p "$scratch_root"
+work="$(mktemp -d -p "$scratch_root")"
 trap 'rm -rf "$work"' EXIT
 
 # status_kb prints a /proc/<pid>/status field in kB, or 0 when absent.
