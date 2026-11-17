@@ -1,5 +1,5 @@
 // Tests for scripts/run-benchmark.sh. Every external command it touches
-// (omarchy-restart-shell, omarchy-shell, pgrep, Telegram, chromium,
+// (omarchy-restart-shell, omarchy-shell, pgrep, Telegram, signal-desktop, chromium,
 // omarchy-launch-webapp, sleep and the sampler) is a stub on PATH or an
 // overridden path, so this never restarts the real shell, opens a real
 // app, or writes the real docs/BENCHMARK.md.
@@ -105,6 +105,13 @@ echo "$$" > "$TELEGRAM_PID_FILE"
 exec "$REAL_SLEEP" 300
 `);
 
+  // Simulates Signal Desktop, so a test never starts the real one.
+  writeStub(path.join(bin, 'signal-desktop'), `#!/bin/sh
+echo "signal-desktop $*" >> "$CALL_LOG"
+echo "$$" > "$SIGNAL_PID_FILE"
+exec "$REAL_SLEEP" 300
+`);
+
   // Simulates Chromium spawning two child processes (a renderer and a
   // GPU process, say) under its own pid.
   writeStub(path.join(bin, 'chromium'), `#!/bin/sh
@@ -140,6 +147,7 @@ for arg in "$@"; do
       else echo "| shell | 120.0 | 60.0 | 1.50 | 3.0 |"; fi ;;
     helper) echo "| helper | 10.0 | 5.0 | 0.10 | 0.5 |" ;;
     telegram) echo "| telegram | 200.0 | 150.0 | 2.00 | 4.0 |" ;;
+    signal) echo "| signal | 250.0 | 180.0 | 2.50 | 4.5 |" ;;
     whatsapp) echo "| whatsapp | 300.0 | 250.0 | 3.00 | 5.0 |" ;;
   esac
 done
@@ -156,6 +164,8 @@ done
     BENCH_OUTPUT: path.join(root, 'BENCHMARK.md'),
     REAL_SLEEP: realSleep,
     TELEGRAM_PID_FILE: path.join(root, 'telegram.pid'),
+    SIGNAL_PID_FILE: path.join(root, 'signal.pid'),
+    SIGNAL: path.join(bin, 'signal-desktop'),
     CHROMIUM_PID_FILE: path.join(root, 'chromium.pid'),
     ...extra,
   });
@@ -194,11 +204,13 @@ test('runs the full benchmark and writes docs/BENCHMARK.md', (t) => {
   assert.ok(calls.some((l) => /^omarchy-shell -q shell hide io\.github\.omamessenger/.test(l)));
   assert.ok(calls.some((l) => /^omarchy-shell shell summon io\.github\.omamessenger \{\}/.test(l)));
   assert.ok(calls.some((l) => /^Telegram/.test(l)));
+  assert.ok(calls.some((l) => /^signal-desktop/.test(l)));
   assert.ok(calls.some((l) => /^chromium/.test(l)));
-  assert.equal(calls.filter((l) => l.startsWith('sampler')).length, 4);
+  assert.equal(calls.filter((l) => l.startsWith('sampler')).length, 5);
 
   // Everything this run started is gone once it finishes.
   assert.equal(s.alive(s.readPid(path.join(s.root, 'telegram.pid'))), false);
+  assert.equal(s.alive(s.readPid(path.join(s.root, 'signal.pid'))), false);
   assert.equal(s.alive(s.readPid(path.join(s.root, 'chromium.pid'))), false);
 
   const report = fs.readFileSync(s.outFile, 'utf8');
@@ -215,7 +227,28 @@ test('runs the full benchmark and writes docs/BENCHMARK.md', (t) => {
   assert.match(report, /\| OmaMessenger helper \| 10\.0 \| 5\.0 \| 0\.10 \| 0\.5 \|/);
   assert.match(report, /\| OmaMessenger total \(window plus helper\) \| 30\.0 \| 15\.0 \| 0\.60 \| 1\.5 \|/);
   assert.match(report, /\| Telegram Desktop \| 200\.0 \| 150\.0 \| 2\.00 \| 4\.0 \|/);
+  assert.match(report, /\| Signal Desktop \| 250\.0 \| 180\.0 \| 2\.50 \| 4\.5 \|/);
   assert.match(report, /\| WhatsApp Web \| 300\.0 \| 250\.0 \| 3\.00 \| 5\.0 \|/);
+});
+
+test('skips Signal Desktop with a note when it is not installed', (t) => {
+  const s = sandbox(t);
+  const result = s.run({ SIGNAL: 'oma-benchmark-test-no-such-signal' });
+  assert.equal(result.status, 0, result.stderr);
+
+  const report = fs.readFileSync(s.outFile, 'utf8');
+  assert.doesNotMatch(report, /\| Signal Desktop \|/);
+  assert.match(report, /Signal Desktop .*not installed; skipped/);
+});
+
+test('refuses to start when Signal Desktop is already running', (t) => {
+  const s = sandbox(t);
+  s.seedFixture('x_signal-desktop', '424245');
+  const result = s.run();
+
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Signal Desktop/);
+  assert.equal(fs.readFileSync(s.callLog, 'utf8'), '');
 });
 
 test('measures WhatsApp Web in the default profile when BENCH_WHATSAPP_PROFILE=1', (t) => {
