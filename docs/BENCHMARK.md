@@ -1,13 +1,15 @@
 # OmaMessenger benchmark
 
-Memory and CPU use of OmaMessenger next to Telegram Desktop and WhatsApp
-Web, measured on this machine. Rerun it with:
+Memory and CPU use of OmaMessenger next to Telegram Desktop, Signal
+Desktop and WhatsApp Web, measured on this machine. Rerun it with:
 
     make benchmark
 
 Close Chromium and any other heavy application first: the script refuses
 to start otherwise, since it also restarts omarchy-shell and opens
-Telegram Desktop and a Chromium window of its own.
+Telegram Desktop, Signal Desktop and a Chromium window of its own. A
+Signal Desktop already running is never touched; the script refuses to
+start instead of reusing or killing it.
 
 Method: scripts/run-benchmark.sh drives scripts/benchmark.sh, which reads
 /proc/<pid>/status and /proc/<pid>/stat after a settle period and reports

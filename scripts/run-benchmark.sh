@@ -2,33 +2,44 @@
 # Runs the full OmaMessenger benchmark against the user's real desktop and
 # writes the result to docs/BENCHMARK.md. Called by `make benchmark`; not
 # part of `make check`, since it restarts omarchy-shell and launches
-# Telegram Desktop and Chromium, so a human runs it on purpose, never CI
-# or an agent.
+# Telegram Desktop, Signal Desktop and Chromium, so a human runs it on
+# purpose, never CI or an agent.
 #
 # It uses scripts/benchmark.sh to sample the shell and the OmaMessenger
-# helper with the window closed and open, Telegram Desktop, and WhatsApp
-# Web in a disposable Chromium profile (or the user's own default profile,
-# with BENCH_WHATSAPP_PROFILE=1). Settle time, sample count and the
-# interval between samples come from scripts/benchmark.sh's own
-# BENCH_SETTLE, BENCH_SAMPLES and BENCH_INTERVAL.
+# helper with the window closed and open, Telegram Desktop, Signal
+# Desktop, and WhatsApp Web in a disposable Chromium profile (or the
+# user's own default profile, with BENCH_WHATSAPP_PROFILE=1). Settle
+# time, sample count and the interval between samples come from
+# scripts/benchmark.sh's own BENCH_SETTLE, BENCH_SAMPLES and
+# BENCH_INTERVAL.
 #
 # On any failure it stops only what this run started (Telegram Desktop,
-# its own Chromium instance, its temporary profile directory) and leaves
-# omarchy-shell running, never restarting on top of a failure.
+# Signal Desktop, its own Chromium instance, its temporary profile
+# directory) and leaves omarchy-shell running, never restarting on top of
+# a failure.
 set -Eeuo pipefail
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 plugin_id=io.github.omamessenger
 plugin_dir="${HOME}/.config/omarchy/plugins/${plugin_id}"
 telegram_bin="${TELEGRAM:-Telegram}"
+signal_bin="${SIGNAL:-signal-desktop}"
 chromium_bin="${CHROMIUM:-chromium}"
 sampler="${BENCH_SAMPLER:-$repo_root/scripts/benchmark.sh}"
 settle="${BENCH_SETTLE:-20}"
 samples="${BENCH_SAMPLES:-3}"
 interval="${BENCH_INTERVAL:-10}"
 out_file="${BENCH_OUTPUT:-$repo_root/docs/BENCHMARK.md}"
+# Scratch for the disposable Chromium profile; build/ rather than /tmp,
+# since /tmp is RAM-backed and this script's output must not leak into it.
+tmp_root="$repo_root/build/benchmark-tmp"
+mkdir -p "$tmp_root"
 
 telegram_pid=""
+signal_pids=""
+signal_launch_pid=""
+signal_available=1
+signal_note=""
 whatsapp_pids=""
 whatsapp_launch_pid=""
 whatsapp_dir=""
@@ -72,6 +83,23 @@ stop_telegram() {
     telegram_pid=""
 }
 
+# stop_signal terminates every pid sample_signal found (Electron spawns
+# several processes under the launched one), waits for the one it
+# backgrounded directly, and clears both so a second call is a no-op.
+stop_signal() {
+    if [ -z "$signal_pids" ]; then
+        return 0
+    fi
+    IFS=',' read -r -a pids <<< "$signal_pids"
+    kill -TERM "${pids[@]}" 2>/dev/null || true
+    if [ -n "$signal_launch_pid" ]; then
+        wait "$signal_launch_pid" 2>/dev/null || true
+        signal_launch_pid=""
+    fi
+    wait_gone "${pids[@]}"
+    signal_pids=""
+}
+
 # stop_whatsapp terminates every pid sample_whatsapp found, waits for the
 # one it backgrounded directly (the disposable Chromium instance; the
 # default-profile instance is not this script's child), removes the
@@ -102,6 +130,10 @@ cleanup() {
     if [ -n "$whatsapp_pids" ] || [ -n "$whatsapp_dir" ]; then
         log "Cleaning up: stopping the benchmark's Chromium instance"
         stop_whatsapp
+    fi
+    if [ -n "$signal_pids" ]; then
+        log "Cleaning up: stopping Signal Desktop"
+        stop_signal
     fi
     if [ -n "$telegram_pid" ]; then
         log "Cleaning up: stopping Telegram Desktop"
@@ -178,10 +210,15 @@ preflight() {
             heavy="${heavy}  - $app\n"
         fi
     done
-    # A second Telegram Desktop hands over to the running one and exits,
-    # leaving nothing of this run's own to measure.
+    # A second Telegram Desktop or Signal Desktop hands over to the
+    # running one and exits, leaving nothing of this run's own to
+    # measure; a Signal Desktop the user already had running must never
+    # be killed by this script, so refuse to start rather than reuse it.
     if pgrep -x "$(basename "$telegram_bin")" >/dev/null 2>&1; then
         heavy="${heavy}  - Telegram Desktop ($(basename "$telegram_bin"))\n"
+    fi
+    if pgrep -x "$(basename "$signal_bin")" >/dev/null 2>&1; then
+        heavy="${heavy}  - Signal Desktop ($(basename "$signal_bin"))\n"
     fi
     if [ -n "$heavy" ]; then
         printf 'run-benchmark: close these first, then run again:\n' >&2
@@ -200,6 +237,13 @@ preflight() {
     if ! command -v "$chromium_bin" >/dev/null 2>&1; then
         printf 'run-benchmark: Chromium (%s) is not installed\n' "$chromium_bin" >&2
         exit 1
+    fi
+    # Signal Desktop is optional: skip it cleanly, with a note in the
+    # report, rather than failing the whole run over it.
+    if ! command -v "$signal_bin" >/dev/null 2>&1; then
+        signal_available=0
+        signal_note="Signal Desktop ($signal_bin) is not installed; skipped"
+        log "Signal Desktop ($signal_bin) is not installed; skipping that row"
     fi
 }
 
@@ -255,6 +299,29 @@ sample_telegram() {
     stop_telegram
 }
 
+# sample_signal launches Signal Desktop, samples its whole process tree
+# (Electron spawns several processes: a main one, a GPU process, a
+# renderer, ...) the same way sample_whatsapp finds Chromium's, into
+# signal_table, then closes it gracefully. A no-op, leaving signal_table
+# empty, when the binary is absent.
+sample_signal() {
+    if [ "$signal_available" -eq 0 ]; then
+        signal_table=""
+        return 0
+    fi
+    log "Launching Signal Desktop"
+    "$signal_bin" >/dev/null 2>&1 &
+    signal_launch_pid=$!
+    sleep "$settle"
+    signal_pids=$(process_tree "$signal_launch_pid")
+    log "Sampling Signal Desktop"
+    signal_table=$("$sampler" "signal=$signal_pids")
+
+    log "Closing Signal Desktop"
+    stop_signal
+    signal_note="measured"
+}
+
 # sample_whatsapp opens WhatsApp Web, logged out in a disposable Chromium
 # profile unless BENCH_WHATSAPP_PROFILE=1 asks for the user's own default
 # profile, samples the whole Chromium process tree into whatsapp_table
@@ -268,7 +335,7 @@ sample_whatsapp() {
         whatsapp_note="your logged-in default profile (BENCH_WHATSAPP_PROFILE=1)"
     else
         log "Launching a disposable Chromium instance for WhatsApp Web (signed out)"
-        whatsapp_dir=$(mktemp -d)
+        whatsapp_dir=$(mktemp -d -p "$tmp_root")
         "$chromium_bin" "--user-data-dir=$whatsapp_dir" --no-first-run --app=https://web.whatsapp.com/ >/dev/null 2>&1 &
         whatsapp_launch_pid=$!
         sleep "$settle"
@@ -319,9 +386,11 @@ report_row() {
     printf '| %s | %s | %s | %s | %s |\n' "$1" "$2" "$3" "$4" "$5"
 }
 
-# generate_report combines the four captured tables into docs/BENCHMARK.md
+# generate_report combines the captured tables into docs/BENCHMARK.md
 # (closed/open shell, the window's own cost, the helper, OmaMessenger's
-# total, Telegram Desktop and WhatsApp Web) and prints it.
+# total, Telegram Desktop, Signal Desktop and WhatsApp Web) and prints
+# it. Signal Desktop's row is left out, with a note instead, when the
+# binary was absent.
 generate_report() {
     rss_closed=$(cell "$closed_table" shell 3); own_closed=$(cell "$closed_table" shell 4)
     cpu_closed=$(cell "$closed_table" shell 5); ctx_closed=$(cell "$closed_table" shell 6)
@@ -344,18 +413,25 @@ generate_report() {
     rss_wa=$(cell "$whatsapp_table" whatsapp 3); own_wa=$(cell "$whatsapp_table" whatsapp 4)
     cpu_wa=$(cell "$whatsapp_table" whatsapp 5); ctx_wa=$(cell "$whatsapp_table" whatsapp 6)
 
+    if [ "$signal_available" -eq 1 ]; then
+        rss_sig=$(cell "$signal_table" signal 3); own_sig=$(cell "$signal_table" signal 4)
+        cpu_sig=$(cell "$signal_table" signal 5); ctx_sig=$(cell "$signal_table" signal 6)
+    fi
+
     {
         cat <<EOF
 # OmaMessenger benchmark
 
-Memory and CPU use of OmaMessenger next to Telegram Desktop and WhatsApp
-Web, measured on this machine. Rerun it with:
+Memory and CPU use of OmaMessenger next to Telegram Desktop, Signal
+Desktop and WhatsApp Web, measured on this machine. Rerun it with:
 
     make benchmark
 
 Close Chromium and any other heavy application first: the script refuses
 to start otherwise, since it also restarts omarchy-shell and opens
-Telegram Desktop and a Chromium window of its own.
+Telegram Desktop, Signal Desktop and a Chromium window of its own. A
+Signal Desktop already running is never touched; the script refuses to
+start instead of reusing or killing it.
 
 Method: scripts/run-benchmark.sh drives scripts/benchmark.sh, which reads
 /proc/<pid>/status and /proc/<pid>/stat after a settle period and reports
@@ -373,6 +449,7 @@ default scope only grants to its parent.
 - Qt: $(qt_version)
 - Samples: median of $samples, ${interval}s apart, after a ${settle}s settle
 - WhatsApp Web: $whatsapp_note
+- Signal Desktop: $signal_note
 
 | Process | RSS (MiB) | Own memory, RAM + swap (MiB) | CPU (%) | Context switches/s |
 | --- | ---: | ---: | ---: | ---: |
@@ -383,6 +460,9 @@ EOF
         report_row "OmaMessenger helper" "$rss_helper" "$own_helper" "$cpu_helper" "$ctx_helper"
         report_row "OmaMessenger total (window plus helper)" "$rss_total" "$own_total" "$cpu_total" "$ctx_total"
         report_row "Telegram Desktop" "$rss_tg" "$own_tg" "$cpu_tg" "$ctx_tg"
+        if [ "$signal_available" -eq 1 ]; then
+            report_row "Signal Desktop" "$rss_sig" "$own_sig" "$cpu_sig" "$ctx_sig"
+        fi
         report_row "WhatsApp Web" "$rss_wa" "$own_wa" "$cpu_wa" "$ctx_wa"
     } > "$out_file"
     cat "$out_file"
@@ -394,6 +474,7 @@ main() {
     sample_baseline
     sample_open
     sample_telegram
+    sample_signal
     sample_whatsapp
     generate_report
     log "Done. Results written to $out_file"

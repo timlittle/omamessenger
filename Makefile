@@ -343,7 +343,7 @@ ci: ## Run the GitHub Actions CI workflow locally in Docker (needs act)
 	done
 	@./scripts/check-leaks.sh
 
-benchmark: ## Measure OmaMessenger's memory and CPU use against Telegram Desktop and WhatsApp Web; writes docs/BENCHMARK.md (not part of make check: restarts omarchy-shell and opens real apps)
+benchmark: ## Measure OmaMessenger's memory and CPU use against Telegram Desktop, Signal Desktop and WhatsApp Web; writes docs/BENCHMARK.md (not part of make check: restarts omarchy-shell and opens real apps)
 	./scripts/run-benchmark.sh
 
 clean: ## Remove build output
