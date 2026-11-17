@@ -21,19 +21,21 @@ default scope only grants to its parent.
 
 ## Results
 
-- Date: 2026-10-08T20:39Z
+- Date: 2026-11-17T22:22Z
 - Kernel: 7.2.5-3-omarchy
 - Omarchy: 4.0.4-1
 - Qt: 6.11.2-3
 - Samples: median of 3, 10s apart, after a 20s settle
 - WhatsApp Web: signed out, in a disposable profile (set BENCH_WHATSAPP_PROFILE=1 to measure your logged-in profile instead)
+- Signal Desktop: measured
 
 | Process | RSS (MiB) | Own memory, RAM + swap (MiB) | CPU (%) | Context switches/s |
 | --- | ---: | ---: | ---: | ---: |
-| Shell, window closed | 427.3 | 265.7 | 0.00 | 10.9 |
-| Shell, window open | 500.6 | 320.1 | 0.10 | 17.1 |
-| OmaMessenger window (open minus closed) | 73.3 | 54.4 | 0.10 | 6.2 |
-| OmaMessenger helper | 49.3 | 26.3 | 0.00 | 0.0 |
-| OmaMessenger total (window plus helper) | 122.6 | 80.7 | 0.10 | 6.2 |
-| Telegram Desktop | 660.1 | 360.5 | 0.00 | 2.0 |
-| WhatsApp Web | 1287.1 | 411.3 | 1.30 | 31.8 |
+| Shell, window closed | 414.9 | 247.7 | 0.00 | 2.6 |
+| Shell, window open | 444.1 | 273.3 | 0.00 | 2.0 |
+| OmaMessenger window (open minus closed) | 29.2 | 25.6 | 0.00 | -0.6 |
+| OmaMessenger helper | 69.1 | 21.2 | 0.00 | 0.0 |
+| OmaMessenger total (window plus helper) | 98.3 | 46.8 | 0.00 | -0.6 |
+| Telegram Desktop | 659.0 | 360.6 | 0.10 | 1.7 |
+| Signal Desktop | 991.2 | 361.4 | 0.20 | 2.1 |
+| WhatsApp Web | 1320.8 | 450.3 | 1.40 | 31.0 |
