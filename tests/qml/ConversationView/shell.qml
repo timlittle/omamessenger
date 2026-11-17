@@ -6,8 +6,10 @@
 // into the composer, a delegate's reply signals relayed outward, j/k and
 // paging clamping at the real newest/oldest ends of the message list, and
 // the "phone offline" note showing only while historyUnavailable is set,
-// and a blocked conversation disabling the composer and reaching its own
-// blocked flag.
+// a blocked conversation disabling the composer and reaching its own
+// blocked flag, and the floating date pill naming the topmost visible
+// message's day while scrolling through older history, then fading out
+// again once scrolling stops.
 import QtQuick
 import Quickshell
 import "ui/components"
@@ -21,6 +23,7 @@ ShellRoot {
   property var sentReplyIds: []
   property int loadOlderCount: 0
   property int pollAttempts: 0
+  property int datePillStep: 0
 
   // buildMessages returns count messages, newest first, one minute apart.
   function buildMessages(count) {
@@ -65,6 +68,23 @@ ShellRoot {
     interval: 25
     repeat: true
     onTriggered: root.pollScheduledHeader()
+  }
+
+  // datePillHidePollTimer waits for the date pill's own fade-out delay
+  // (see ConversationView's datePillHideTimer) to clear its label.
+  Timer {
+    id: datePillHidePollTimer
+    interval: 25
+    repeat: true
+    onTriggered: root.pollDatePillHide()
+  }
+
+  // datePillStepTimer leaves one frame between each date pill scroll and
+  // the assertion that follows it; see runDatePillStep.
+  Timer {
+    id: datePillStepTimer
+    interval: 30
+    onTriggered: root.runDatePillStep()
   }
 
   // Checks run once Quickshell has finished loading; Qt.exit() is ignored
@@ -361,8 +381,106 @@ ShellRoot {
     }
 
     view.scheduledMessages = [];
-    console.log("PASS ConversationView");
-    Qt.exit(0);
+    root.startDatePillCheck();
+  }
+
+  // buildMultiDayMessages returns messages spread across three calendar
+  // days, newest first and a minute apart within each day, for the date
+  // pill checks below.
+  function buildMultiDayMessages(nowMs) {
+    const dayMs = 24 * 60 * 60 * 1000;
+    const perDay = 15;
+    const list = [];
+    for (let day = 0; day < 3; day++) {
+      for (let i = 0; i < perDay; i++) {
+        const index = day * perDay + i;
+        list.push({
+          id: "pill-d" + day + "m" + i, senderId: "s1", senderName: "Alex", text: "message " + index,
+          outgoing: index % 2 === 0, status: "delivered", created: nowMs - day * dayMs - i * 60000
+        });
+      }
+    }
+    return list;
+  }
+
+  // startDatePillCheck opens a conversation spanning three days and
+  // begins the stepped check below: a frame is left between each
+  // scroll and the assertion that follows it, so newly realized
+  // delegates have settled before the pill's geometry check reads them.
+  function startDatePillCheck(): void {
+    const now = Date.now();
+    const messages = root.buildMultiDayMessages(now);
+
+    view.nowMs = now;
+    view.conversation = { id: "cp1", accountId: "a1", service: "whatsapp", remoteId: "rp1", kind: "direct", title: "Dana", members: 0, preview: "", muted: false, unread: 0, lastActivity: now };
+    view.messages = messages;
+    view.annotations = Timeline.annotate(messages, false, now);
+    view.scrollToNewest();
+
+    root.datePillStep = 0;
+    datePillStepTimer.restart();
+  }
+
+  // runDatePillStep checks the floating date pill in order: it names
+  // the topmost visible message's day while scrolled into yesterday's
+  // messages, stays hidden once scrolled exactly to the oldest message
+  // (whose own day separator sits at the same spot, so the pill must
+  // not repeat it), and shows again once scrolled back, before handing
+  // off to the fade-out poll.
+  function runDatePillStep(): void {
+    const pill = Check.find(view, "datePill");
+    if (!pill) { Check.fail("date pill not found"); return; }
+
+    if (root.datePillStep === 0) {
+      view.scrollToMessage("pill-d1m7");
+      root.datePillStep = 1;
+      datePillStepTimer.restart();
+      return;
+    }
+    if (root.datePillStep === 1) {
+      if (pill.label !== "Yesterday") {
+        Check.fail("date pill showed \"" + pill.label + "\" scrolled into yesterday's messages, want \"Yesterday\"");
+        return;
+      }
+      view.scrollToOldest();
+      root.datePillStep = 2;
+      datePillStepTimer.restart();
+      return;
+    }
+    if (root.datePillStep === 2) {
+      if (pill.label !== "") {
+        Check.fail("date pill showed \"" + pill.label + "\" with its own day separator visible at the top, want hidden");
+        return;
+      }
+      view.scrollToMessage("pill-d1m7");
+      root.datePillStep = 3;
+      datePillStepTimer.restart();
+      return;
+    }
+
+    if (pill.label !== "Yesterday") {
+      Check.fail("date pill did not show again after scrolling back into yesterday's messages");
+      return;
+    }
+    root.pollAttempts = 0;
+    datePillHidePollTimer.start();
+  }
+
+  // pollDatePillHide waits for the fade-out delay to clear the pill's
+  // label once scrolling has stopped, giving up after six seconds.
+  function pollDatePillHide(): void {
+    root.pollAttempts += 1;
+    const pill = Check.find(view, "datePill");
+    if (pill.label === "") {
+      datePillHidePollTimer.stop();
+      console.log("PASS ConversationView");
+      Qt.exit(0);
+      return;
+    }
+    if (root.pollAttempts < 240) return;
+
+    datePillHidePollTimer.stop();
+    Check.fail("date pill label did not clear after scrolling stopped");
   }
 
   // checkScrollPageClamp verifies Ctrl+D/Ctrl+U paging clamps the same way

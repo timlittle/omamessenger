@@ -5,6 +5,7 @@ import qs.Commons
 import "../theme"
 import "../lib/Keymap.js" as Keymap
 import "../lib/Media.js" as Media
+import "../lib/ScrollDate.js" as ScrollDate
 
 // The open conversation: header, message list and composer. Shows an empty
 // state instead when no conversation is open.
@@ -16,6 +17,10 @@ Item {
   // subtitle is the line under the title, computed by the caller (members,
   // typing, or account status).
   property string subtitle: ""
+  // nowMs is the current time, read for the floating date pill's own
+  // Today/Yesterday wording below. Defaults to the shared clock; a test
+  // overrides it to pick an arbitrary time.
+  property real nowMs: Clock.nowMs
   // messages is the loaded timeline, newest first.
   property var messages: []
   // annotations is Timeline.annotate's output, same order as messages.
@@ -248,6 +253,10 @@ Item {
   // Captured before the header below reacts to the change.
   onScheduledMessagesChanged: root._stickToNewest = messageList.atYEnd
 
+  // A new conversation starts with no date pill showing: the old one's
+  // day would otherwise flash briefly for the wrong conversation.
+  onConversationChanged: { datePill.label = ""; datePillHideTimer.stop(); }
+
   // A binding from draft to the composer would break the first time the
   // composer clears itself after sending, so the draft is copied in on
   // every change instead.
@@ -292,6 +301,22 @@ Item {
     if (messageList.contentHeight <= messageList.height) return
     const remaining = messageList.contentY - messageList.originY
     if (remaining <= messageList.height) root.loadOlder()
+  }
+
+  // _updateDatePill recomputes the floating date pill's label from the
+  // topmost visible delegate, and restarts its fade-out delay whenever
+  // it has something to show.
+  function _updateDatePill(): void {
+    const topIndex = messageList.indexAt(messageList.width / 2, messageList.contentY)
+    const topMessage = topIndex >= 0 ? root.messages[topIndex] : null
+    const topAnnotation = topIndex >= 0 ? root.annotations[topIndex] : null
+    const topItem = topIndex >= 0 ? messageList.itemAt(messageList.width / 2, messageList.contentY) : null
+    const topSeparatorVisible = !!topAnnotation && topAnnotation.showDay && !!topItem && topItem.y >= messageList.contentY - 0.5
+    const scrollable = messageList.contentHeight > messageList.height
+    const label = ScrollDate.pillLabel(topMessage, topSeparatorVisible, scrollable, root.nowMs)
+
+    datePill.label = label
+    if (label !== "") datePillHideTimer.restart()
   }
 
   ColumnLayout {
@@ -339,89 +364,111 @@ Item {
       }
     }
 
-    ListView {
-      id: messageList
-      objectName: "messageListView"
+    // Wraps the message list so the date pill can float over it without
+    // taking part in the ColumnLayout.
+    Item {
       Layout.fillWidth: true
       Layout.fillHeight: true
-      clip: true
-      verticalLayoutDirection: ListView.BottomToTop
-      model: root.messages
 
-      delegate: MessageDelegate {
-        required property var modelData
-        required property int index
+      ListView {
+        id: messageList
+        objectName: "messageListView"
+        anchors.fill: parent
+        clip: true
+        verticalLayoutDirection: ListView.BottomToTop
+        model: root.messages
 
-        message: modelData
-        annotation: root.annotations[index] ?? ({ showDay: false, dayLabel: "", showSender: false, groupedWithOlder: false })
-        isGroup: root.isGroup
-        bindings: root.bindings
-        voiceNotes: root.voiceNotes
-        videoPlayback: root.videoPlayback
-        windowActive: root.windowActive
-        pollVote: ({
-          voting: root.voteState.target !== "" && root.voteState.target === modelData.id,
-          highlightedIndex: root.voteState.highlightedIndex,
-          selectedIds: root.voteState.selectedIds
-        })
-        // The highlight and its hint row only make sense in scroll
-        // mode: while the composer has focus, j/k do not move it and
-        // r/e/t/Enter do not act on it, so showing it would say
-        // something no longer true.
-        highlighted: !composer.writing && root.highlightedId !== "" && modelData.id === root.highlightedId
-        onRetry: id => root.retry(id)
-        onMediaWanted: id => root.mediaWanted(id)
-        onMediaRetry: id => root.mediaRetry(id)
-        onMediaOpen: id => root.mediaOpen(id)
-        onReplyRequested: id => root.replyRequested(id)
-        onQuoteOpened: remoteId => root.quoteOpened(remoteId)
-        onReact: (id, emoji) => root.react(id, emoji)
-        onReactPickerRequested: id => root.reactPickerRequested(id)
-        onDeleteRequested: id => root.deleteRequested(id)
-        onVoted: (id, optionIds) => root.voted(id, optionIds)
-        onVideoToggled: id => root.videoToggled(id)
-        onVideoMuteToggled: id => root.videoMuteToggled(id)
-        onMediaCopyRequested: id => root.mediaCopyRequested(id)
-        onMediaSaveRequested: id => root.mediaSaveRequested(id)
-        onMediaOpenExternalRequested: id => root.mediaOpenExternalRequested(id)
-        onLinkOpenRequested: (url, displayText, suspicious) => root.linkOpenRequested(url, displayText, suspicious)
+        delegate: MessageDelegate {
+          required property var modelData
+          required property int index
+
+          message: modelData
+          annotation: root.annotations[index] ?? ({ showDay: false, dayLabel: "", showSender: false, groupedWithOlder: false })
+          isGroup: root.isGroup
+          bindings: root.bindings
+          voiceNotes: root.voiceNotes
+          videoPlayback: root.videoPlayback
+          windowActive: root.windowActive
+          pollVote: ({
+            voting: root.voteState.target !== "" && root.voteState.target === modelData.id,
+            highlightedIndex: root.voteState.highlightedIndex,
+            selectedIds: root.voteState.selectedIds
+          })
+          // The highlight and its hint row only make sense in scroll
+          // mode: while the composer has focus, j/k do not move it and
+          // r/e/t/Enter do not act on it, so showing it would say
+          // something no longer true.
+          highlighted: !composer.writing && root.highlightedId !== "" && modelData.id === root.highlightedId
+          onRetry: id => root.retry(id)
+          onMediaWanted: id => root.mediaWanted(id)
+          onMediaRetry: id => root.mediaRetry(id)
+          onMediaOpen: id => root.mediaOpen(id)
+          onReplyRequested: id => root.replyRequested(id)
+          onQuoteOpened: remoteId => root.quoteOpened(remoteId)
+          onReact: (id, emoji) => root.react(id, emoji)
+          onReactPickerRequested: id => root.reactPickerRequested(id)
+          onDeleteRequested: id => root.deleteRequested(id)
+          onVoted: (id, optionIds) => root.voted(id, optionIds)
+          onVideoToggled: id => root.videoToggled(id)
+          onVideoMuteToggled: id => root.videoMuteToggled(id)
+          onMediaCopyRequested: id => root.mediaCopyRequested(id)
+          onMediaSaveRequested: id => root.mediaSaveRequested(id)
+          onMediaOpenExternalRequested: id => root.mediaOpenExternalRequested(id)
+          onLinkOpenRequested: (url, displayText, suspicious) => root.linkOpenRequested(url, displayText, suspicious)
+        }
+
+        onContentYChanged: { root._checkLoadOlder(); root._updateDatePill(); }
+        onContentHeightChanged: { root._checkLoadOlder(); root._updateDatePill(); }
+
+        // A BottomToTop ListView's header sits at the layout's end, which
+        // for this direction is the visual bottom: right above the
+        // composer, where a pending "send later" message belongs.
+        header: ScheduledList {
+          width: messageList.width
+          messages: root.scheduledMessages
+          highlightedId: root.highlightedScheduledId
+          bindings: root.bindings
+          onCancelRequested: id => root.scheduledCancelRequested(id)
+          onSendNowRequested: id => root.scheduledSendNowRequested(id)
+          onEditRequested: (id, text) => root.scheduledEditRequested(id, text)
+
+          // Re-pin the view once the header's height settles, but only when it
+          // was already at the bottom, so scrolled-back history is not yanked down.
+          onHeightChanged: if (root._stickToNewest) messageList.positionViewAtBeginning()
+        }
+
+        // A BottomToTop ListView's footer sits at the layout's end, which
+        // for this direction is the visual top: right above the oldest
+        // loaded message, where scrolling back stopped.
+        footer: Text {
+          width: messageList.width
+          visible: root.historyUnavailable
+          horizontalAlignment: Text.AlignHCenter
+          wrapMode: Text.WordWrap
+          topPadding: Theme.spacing.sm
+          bottomPadding: Theme.spacing.sm
+          text: "Older messages need your phone online — try again later"
+          textFormat: Text.PlainText
+          color: Util.alpha(Theme.foreground, 0.6)
+          font.family: Theme.font.family
+          font.pixelSize: Theme.font.bodySmall
+        }
       }
 
-      onContentYChanged: root._checkLoadOlder()
-      onContentHeightChanged: root._checkLoadOlder()
-
-      // A BottomToTop ListView's header sits at the layout's end, which
-      // for this direction is the visual bottom: right above the
-      // composer, where a pending "send later" message belongs.
-      header: ScheduledList {
-        width: messageList.width
-        messages: root.scheduledMessages
-        highlightedId: root.highlightedScheduledId
-        bindings: root.bindings
-        onCancelRequested: id => root.scheduledCancelRequested(id)
-        onSendNowRequested: id => root.scheduledSendNowRequested(id)
-        onEditRequested: (id, text) => root.scheduledEditRequested(id, text)
-
-        // Re-pin the view once the header's height settles, but only when it
-        // was already at the bottom, so scrolled-back history is not yanked down.
-        onHeightChanged: if (root._stickToNewest) messageList.positionViewAtBeginning()
+      DatePill {
+        id: datePill
+        objectName: "datePill"
+        anchors.top: parent.top
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.topMargin: Theme.spacing.sm
       }
 
-      // A BottomToTop ListView's footer sits at the layout's end, which
-      // for this direction is the visual top: right above the oldest
-      // loaded message, where scrolling back stopped.
-      footer: Text {
-        width: messageList.width
-        visible: root.historyUnavailable
-        horizontalAlignment: Text.AlignHCenter
-        wrapMode: Text.WordWrap
-        topPadding: Theme.spacing.sm
-        bottomPadding: Theme.spacing.sm
-        text: "Older messages need your phone online — try again later"
-        textFormat: Text.PlainText
-        color: Util.alpha(Theme.foreground, 0.6)
-        font.family: Theme.font.family
-        font.pixelSize: Theme.font.bodySmall
+      // datePillHideTimer fades the pill out shortly after scrolling stops;
+      // every scroll event (see _updateDatePill) restarts it.
+      Timer {
+        id: datePillHideTimer
+        interval: 1500
+        onTriggered: datePill.label = ""
       }
     }
 
