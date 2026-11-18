@@ -32,3 +32,16 @@ test('canOpen never reads a different message, so one cooldown never blocks anot
   assert.strictEqual(MediaOpen.canOpen(undefined, 1000, 5000), true);
   assert.strictEqual(MediaOpen.canOpen(1000, 1000, 5000), false);
 });
+
+test('riskyTarget names the real type when the sender disguises a file', () => {
+  assert.strictEqual(MediaOpen.riskyTarget('invoice.pdf', '/cache/media/m1.html'), 'Sent as: invoice.pdf\nOpens as: a web page (.html)');
+});
+
+test('riskyTarget shows both names even when they agree', () => {
+  assert.strictEqual(MediaOpen.riskyTarget('map.svg', '/cache/m2.svg'), 'Sent as: map.svg\nOpens as: an image that can run scripts (.svg)');
+});
+
+test('riskyTarget copes with no name and an unknown or missing extension', () => {
+  assert.strictEqual(MediaOpen.riskyTarget('', '/cache/m3.bin'), 'Sent as: a file with no name\nOpens as: a file of unknown type (.bin)');
+  assert.strictEqual(MediaOpen.riskyTarget('x', '/cache.d/m4'), 'Sent as: x\nOpens as: a file');
+});

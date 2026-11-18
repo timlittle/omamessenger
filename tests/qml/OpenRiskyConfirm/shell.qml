@@ -25,7 +25,7 @@ ShellRoot {
     OpenRiskyConfirm {
       id: dialog
       open: true
-      fileName: "invoice.html"
+      target: "Sent as: invoice.pdf\nOpens as: a web page (.html)"
     }
   }
 
@@ -35,15 +35,15 @@ ShellRoot {
     onTriggered: root.checkFileNameShows()
   }
 
-  // checkFileNameShows confirms the description names the exact file
-  // the dialog is about, as plain text.
+  // checkFileNameShows confirms the description shows both the sender's
+  // name and the real type, as plain text.
   function checkFileNameShows(): void {
     const description = Check.find(dialog, "dialogDescription");
     if (!description) return Check.fail("no dialogDescription line found");
     if (description.textFormat !== Text.PlainText)
       return Check.fail("the file name is not shown as plain text: textFormat = " + description.textFormat);
-    if (description.text.indexOf("invoice.html") < 0)
-      return Check.fail("the description does not name the file: " + JSON.stringify(description.text));
+    if (description.text.indexOf("Sent as: invoice.pdf") < 0 || description.text.indexOf("Opens as: a web page (.html)") < 0)
+      return Check.fail("the description does not show the claimed name and real type: " + JSON.stringify(description.text));
 
     root.checkLongNameElides();
   }
@@ -52,7 +52,7 @@ ShellRoot {
   // of growing the card or overflowing it, the same as a long URL does
   // in LinkOpenConfirm.
   function checkLongNameElides(): void {
-    dialog.fileName = "a".repeat(2000) + ".html";
+    dialog.target = "Sent as: " + "a".repeat(2000) + ".pdf\nOpens as: a web page (.html)";
 
     const description = Check.find(dialog, "dialogDescription");
     if (!description) return Check.fail("no dialogDescription line found");

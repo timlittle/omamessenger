@@ -105,7 +105,7 @@ ShellRoot {
       // race1 and race2 are undownloaded risky files for the late
       // download check.
       { id: "race1", conversationId: "c1", senderId: "s", senderName: "S", text: "[File]", outgoing: false, status: "received", created: -4.5, media: { kind: "file", fileName: "race1.html" }, mediaPath: "" },
-      { id: "race2", conversationId: "c1", senderId: "s", senderName: "S", text: "[File]", outgoing: false, status: "received", created: -4.6, media: { kind: "file", fileName: "race2.html" }, mediaPath: "" },
+      { id: "race2", conversationId: "c1", senderId: "s", senderName: "S", text: "[File]", outgoing: false, status: "received", created: -4.6, media: { kind: "file", fileName: "race2.pdf" }, mediaPath: "" },
       // v8 and a1 carry a mediaPath already set, the same as a row
       // loaded straight from messages.list would, but never fetched in
       // this session: no play fetch has answered for them yet, for the
@@ -437,12 +437,14 @@ ShellRoot {
     controller.openMedia("race2");
 
     root.answerFetchSuccessRisky("race2", "/tmp/race2.html");
-    if (!controller.riskyOpenConfirmOpen || controller.riskyOpenFileName !== "race2.html")
-      return Check.fail("the risky question did not open naming race2.html: fileName = " + JSON.stringify(controller.riskyOpenFileName));
+    // race2 claims to be a PDF; the question must name its real type.
+    const want = "Sent as: race2.pdf\nOpens as: a web page (.html)";
+    if (!controller.riskyOpenConfirmOpen || controller.riskyOpenTarget !== want)
+      return Check.fail("the risky question did not name race2's real type: target = " + JSON.stringify(controller.riskyOpenTarget));
 
     root.answerFetchSuccessRisky("race1", "/tmp/race1.html");
-    if (!controller.riskyOpenConfirmOpen || controller.riskyOpenFileName !== "race2.html")
-      return Check.fail("race1's late answer changed the open question: fileName = " + JSON.stringify(controller.riskyOpenFileName));
+    if (!controller.riskyOpenConfirmOpen || controller.riskyOpenTarget !== want)
+      return Check.fail("race1's late answer changed the open question: target = " + JSON.stringify(controller.riskyOpenTarget));
 
     controller.confirmRiskyOpen();
     if (root.openCalls.length !== 1 || root.openCalls[0] !== "/tmp/race2.html")

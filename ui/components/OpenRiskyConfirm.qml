@@ -9,8 +9,9 @@ import QtQuick
 ChoiceDialog {
   id: root
 
-  // fileName names the file confirming will open.
-  property string fileName: ""
+  // target says what confirming will open: the sender's name for the
+  // file and the type its content really is (see MediaOpen.riskyTarget).
+  property string target: ""
 
   // confirmedOpen opens the file anyway, bypassing the question.
   signal confirmedOpen()
@@ -23,8 +24,8 @@ ChoiceDialog {
   objectName: "openRiskyConfirm"
   titleObjectName: "openRiskyQuestion"
   title: "This file can run code or load a web page"
-  description: "It will open:\n" + (root.fileName || "this file") +
-    "\n\nOpening it could run a script or load a web page, not just show you its contents. Save it to Downloads to look at it safely instead."
+  description: (root.target ? root.target + "\n\n" : "") +
+    "Opening it could run a script or load a web page, not just show you its contents. Save it to Downloads to look at it safely instead."
   descriptionElide: Text.ElideMiddle
   choices: [
     { objectName: "cancelButton", text: "n  Cancel", selected: false, value: "cancel" },
