@@ -358,6 +358,26 @@ test('a Telegram link entity covering only a prefix of what reads as one hostnam
   assert.strictEqual(Links.needsConfirmation(anchors[0].displayText, anchors[0].url, anchors[0].suspicious), true);
 });
 
+test('a Telegram link entity that starts in the middle of what reads as one URL is flagged suspicious', () => {
+  const text = 'https://paypal.com/evil.example/login';
+  const start = 'https://paypal.com/'.length;
+  const spans = [{ kind: 'link', start, end: text.length, url: 'https://evil.example/login' }];
+
+  const anchors = Format.messageLinkAnchors(text, [], spans);
+  const entity = anchors.find((a) => a.url === 'https://evil.example/login');
+  assert.ok(entity, `no anchor for the entity: ${JSON.stringify(anchors)}`);
+  assert.strictEqual(entity.suspicious, true);
+  assert.strictEqual(Links.needsConfirmation(entity.displayText, entity.url, entity.suspicious), true);
+});
+
+test('a link entity after a space is not flagged suspicious just for where it starts', () => {
+  const text = 'see example.com/a';
+  const spans = [{ kind: 'link', start: 4, end: text.length, url: 'https://example.com/a' }];
+
+  const anchors = Format.messageLinkAnchors(text, [], spans);
+  assert.deepEqual(anchors, [{ url: 'https://example.com/a', displayText: 'example.com/a', suspicious: false }]);
+});
+
 test('a spoiler span over only part of a plain autolinked URL is flagged suspicious, even with no visible seam of its own', () => {
   // "spoiler" adds no tag at all (see Format.js's STYLE_TAGS), so the
   // bubble itself shows no seam where the cut happens; this is the one

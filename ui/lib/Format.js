@@ -434,7 +434,9 @@ function styledSegment(text, start, end, linkColor, active, anchors = [], hidden
   if (link) {
     const style = linkColor ? ` style="color:${linkColor}"` : '';
     const href = linkHref(anchors.length);
-    const suspicious = hiddenCharAnywhere || continues[link.end];
+    // URL text running into either end means the span is part of a longer URL.
+    const startsMidURL = link.start > 0 && URL_TOKEN_CHAR.test(text[link.start - 1]);
+    const suspicious = hiddenCharAnywhere || continues[link.end] || startsMidURL;
     anchors.push({ url: link.url, displayText: text.slice(link.start, link.end), suspicious });
     html = `<a href="${href}"${style}>${html}</a>`;
   }
