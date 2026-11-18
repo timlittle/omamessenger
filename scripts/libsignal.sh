@@ -24,12 +24,11 @@ if [ -f "$archive" ]; then
     exit 0
 fi
 
-# Only a full 40-character commit is ever fetched: a branch or tag can move.
-case $commit in
-    *[!0-9a-f]* | '') printf 'libsignal: %s is not a full commit hash\n' "$commit" >&2; exit 1 ;;
-esac
-if [ "${#commit}" -ne 40 ]; then
-    printf 'libsignal: %s is not a full 40-character commit hash\n' "$commit" >&2
+# The pinned commit is written out here, not taken from a variable, so a
+# reviewer can see exactly what is fetched. The Makefile must pass the same.
+pinned=904c8dc8216073b078a5f2f5090e3da8382e6a92
+if [ "$commit" != "$pinned" ]; then
+    printf 'libsignal: asked for %s, but this script only builds %s\n' "$commit" "$pinned" >&2
     exit 1
 fi
 
@@ -37,8 +36,8 @@ if [ ! -d "$src_dir" ]; then
     printf 'libsignal: fetching %s at %s...\n' "$version" "$commit"
     mkdir -p "$src_dir"
     git -C "$src_dir" init -q
-    git -C "$src_dir" fetch -q --depth 1 https://github.com/signalapp/libsignal "$commit"
-    git -C "$src_dir" checkout -q --detach "$commit"
+    git -C "$src_dir" fetch -q --depth 1 https://github.com/signalapp/libsignal 904c8dc8216073b078a5f2f5090e3da8382e6a92
+    git -C "$src_dir" checkout -q --detach 904c8dc8216073b078a5f2f5090e3da8382e6a92
 fi
 
 got=$(git -C "$src_dir" rev-parse HEAD)

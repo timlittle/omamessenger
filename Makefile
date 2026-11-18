@@ -52,7 +52,7 @@ THIRD_PARTY_NOTICES := build/THIRD_PARTY_NOTICES
 ALLOWED_LICENSES := MIT,BSD-2-Clause,BSD-3-Clause,Apache-2.0,ISC,MPL-2.0,GPL-3.0,AGPL-3.0
 
 # libsignal-ffi, pinned to the full commit signalmeow's signalversion
-# names, never a tag (see docs/decisions.md).
+# names, never a tag (see docs/decisions.md). scripts/libsignal.sh pins the same.
 LIBSIGNAL_VERSION := v0.106.1
 LIBSIGNAL_COMMIT := 904c8dc8216073b078a5f2f5090e3da8382e6a92
 LIBSIGNAL_ARCH := $(shell $(GO) env GOARCH)
