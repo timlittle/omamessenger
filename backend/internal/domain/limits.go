@@ -197,16 +197,20 @@ func CapMentions(mentions []Mention, textLen int) []Mention {
 	return kept
 }
 
-// CapReactions drops a reaction chip whose own emoji text runs past
+// CapReactions strips every control or bidi/format character from
+// each reaction's own emoji text (the same strip CapDisplayName
+// gives a name), drops one whose stripped text still runs past
 // MaxReactionEmojiLength, then keeps at most MaxReactions of what
 // remains.
 func CapReactions(reactions []Reaction) []Reaction {
 	kept := make([]Reaction, 0, min(len(reactions), MaxReactions))
 	for _, r := range reactions {
-		if UTF16Len(r.Emoji) > MaxReactionEmojiLength {
+		emoji := stripControlAndFormatRunes(r.Emoji)
+		if UTF16Len(emoji) > MaxReactionEmojiLength {
 			continue
 		}
 
+		r.Emoji = emoji
 		kept = append(kept, r)
 		if len(kept) == MaxReactions {
 			break
@@ -231,9 +235,12 @@ func isControlOrFormatRune(r rune) bool {
 }
 
 // isASCIIControlRune reports whether r is an ASCII control character,
-// including every newline form (0x00-0x1F, and DEL, 0x7F).
+// including every newline form (0x00-0x1F, and DEL, 0x7F), or one of
+// the C1 control block (0x80-0x9F): both ranges render as nothing, so
+// U+009C in particular could otherwise make an elided label show
+// different text than what is really there.
 func isASCIIControlRune(r rune) bool {
-	return r <= 0x1F || r == 0x7F
+	return r <= 0x1F || r == 0x7F || (r >= 0x80 && r <= 0x9F)
 }
 
 // bidiOrFormatRanges are the inclusive Unicode rune ranges
@@ -250,6 +257,7 @@ var bidiOrFormatRanges = [...][2]rune{
 	{0xFEFF, 0xFEFF},
 	{0xE0000, 0xE007F},
 	{0xE0100, 0xE01EF},
+	{0x2028, 0x2029},
 }
 
 // isBidiOrFormatRune reports whether r is one of the Unicode bidi

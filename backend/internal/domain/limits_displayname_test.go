@@ -103,6 +103,39 @@ func TestCapDisplayName_StripsAdditionalInvisibleCharacters(t *testing.T) {
 	}
 }
 
+// TestCapDisplayName_StripsC1ControlCharacters confirms the C1 control
+// block (U+0080-U+009F), invisible on screen but not caught by the
+// ASCII control check alone, is stripped too: U+009C in particular
+// could otherwise make an elided label show different text than what
+// is really there.
+func TestCapDisplayName_StripsC1ControlCharacters(t *testing.T) {
+	t.Parallel()
+
+	c1 := string(rune(0x009C))
+	got := domain.CapDisplayName("Mum" + c1 + "evil")
+	if got != "Mumevil" {
+		t.Errorf("CapDisplayName(%q) = %q, want the C1 control character stripped", "Mum<C1>evil", got)
+	}
+}
+
+// TestCapDisplayName_StripsLineAndParagraphSeparators confirms
+// U+2028 and U+2029, which break a single-line display the same way
+// a literal newline would, are stripped.
+func TestCapDisplayName_StripsLineAndParagraphSeparators(t *testing.T) {
+	t.Parallel()
+
+	for name, ch := range map[string]rune{"line separator": 0x2028, "paragraph separator": 0x2029} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got := domain.CapDisplayName("Mum" + string(ch) + "evil")
+			if got != "Mumevil" {
+				t.Errorf("CapDisplayName with %s = %q, want it stripped", name, got)
+			}
+		})
+	}
+}
+
 // TestCapFileName_StripsBidiAndFormatCharacters confirms a file name
 // shown in the UI gets the same bidi and control stripping a display
 // name does: a right-to-left override could otherwise make a
