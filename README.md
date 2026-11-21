@@ -16,6 +16,8 @@ Short clips of each feature are in [docs/demo.md](docs/demo.md).
 - Keyboard-first: every action has a shortcut, and **Ctrl+/** lists them all
 - Search across every conversation with **Ctrl+K**, and an unread view with **Ctrl+Shift+A**
 - Photos, video, GIFs, files, voice notes, link previews, replies, reactions, polls and @-mentions; a photo, video or GIF opens full size, and copy, save or open with **c**, **s** or **x**
+- Disappearing messages are swept away here once their own timer runs out, the same as on the sending device; a view-once photo, video or voice note is never downloaded, just named ("View-once photo: open it on your phone")
+- A floating date pill appears over the message list while scrolling through older history, naming the day of the topmost visible message
 - Edit or delete your own sent messages (**↑** in an empty message box, or **E** on a highlighted one, to edit)
 - English spell check in the composer, with a picker for suggestions, adding a word, or ignoring it for the session
 - Pin any number of conversations and reorder them by dragging or with **Ctrl+Shift+↑ / ↓**; archive, hide, snooze and mark conversations read or unread; failed sends retry themselves; block a contact or report spam from the command palette
@@ -32,7 +34,7 @@ Short clips of each feature are in [docs/demo.md](docs/demo.md).
 omarchy plugin add https://github.com/timlittle/omamessenger --enable
 ```
 
-The first time you open the window, it downloads the helper release pinned in `helper-version`, verifies it against the SHA-256 committed in `helper-checksums`, and starts it.
+The first time you open the window, it downloads the helper release pinned in `helper-version`, verifies it against the SHA-256 committed in `helper-checksums`, and starts it. The helper is about 54 MB, up from 31 MB before it linked Signal's own `libsignal` library, and needs glibc 2.39 or newer; any current Omarchy install already has it.
 
 Video, voice notes and GIFs play in the window when `qt6-multimedia`, `ffmpeg` and `bubblewrap` are all installed: OmaMessenger re-encodes each one through the system's own `ffmpeg`, sandboxed with `bubblewrap`, before ever playing it. Missing any of the three, they open in your default player instead.
 
