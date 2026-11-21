@@ -34,7 +34,7 @@ Short clips of each feature are in [docs/demo.md](docs/demo.md).
 omarchy plugin add https://github.com/timlittle/omamessenger --enable
 ```
 
-The first time you open the window, it downloads the helper release pinned in `helper-version`, verifies it against the SHA-256 committed in `helper-checksums`, and starts it. The helper is about 54 MB, up from 31 MB before it linked Signal's own `libsignal` library, and needs glibc 2.39 or newer; any current Omarchy install already has it.
+The first time you open the window, it downloads the helper release pinned in `helper-version`, verifies it against the SHA-256 committed in `helper-checksums`, and starts it. The helper is about 100 MB, up from about 31 MB before it linked Signal's own `libsignal` library, and needs glibc 2.39 or newer; any current Omarchy install already has it.
 
 Video, voice notes and GIFs play in the window when `qt6-multimedia`, `ffmpeg` and `bubblewrap` are all installed: OmaMessenger re-encodes each one through the system's own `ffmpeg`, sandboxed with `bubblewrap`, before ever playing it. Missing any of the three, they open in your default player instead.
 
