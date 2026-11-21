@@ -162,6 +162,19 @@ test('template lists every action, commented out, with its default keys', () => 
   assert.match(text, /# account\.add =\s+-- Add an account/);
 });
 
+test('uncommenting a template line as written keeps every one of its keys, label tail and all', () => {
+  // The template's own " -- <label>" tail is not valid key syntax, so
+  // uncommenting a line exactly as the file shows it must still keep
+  // every key the line names, not drop the last one into a malformed
+  // token merged with the label.
+  const text = KeyBindings.template(Keymap.BINDINGS);
+  const line = text.split('\n').find((l) => l.startsWith('# unread.next = ')).slice(2);
+
+  const { overrides, errors } = KeyBindings.parseConfig(`${line}\n`);
+  assert.deepEqual(overrides, { 'unread.next': ['Ctrl+J', 'Alt+Shift+Down'] });
+  assert.deepEqual(errors, []);
+});
+
 test('rows lists errors and conflicts before the effective bindings, grouped by context', () => {
   const errors = [{ line: 3, message: 'unknown action "x"' }];
   const conflicts = [{ context: 'list', key: 'g', actions: ['cursor.down', 'cursor.top'] }];

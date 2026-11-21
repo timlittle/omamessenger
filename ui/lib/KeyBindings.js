@@ -50,7 +50,11 @@ function parseLine(rawLine, lineNumber, knownActions, overrides, errors) {
     return;
   }
 
-  applyKeys(line.slice(eq + 1).trim(), action, lineNumber, overrides, errors);
+  // The template's own generated lines end "  -- <label>" (see
+  // template() below); uncommenting one exactly as written must not
+  // swallow its last key into that label as one malformed token.
+  const rhs = line.slice(eq + 1).replace(/\s+--\s.*$/, '').trim();
+  applyKeys(rhs, action, lineNumber, overrides, errors);
 }
 
 // applyKeys validates action's comma-separated key list, recording a
