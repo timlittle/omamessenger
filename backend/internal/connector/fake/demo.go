@@ -14,9 +14,8 @@ import (
 // preview, so a single open shows both without scrolling; another's
 // newest message is a voice note, for the media recording to open and
 // play, and a third's is a real GIF document, to show it animate once
-// clicked. Two accounts, one WhatsApp and one Telegram, so the rail shows
-// both services and the unified list mixes them, the way a real signed-in
-// setup would. Every conversation's texts slice is at least as long as
+// clicked. One account per service, so the rail shows all three and the
+// unified list mixes them, the way a real signed-in setup would. Every conversation's texts slice is at least as long as
 // its message count, so history() never has to repeat a line by cycling
 // back to the start (see TestNewDemo_NoConversationRepeatsAMessage).
 var demoScripts = []accountScript{
@@ -66,6 +65,16 @@ var demoScripts = []accountScript{
 				remoteID: "tg:jordan-lee", title: "Jordan Lee", kind: domain.KindDirect, count: 3,
 				lastVoice: true,
 				texts:     []string{"Thanks for the update", "Let me know if anything changes", "Will do"},
+			},
+		},
+	},
+	{
+		account:      domain.Account{ID: "sig-demo", Service: domain.ServiceSignal, Name: "Personal"},
+		connectDelay: 150 * time.Millisecond,
+		conversations: []conversationScript{
+			{
+				remoteID: "sig:alex-morgan", title: "Alex Morgan", kind: domain.KindDirect, count: 2,
+				texts: []string{"Dinner on Saturday?", "Booked for 7"},
 			},
 		},
 	},

@@ -131,13 +131,12 @@ ShellRoot {
     };
   }
 
-  // waitForReady holds until the fake helper's demo seed — one WhatsApp
-  // account and one Telegram account — has connected and the list has
-  // loaded its handful of chats.
+  // waitForReady holds until the fake helper's demo seed, one account per
+  // service, has connected and the list has loaded its handful of chats.
   function waitForReady(): var {
     const accounts = helperService.accounts;
     const model = Check.find(root.panel(), "conversationListView").model;
-    return model.count === 4 && accounts.length === 2 && accounts.every((a) => a.status === "connected");
+    return model.count === 5 && accounts.length === 3 && accounts.every((a) => a.status === "connected");
   }
 
   // startCapturing begins saving frames; everything before this point was
