@@ -97,6 +97,10 @@ function unescapeHtml(text) {
 
     const isHex = body[1] === 'x' || body[1] === 'X';
     const codePoint = parseInt(isHex ? body.slice(2) : body.slice(1), isHex ? 16 : 10);
+    // A numeric entity outside Unicode's own range (0 to 0x10FFFF) is
+    // never a sender's real character; leave it as written rather than
+    // letting String.fromCodePoint throw on it.
+    if (codePoint < 0 || codePoint > 0x10ffff) return whole;
     return String.fromCodePoint(codePoint);
   });
 }

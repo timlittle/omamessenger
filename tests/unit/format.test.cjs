@@ -81,7 +81,9 @@ const unescapeHtmlCases = [
   ['decodes a hexadecimal numeric entity', 'a&#x26;b', 'a&b'],
   ['leaves plain text with no entity untouched', 'plain text', 'plain text'],
   ['leaves an ampersand with no matching entity after it untouched', 'a & b', 'a & b'],
-  ['decodes more than one entity in the same text', 'a&amp;b&lt;c', 'a&b<c']
+  ['decodes more than one entity in the same text', 'a&amp;b&lt;c', 'a&b<c'],
+  ['leaves an out-of-range decimal numeric entity untouched rather than throwing', 'a&#99999999;b', 'a&#99999999;b'],
+  ['leaves an out-of-range hexadecimal numeric entity untouched rather than throwing', 'a&#xFFFFFFF;b', 'a&#xFFFFFFF;b']
 ];
 
 for (const [name, input, want] of unescapeHtmlCases) {
