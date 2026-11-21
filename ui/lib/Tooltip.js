@@ -46,7 +46,7 @@ function format(state) {
   for (const account of accounts) {
     if (account.status === 'connected') continue;
     const label = STATUS_LABELS[account.status] || account.status;
-    lines.push(serviceName(account.service, services) + ' (' + account.name + '): ' + label);
+    lines.push(serviceName(account.service, services) + ' (' + (account.alias || account.name) + '): ' + label);
   }
 
   return lines.join('\n');

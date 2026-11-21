@@ -54,6 +54,22 @@ test('format adds a line for each account that is not connected', () => {
   assert.strictEqual(text, 'OmaMessenger · 0 unread\nTelegram (Work): needs sign-in');
 });
 
+test('format names a disconnected account by its own alias, like Rail.js does, not its plain name', () => {
+  const text = Tooltip.format({
+    total: 0,
+    accounts: [{ service: 'whatsapp', name: 'Personal', alias: 'My phone', status: 'needs-auth' }]
+  });
+  assert.strictEqual(text, 'OmaMessenger · 0 unread\nWhatsApp (My phone): needs sign-in');
+});
+
+test('format falls back to the plain name when an account has no alias', () => {
+  const text = Tooltip.format({
+    total: 0,
+    accounts: [{ service: 'whatsapp', name: 'Personal', status: 'needs-auth' }]
+  });
+  assert.strictEqual(text, 'OmaMessenger · 0 unread\nWhatsApp (Personal): needs sign-in');
+});
+
 test('format describes every known disconnected status', () => {
   const statuses = ['connecting', 'needs-auth', 'error', 'offline'];
   for (const status of statuses) {
