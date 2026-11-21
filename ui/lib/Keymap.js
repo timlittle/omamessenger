@@ -311,7 +311,7 @@ function keyCodes(name) {
     return [KEY.Tab, KEY.Backtab];
   }
 
-  if (name in KEY) {
+  if (Object.prototype.hasOwnProperty.call(KEY, name)) {
     return [KEY[name]];
   }
 

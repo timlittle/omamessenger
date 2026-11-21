@@ -64,6 +64,20 @@ test('parseConfig keeps the valid keys on a line and reports only the malformed 
   assert.match(errors[0].message, /malformed key "NotAKey"/);
 });
 
+test('parseConfig rejects a key name inherited from Object.prototype as malformed, not accepted', () => {
+  // "name in KEY" is true for "constructor", "toString" and
+  // "__proto__" even though KEY has no key of its own by that name;
+  // a binding built from one of these can never match a real key
+  // press, silently unbinding the action instead of reporting the
+  // malformed line.
+  for (const bad of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+    const { overrides, errors } = KeyBindings.parseConfig(`unread.next = ${bad}\n`);
+    assert.deepEqual(overrides, {}, `"${bad}" was accepted as a key`);
+    assert.match(errors.map((e) => e.message).join('\n'), new RegExp(`malformed key "${bad}"`), `"${bad}" was not reported as malformed`);
+    assert.match(errors.map((e) => e.message).join('\n'), /no valid keys/);
+  }
+});
+
 test('parseConfig reports a line number per error', () => {
   const { errors } = KeyBindings.parseConfig('# comment\nbogus.one = Ctrl+K\nbogus.two = Ctrl+L\n');
 
