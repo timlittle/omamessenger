@@ -201,7 +201,7 @@ jobs:
             "quickshell 0.3.1-1 5988659fdc1b0addf138a3cd8e3540fc1078bfc60c995c6f4cd0fb9054484ec7"; do
             read -r name version sum <<< "$spec"
             file="$name-$version-x86_64.pkg.tar.zst"
-            curl -fsSLO "https://archive.archlinux.org/packages/${name:0:1}/$name/$file"
+            curl -fsSLO --retry 5 --retry-all-errors --retry-delay 10 "https://archive.archlinux.org/packages/${name:0:1}/$name/$file"
             echo "$sum  $file" | sha256sum -c -
           done
           pacman -U --noconfirm ./*.pkg.tar.zst
