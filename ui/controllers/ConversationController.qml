@@ -3,6 +3,8 @@ import "../lib/Selection.js" as Selection
 import "../lib/Actions.js" as Actions
 import "../lib/Rail.js" as Rail
 import "../lib/Rpc.js" as Rpc
+import "../lib/Links.js" as Links
+import "../lib/Timeline.js" as TimelineJs
 
 // Owns the open conversation itself: which one is open, paging through
 // its messages, sending, retrying, scrolling and the typing indicator.
@@ -612,10 +614,42 @@ Item {
   }
 
   // _openHighlighted opens the highlighted message's photo, video or
-  // file; Enter does nothing when it carries none, rather than guessing
-  // at some other action.
+  // file, or the real link a link preview card stands in for, the same
+  // one a click on the card itself would open (see
+  // MessageBubbleContent.qml); a poll has no single action a click
+  // would take either, so Enter does nothing for one, and for anything
+  // else it carries none of, rather than guessing at some other action.
   function _openHighlighted(): void {
-    if (highlight.highlightedId && timeline.media(highlight.highlightedId)) root.openMedia(highlight.highlightedId);
+    const id = highlight.highlightedId;
+    if (!id) return;
+
+    const media = timeline.media(id);
+    if (!media) return;
+    if (media.kind === "poll") return;
+
+    if (media.kind === "link") {
+      root._openLinkPreview(id, media);
+      return;
+    }
+
+    root.openMedia(id);
+  }
+
+  // _openLinkPreview asks the caller to open id's own link preview url,
+  // exactly as a click on its card would (see Links.previewDisplayText
+  // and Links.previewSuspicious), through the same linksRequested path
+  // "o" already uses for a link found in a message's own text.
+  function _openLinkPreview(id: string, media: var): void {
+    const url = media.url || "";
+    if (!url) return;
+
+    const message = timeline.find(id) || {};
+    const text = message.text || "";
+    const mentions = TimelineJs.mentions(message);
+    const formatting = TimelineJs.formatting(message);
+    const displayText = Links.previewDisplayText(url, text, mentions, formatting, media.title || "");
+    const suspicious = Links.previewSuspicious(url, text, mentions, formatting);
+    root.linksRequested([{ url: url, displayText: displayText, suspicious: suspicious }]);
   }
 
   // _retryHighlighted resends the highlighted message, only when it is
