@@ -5,9 +5,8 @@ OmaMessenger is an Omarchy plugin: a QML UI inside `omarchy-shell`, backed by a 
 ## Read first
 
 - [.claude/rules/](.claude/rules/): the coding standards. They apply to every change.
-- [docs/plan.md](docs/plan.md): what to build next, as self-contained briefs, with the UI spec.
 - [docs/decisions.md](docs/decisions.md): why things are the way they are.
-- [FORGE_SPEC.md](FORGE_SPEC.md): product scope and acceptance.
+- The maintainer's own checkout also has `local/plan.md` (what to build next, as self-contained briefs) and `local/FORGE_SPEC.md` (product scope). Both are gitignored, so other checkouts don't have them.
 
 ## Project rules
 
@@ -31,7 +30,7 @@ OmaMessenger is an Omarchy plugin: a QML UI inside `omarchy-shell`, backed by a 
 ## Layout
 
 - `backend/`: the Go helper. `main.go` wires everything; `internal/domain` (shared types), `store` (SQLite), `connector` (the service boundary and its supervisor, with `fake` for tests), `app` (what the client does: `Commands` for the UI, `Ingest` for connectors, `policy` for notifications), `server` (JSON-RPC), `notify` (desktop notifications).
-- `ui/`: the UI: `theme/`, `components/`, `lib/`, `Service.qml`, `Panel.qml`, `BarWidget.qml`. Planned: `service/`, `controllers/` (see the plan).
+- `ui/`: the UI: `theme/`, `components/`, `lib/`, `Service.qml`, `Panel.qml`, `BarWidget.qml`, `service/` (the helper process, RPC calls and models) and `controllers/` (UI actions).
 - `manifest.json` in the root: the plugin manifest, pointing at the entry points in `ui/`.
 - `bin/oma-messenger-service`: the launcher. `scripts/`: helper install, release build, local install, QML lint imports.
 - `tools/nologcontent`: keeps message content out of logs.
