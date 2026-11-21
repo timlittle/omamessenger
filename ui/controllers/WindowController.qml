@@ -447,9 +447,13 @@ Item {
 
   // dismissToast hides the confirmation toast: a click on it, its own
   // auto-dismiss timer, or Escape while focus is not in a text field
-  // (see Navigation.escapeAction's "dismiss-toast" step).
+  // (see Navigation.escapeAction's "dismiss-toast" step). Only marks
+  // the update hint dismissed when it was actually the toast showing
+  // (see toastText's own priority): dismissing some other notice -
+  // a reply copied, a chat archived - while the hint is not currently
+  // showing must never suppress it for later.
   function dismissToast(): void {
-    root._updateHintDismissed = true;
+    if (!root._updateHintDismissed && root.service && root.service.showUpdateHint) root._updateHintDismissed = true;
     if (root.conversationController) root.conversationController.clearNotice();
     if (root.listController) root.listController.clearNotice();
     // typeof guard: some test harnesses script a bare service stub without this method.
