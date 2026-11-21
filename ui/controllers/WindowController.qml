@@ -240,7 +240,14 @@ Item {
       // instead of two. See docs/shortcuts.md.
       "search.focus": () => root.openPalette("conversations"),
       "chat.snoozeCustom": () => root.openPalette("snoozeCustom"),
-      "compose.sendLater": () => root.openPalette("sendLaterCustom"),
+      // Nothing to schedule (no draft, no attachment) opens no
+      // prompt: _scheduleDraft's own "no text" guard only ever runs
+      // once a time is picked, so opening it anyway let a person pick
+      // a time for nothing.
+      "compose.sendLater": () => {
+        const hasDraft = !!(root.composerController && (root.composerController.draft || root.composerController.attachmentPath));
+        if (hasDraft) root.openPalette("sendLaterCustom");
+      },
       "scheduled.show": () => root.openPalette("scheduledMessages"),
       "scheduled.sendNow": () => root._runScheduledAction("sendNow"),
       "scheduled.edit": () => root._runScheduledAction("edit"),

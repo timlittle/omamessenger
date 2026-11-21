@@ -263,6 +263,17 @@ ShellRoot {
   function start(): void {
     conversationController.open({ id: "c1", accountId: "a1", service: "whatsapp", remoteId: "r1",
       kind: "direct", title: "Alex", members: 0, preview: "", muted: false, unread: 0, lastActivity: Date.now() });
+
+    // Ctrl+L with nothing to schedule (an empty draft, no attachment)
+    // must not open the prompt at all: a report found it opened
+    // anyway, and picking a time then did nothing, since
+    // _scheduleDraft's own "no text" guard runs only once that time is
+    // chosen.
+    if (composerController.draft !== "") return Check.fail("setup: the draft is not empty");
+    windowController.run("compose.sendLater");
+    if (windowController.paletteOpen)
+      return Check.fail("compose.sendLater opened the send-later prompt on an empty draft");
+
     stepper.attempts = 0;
     root.waitForScheduledLoaded();
   }
