@@ -47,6 +47,12 @@ Item {
   // cancelEdit so cancelling an edit never loses what was being typed.
   property string _draftBeforeEdit: ""
 
+  // _editConversationId is the conversation startEdit saved
+  // _draftBeforeEdit for, so leaving or switching away while still
+  // editing restores it there even once a different conversation (or
+  // none) is open (see reset and _restoreDraftBeforeEdit).
+  property string _editConversationId: ""
+
   // scheduledEditId is the queued "send later" message the composer is
   // about to replace, loaded by startScheduledEdit, or "" while not
   // editing one.
@@ -204,6 +210,7 @@ Item {
 
     root.cancelReply();
     root._draftBeforeEdit = root.draft;
+    root._editConversationId = root.conversation.activeId;
     root.editTarget = { id: m.id };
     root.setDraft(m.text);
   }
@@ -232,8 +239,25 @@ Item {
     if (!root.editing) return;
 
     root.editTarget = null;
-    root.setDraft(root._draftBeforeEdit);
+    root._restoreDraftBeforeEdit();
+  }
+
+  // _restoreDraftBeforeEdit puts _draftBeforeEdit back as the saved
+  // draft for _editConversationId, even if that conversation is not the
+  // one open now: leaving mid-edit (cancelEdit, or reset on close or
+  // switch) must never leave the edited message's own text behind as
+  // that conversation's plain draft, ready to be sent again.
+  function _restoreDraftBeforeEdit(): void {
+    const id = root._editConversationId;
+    const text = root._draftBeforeEdit;
+    root._editConversationId = "";
     root._draftBeforeEdit = "";
+    if (!id || !root.service) return;
+
+    root.service.uiState = Object.assign({}, root.service.uiState, {
+      drafts: Object.assign({}, root.service.uiState.drafts, { [id]: text })
+    });
+    if (root.conversation && root.conversation.activeId === id) root.draft = text;
   }
 
   // startScheduledEdit loads a queued message's text back into the draft
@@ -406,8 +430,9 @@ Item {
   // the open conversation closes or switches to another one.
   function reset(): void {
     root.replyTarget = null;
+    const wasEditing = root.editing;
     root.editTarget = null;
-    root._draftBeforeEdit = "";
+    if (wasEditing) root._restoreDraftBeforeEdit();
     root.scheduledEditId = "";
     root._draftBeforeScheduledEdit = "";
     root.attachmentPath = "";

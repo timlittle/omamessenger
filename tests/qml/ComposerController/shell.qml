@@ -185,6 +185,7 @@ ShellRoot {
     if (!root.checkEditFromUp()) return;
     if (!root.checkSaveEdit()) return;
     if (!root.checkCancelEdit()) return;
+    if (!root.checkLeavingMidEditRestoresDraft()) return;
     if (!root.checkTextTruncated()) return;
     if (!root.checkSpellSuggestionsAtCaret()) return;
     if (!root.checkSpellSuggestionsDropsStaleReply()) return;
@@ -362,6 +363,30 @@ ShellRoot {
     if (composer.editing) return Check.fail("cancelEdit left editing true");
     if (composer.draft !== "") return Check.fail("cancelEdit did not restore the draft it overwrote: " + composer.draft);
     if (fakeService.lastMethod !== "") return Check.fail("cancelEdit called the service: " + fakeService.lastMethod);
+
+    return true;
+  }
+
+  // checkLeavingMidEditRestoresDraft reproduces starting an edit, then
+  // leaving the conversation without saving or cancelling it (Escape
+  // closing the chat rather than the edit, since E never focuses the
+  // composer) and reopening it later: ConversationController.close
+  // never touches the composer's edit state, so the next open reaches
+  // this same conversation through restore(), which must put the
+  // pre-edit draft back rather than leaving the edited message's own
+  // text as a plain draft with no edit banner, ready for Enter to send
+  // it again as a new message.
+  function checkLeavingMidEditRestoresDraft(): bool {
+    fakeConversation.activeId = "a";
+    composer.setDraft("half-typed reply");
+    composer.startEdit("m-editable");
+    if (!composer.editing) return Check.fail("setup: startEdit did not enter editing mode");
+    if (composer.draft !== "original text") return Check.fail("setup: startEdit did not load the message text");
+
+    composer.restore("a");
+    if (composer.editing) return Check.fail("reopening the same conversation came back into editing mode");
+    if (composer.draft !== "half-typed reply")
+      return Check.fail("reopening after leaving mid-edit showed " + JSON.stringify(composer.draft) + ", want the draft that existed before the edit started");
 
     return true;
   }
