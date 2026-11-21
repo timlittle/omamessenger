@@ -173,6 +173,41 @@ test('linkify still marks a boundary-cut link suspicious when its match ends in 
   assert.strictEqual(anchors[0].suspicious, true);
 });
 
+test('linkify flags a plain autolinked URL suspicious when it contains an RTL letter', () => {
+  // A real Hebrew or Arabic letter (not a bidi control) inside the
+  // URL's own text reorders how the rest of it reads, even with no
+  // text/url mismatch and no hidden character anywhere.
+  const hebrewLetter = String.fromCodePoint(0x05D0);
+  const anchors = [];
+  Format.linkify('https://example.com/' + hebrewLetter + 'path', null, anchors);
+  assert.strictEqual(anchors[0].suspicious, true);
+});
+
+test('linkify does not flag an ordinary ASCII-only URL suspicious', () => {
+  const anchors = [];
+  Format.linkify('https://example.com/path', null, anchors);
+  assert.strictEqual(anchors[0].suspicious, false);
+});
+
+test('linkify flags a URL suspicious when a narrow space cuts it with more URL-shaped text right after', () => {
+  // A narrow no-break space (U+202F) renders almost invisibly, so
+  // "https://evil.example" + NNBSP + "paypal.com/refund" reads as one
+  // run even though only the prefix before the space is actually
+  // linked.
+  const narrowSpace = String.fromCharCode(0x202f);
+  const anchors = [];
+  const result = Format.linkify('https://evil.example' + narrowSpace + 'paypal.com/refund', null, anchors);
+  assert.strictEqual(anchors[0].suspicious, true);
+  assert.strictEqual(anchors[0].url, 'https://evil.example');
+  assert.ok(result.includes(narrowSpace + 'paypal.com/refund'), 'the text after the narrow space must stay outside the anchor');
+});
+
+test('linkify does not flag a URL suspicious for an ordinary space followed by unrelated prose', () => {
+  const anchors = [];
+  Format.linkify('https://example.com/path and then some words', null, anchors);
+  assert.strictEqual(anchors[0].suspicious, false);
+});
+
 test('linkify splits a long run of trailing punctuation in linear time, not quadratic', () => {
   // Mirrors tests/unit/highlight.test.cjs's own adversarial case: a
   // regex shaped like a lazy group followed by a greedy punctuation

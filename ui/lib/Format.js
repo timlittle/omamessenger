@@ -119,14 +119,55 @@ function splitTrailingPunctuation(match) {
   return [match.slice(0, end), match.slice(end)];
 }
 
+// codeRange returns a regex character-class fragment "<char>-<char>"
+// for the two code points, built with String.fromCharCode rather than
+// a \u escape: this file's own no-literal-invisible-character rule
+// (see tests/unit/no-hidden-characters.test.cjs) covers these ranges
+// too, since several are themselves invisible or bidi characters.
+function codeRange(from, to) {
+  return String.fromCharCode(from) + '-' + String.fromCharCode(to);
+}
+
+// RTL_LETTER matches a real right-to-left script letter (Hebrew,
+// Arabic and its extensions) - never a bidi control character, which
+// BIDI_OR_FORMAT_CHAR already catches - that can reorder how the rest
+// of a URL reads once mixed with its own left-to-right punctuation.
+var RTL_LETTER = new RegExp('[' +
+  codeRange(0x0590, 0x05FF) + codeRange(0x0600, 0x06FF) + codeRange(0x0700, 0x074F) +
+  codeRange(0x0780, 0x07BF) + codeRange(0x07C0, 0x07FF) + codeRange(0x08A0, 0x08FF) +
+  codeRange(0xFB1D, 0xFB4F) + codeRange(0xFB50, 0xFDFF) + codeRange(0xFE70, 0xFEFF) +
+  ']');
+
+// NARROW_SPACE_CHAR matches a Unicode space outside the plain ASCII
+// one: it renders almost invisibly, so a URL cut short at one with
+// more URL-shaped text continuing right after it can read as a single,
+// uninterrupted destination even though only the part before the space
+// was actually linked.
+var NARROW_SPACE_CHAR = new RegExp('[' +
+  String.fromCharCode(0x00A0) + String.fromCharCode(0x1680) +
+  String.fromCharCode(0x2028) + String.fromCharCode(0x2029) +
+  String.fromCharCode(0x202F) + String.fromCharCode(0x205F) +
+  String.fromCharCode(0x3000) + codeRange(0x2000, 0x200A) +
+  ']');
+
+// cutByNarrowSpace reports whether text, right after a URL match
+// ending at end, continues with a narrow space immediately followed by
+// more URL-shaped text (see continuesURLTokenLookup).
+function cutByNarrowSpace(text, end, continuesLookup) {
+  return NARROW_SPACE_CHAR.test(text[end] || '') && continuesLookup[end + 1];
+}
+
 // linkify turns http(s) URLs in escaped text into anchors, in color when
 // given, adding one {url, displayText, suspicious} entry to anchors for each
 // (see messageLinkAnchors). The href is the anchor's index (see linkHref);
 // the url is unescaped. suspicious means a caller must confirm before
-// opening: the message hides a format character, or the URL was cut short
-// by a span or mention boundary (see docs/decisions.md).
+// opening: the message hides a format character, the URL carries a real
+// RTL letter, it was cut short by a span or mention boundary, or by a
+// narrow space with more URL-shaped text right after it (see
+// docs/decisions.md).
 function linkify(escaped, color, anchors = [], boundaryContinues = false, hiddenCharAnywhere = false) {
   const style = color ? ` style="color:${color}"` : '';
+  const continuesLookup = continuesURLTokenLookup(escaped);
   return escaped.replace(URL_PATTERN, (match, offset) => {
     // Trimming on match itself would let the scan read an HTML
     // entity's own closing ";" as sentence punctuation (TRAILING_LINK_
@@ -141,8 +182,11 @@ function linkify(escaped, color, anchors = [], boundaryContinues = false, hidden
     const trailing = escapeHtml(rawTrailing);
     const url = rawURL;
     const href = linkHref(anchors.length);
-    const cutShort = boundaryContinues && offset + displayURL.length === escaped.length;
-    anchors.push({ url, displayText: url, suspicious: hiddenCharAnywhere || cutShort });
+    const matchEnd = offset + match.length;
+    const cutShort = (boundaryContinues && offset + displayURL.length === escaped.length)
+      || cutByNarrowSpace(escaped, matchEnd, continuesLookup);
+    const suspicious = hiddenCharAnywhere || cutShort || RTL_LETTER.test(url);
+    anchors.push({ url, displayText: url, suspicious });
     return `<a href="${href}"${style}>${displayURL}</a>${trailing}`;
   });
 }
