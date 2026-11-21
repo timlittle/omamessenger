@@ -185,6 +185,7 @@ ShellRoot {
     if (!root.checkSaveEdit()) return;
     if (!root.checkCancelEdit()) return;
     if (!root.checkTextTruncated()) return;
+    if (!root.checkSpellSuggestionsAtCaret()) return;
 
     console.log("PASS ComposerController");
     Qt.exit(0);
@@ -352,5 +353,26 @@ ShellRoot {
 
     fakeConversation.timeline.notice = "";
     return true;
+  }
+
+  // checkSpellSuggestionsAtCaret drives the command palette's own
+  // "Spelling suggestions" command (compose.spellSuggestions run from
+  // outside the field, where Ctrl+. itself is never seen): a report
+  // found it silently did nothing, since handles() claims every
+  // composer action but run() had no case for this one at all.
+  property int spellSuggestionsAtCaretCount: 0
+
+  function checkSpellSuggestionsAtCaret(): bool {
+    root.spellSuggestionsAtCaretCount = 0;
+    if (!composer.run("compose.spellSuggestions")) return Check.fail("compose.spellSuggestions reported it had nothing to do");
+    if (root.spellSuggestionsAtCaretCount !== 1)
+      return Check.fail("compose.spellSuggestions did not ask the caller to open the picker: count=" + root.spellSuggestionsAtCaretCount);
+
+    return true;
+  }
+
+  Connections {
+    target: composer
+    function onSpellSuggestionsAtCaretRequested() { root.spellSuggestionsAtCaretCount++ }
   }
 }

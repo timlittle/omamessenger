@@ -256,6 +256,15 @@ Item {
     if (root.input) root.input.forceActiveFocus()
   }
 
+  // openSpellSuggestionsAtCaret opens the spelling picker for whatever
+  // word the caret is in or at, the command palette's own "Spelling
+  // suggestions" command reaching the same picker Ctrl+. already opens
+  // from inside the field itself. Does nothing before the field has
+  // ever been loaded (focusInput's own guard).
+  function openSpellSuggestionsAtCaret() {
+    if (root.input) root._openSpellPickerAt(root.input.cursorPosition)
+  }
+
   // The caller's spell.check result can arrive after further typing
   // already moved the text layout, so it is recomputed here too, not
   // only from the text input's own onTextChanged.

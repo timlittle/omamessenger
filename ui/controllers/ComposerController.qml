@@ -121,6 +121,13 @@ Item {
   // leaveComposeRequested asks the caller to move focus out of the composer.
   signal leaveComposeRequested()
 
+  // spellSuggestionsAtCaretRequested asks the caller to open the
+  // spelling picker at the composer's current caret position, for the
+  // command palette's "Spelling suggestions" command: Ctrl+. itself is
+  // handled inside the field directly, which has no route through this
+  // controller at all.
+  signal spellSuggestionsAtCaretRequested()
+
   // handles reports whether this controller owns action.
   function handles(action: string): bool {
     return Actions.owner(action) === "composer";
@@ -140,7 +147,8 @@ Item {
       "message.send": () => { root.submitRequested(); return true; },
       "compose.newline": () => { root.newlineRequested(); return true; },
       "compose.attach": () => { root.paste(); return true; },
-      "compose.attachFile": () => { root.attachFileRequested(); return true; }
+      "compose.attachFile": () => { root.attachFileRequested(); return true; },
+      "compose.spellSuggestions": () => { root.spellSuggestionsAtCaretRequested(); return true; }
     };
 
     const handler = handlers[action];

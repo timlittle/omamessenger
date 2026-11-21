@@ -153,6 +153,10 @@ Item {
       if (root.focusDefault) root.focusDefault()
     }
     function onAttachFileRequested() { conversationView.composer.openFilePicker() }
+    function onSpellSuggestionsAtCaretRequested() {
+      conversationView.focusComposer()
+      conversationView.composer.openSpellSuggestionsAtCaret()
+    }
     function onTextInsertRequested(text) {
       const input = conversationView.composer.input
       if (input) input.insert(input.cursorPosition, text)
