@@ -45,12 +45,21 @@ function search(items, query, textOf, tieBreak) {
 // candidates: a single string, or several (a label and its keywords),
 // each scored on its own and the highest kept, so a command whose label
 // alone would only score a scattered fuzzy match still ranks by its
-// exact keyword instead (see chat.markUnread's "read" keyword).
+// exact keyword instead (see chat.markUnread's "read" keyword). The
+// first candidate is always the item's own primary text (a command's
+// label, a conversation's title, ...; see DEFAULT_MODE's textOf), so
+// labelBonus only ever rewards an exact or prefix match there, never a
+// secondary keyword: typing a command's own name in full must always
+// resolve to that command, not to another one that merely keeps the
+// same words among its search keywords (see "Send later" vs the
+// scheduled-message commands' own "send later" keyword).
 function bestScore(candidates, wanted) {
   const texts = Array.isArray(candidates) ? candidates : [candidates];
   let best = 0;
-  for (const text of texts) {
-    best = Math.max(best, score((text ?? '').toLowerCase(), wanted));
+  for (let i = 0; i < texts.length; i++) {
+    const text = (texts[i] ?? '').toLowerCase();
+    const bonus = i === 0 ? labelBonus(text, wanted) : 0;
+    best = Math.max(best, bonus + score(text, wanted));
   }
   return best;
 }
@@ -145,6 +154,28 @@ function score(text, wanted) {
   }
 
   return wordTier(text, wanted) * TIER_WEIGHT + fuzzy;
+}
+
+// LABEL_EXACT_BONUS and LABEL_PREFIX_BONUS sit comfortably above any
+// score() can reach through wordTier's own top tier plus fuzzy credit,
+// so an item whose own primary text exactly names, or starts with,
+// what was typed always outranks another item that only ties it on an
+// ordinary word-start or fuzzy match (see bestScore).
+const LABEL_EXACT_BONUS = TIER_WEIGHT * 10;
+const LABEL_PREFIX_BONUS = TIER_WEIGHT * 5;
+
+// labelBonus adds LABEL_EXACT_BONUS when text equals wanted outright,
+// or LABEL_PREFIX_BONUS when text merely starts with it, so typing a
+// command's full name, or the start of it, always resolves to that
+// command first (see bestScore).
+function labelBonus(text, wanted) {
+  if (text === wanted) {
+    return LABEL_EXACT_BONUS;
+  }
+  if (text.startsWith(wanted)) {
+    return LABEL_PREFIX_BONUS;
+  }
+  return 0;
 }
 
 // MODES says, for every palette mode but the default "commands" one,

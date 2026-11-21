@@ -436,6 +436,31 @@ test('commands mode: real "mark" query surfaces both read-state commands first',
   assert.deepEqual(top, ['chat.markRead', 'chat.markUnread']);
 });
 
+// The report this covers: typing the composer's own button label,
+// "Send later", listed the four scheduled-message commands above
+// "Send later" itself, because each carries "send later" as a search
+// keyword and ties it on score alone; Enter then ran "Send scheduled
+// message now" instead of opening the send-later picker. An exact
+// match of a command's own label must win outright.
+test('commands mode: real "Send later" query ranks the composer\'s own command first', () => {
+  const results = Palette.results('commands', { query: 'Send later' });
+
+  assert.strictEqual(results[0].action, 'compose.sendLater');
+});
+
+// A label that merely starts with the typed query ranks next, still
+// above an item that only ties the existing fuzzy/keyword ranking.
+test('search: a label prefix match outranks a tied keyword match', () => {
+  const items = [
+    { label: 'Send scheduled message now', keywords: ['send later'] },
+    { label: 'Send later for tomorrow', keywords: [] }
+  ];
+
+  const ranked = Palette.search(items, 'send later', (c) => [c.label].concat(c.keywords));
+
+  assert.strictEqual(ranked[0].label, 'Send later for tomorrow');
+});
+
 // The real command list for "archive": the plain "Archive or unarchive
 // chat" must rank above the two compound actions that also mark the
 // chat read, chat.archiveRead before list.archiveAllRead (their
