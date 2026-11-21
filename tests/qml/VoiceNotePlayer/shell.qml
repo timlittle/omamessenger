@@ -22,6 +22,7 @@ ShellRoot {
     if (!root.checkPlayingGlyph()) return;
     if (!root.checkUnplayable()) return;
     if (!root.checkOpensExternallyHint()) return;
+    if (!root.checkAutoDownloadBeforePlayFetchDoesNotHintExternal()) return;
     if (!root.checkFallback()) return;
     if (!root.checkAudioFileShowsItsOwnName()) return;
 
@@ -107,6 +108,7 @@ ShellRoot {
   function checkOpensExternallyHint(): bool {
     player.path = "/tmp/voice-message.ogg";
     player.playable = false;
+    player.playKnown = true;
 
     const button = Check.find(player, "voicePlayButton");
     if (button.tooltipText !== "Open in your own application")
@@ -115,6 +117,27 @@ ShellRoot {
 
     player.path = "";
     player.playable = true;
+    player.playKnown = false;
+    return true;
+  }
+
+  // checkAutoDownloadBeforePlayFetchDoesNotHintExternal reproduces an
+  // auto-downloaded voice note whose ordinary fetch has set path, but
+  // whose play fetch (which alone decides playable) has not answered
+  // yet: playable sits at its own safe default, false, so without
+  // gating on playKnown the button would wrongly claim it opens
+  // externally - although clicking it actually starts the real play
+  // fetch and plays it in place.
+  function checkAutoDownloadBeforePlayFetchDoesNotHintExternal(): bool {
+    player.path = "/tmp/voice-message.ogg";
+    player.playable = false;
+    player.playKnown = false;
+
+    const button = Check.find(player, "voicePlayButton");
+    if (button.tooltipText !== "Play voice message")
+      return Check.fail("tooltip is \"" + button.tooltipText + "\", want the ordinary play hint while the play verdict is still unknown");
+
+    player.path = "";
     return true;
   }
 

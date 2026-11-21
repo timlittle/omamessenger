@@ -291,6 +291,7 @@ Column {
         failedReason: root.message && root.message.mediaFailedReason ? root.message.mediaFailedReason : ""
         available: root.voiceNotes.available
         playable: !!root.message && !!root.message.mediaPlayable
+        playKnown: !!root.message && !!root.message.mediaPlayKnown
         preparing: !!root.message && !!root.message.mediaPreparing
         playing: root.voiceNotes.available && !!root.message && root.voiceNotes.playingId === root.message.id && root.voiceNotes.playing
         positionMs: playing ? root.voiceNotes.positionMs : 0

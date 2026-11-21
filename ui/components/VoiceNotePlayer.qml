@@ -41,6 +41,12 @@ Item {
   // this never shows a false "will open externally" hint before a
   // fetch has even run.
   property bool playable: true
+  // playKnown is true once a play fetch has actually answered for this
+  // voice note (see MessageTimeline.mediaPlayKnown): playable stays
+  // false, its own safe default, for every ordinary auto-download
+  // before that answer lands, which must never read as "this opens
+  // externally" on its own.
+  property bool playKnown: false
   // preparing is true while a play fetch for this voice note is in
   // flight, shown as a "Preparing…" tooltip.
   property bool preparing: false
@@ -78,12 +84,16 @@ Item {
   // to show, so the play button's tooltip can say why without ever
   // showing the error itself.
   readonly property string _unavailableHint: Format.mediaFailureReason(root.failedReason)
-  // _opensExternally is true once the file is downloaded but the
-  // helper's own verdict says its bytes are not safe to decode in
-  // place: the button still works, but opened() falls through to the
-  // gated external-open path instead of in-window playback (see
-  // MediaController._selectOrOpenVoice).
-  readonly property bool _opensExternally: !!root.path && !root.playable
+  // _opensExternally is true once a play fetch has actually answered
+  // and said this file's bytes are not safe to decode in place: the
+  // button still works, but opened() falls through to the gated
+  // external-open path instead of in-window playback (see
+  // MediaController._selectOrOpenVoice). Gated on playKnown, not just
+  // path and playable, since an ordinary auto-download sets path
+  // long before any play fetch has run, with playable still at its
+  // own safe-default false - which must read as "not decided yet",
+  // never as "will open externally".
+  readonly property bool _opensExternally: root.playKnown && !!root.path && !root.playable
   // _isVoiceNote is true for a push-to-talk voice note, false for an
   // ordinary audio message (media.kind "audio"): both play through
   // this one player once media.fetch says they are safe to, but only a
