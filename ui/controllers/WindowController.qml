@@ -245,7 +245,7 @@ Item {
       // once a time is picked, so opening it anyway let a person pick
       // a time for nothing.
       "compose.sendLater": () => {
-        const hasDraft = !!(root.composerController && (root.composerController.draft || root.composerController.attachmentPath));
+        const hasDraft = !!(root.composerController && (root.composerController.draft.trim() || root.composerController.attachmentPath));
         if (hasDraft) root.openPalette("sendLaterCustom");
       },
       "scheduled.show": () => root.openPalette("scheduledMessages"),
@@ -536,7 +536,7 @@ Item {
   function _scheduleDraft(at: real): void {
     if (!root.composerController || !root.conversationController || !root.scheduledController) return;
 
-    const text = root.composerController.draft;
+    const text = root.composerController.draft.trim();
     if (!text || root.composerController.attachmentPath) return;
 
     const editingId = root.composerController.scheduledEditId;

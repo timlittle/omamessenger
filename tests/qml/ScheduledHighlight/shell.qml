@@ -41,6 +41,7 @@ ShellRoot {
     property var sendScheduledNowCalls: []
     property var cancelScheduledCalls: []
     property var editScheduledCalls: []
+    property var scheduleCalls: []
 
     signal event(string name, var data)
 
@@ -72,6 +73,11 @@ ShellRoot {
       if (method === "messages.cancelScheduled") {
         service.cancelScheduledCalls.push(params.scheduledId);
         callback(null);
+        return;
+      }
+      if (method === "messages.schedule") {
+        service.scheduleCalls.push(params.text);
+        callback(null, {});
         return;
       }
       if (method === "messages.editScheduled") {
@@ -273,6 +279,20 @@ ShellRoot {
     windowController.run("compose.sendLater");
     if (windowController.paletteOpen)
       return Check.fail("compose.sendLater opened the send-later prompt on an empty draft");
+
+    // A whitespace-only draft is not real text either: both the
+    // prompt and _scheduleDraft's own guard must treat it the same
+    // as an empty one, not as something worth scheduling.
+    composerController.setDraft("   ");
+    windowController.run("compose.sendLater");
+    if (windowController.paletteOpen)
+      return Check.fail("compose.sendLater opened the send-later prompt on a whitespace-only draft");
+
+    windowController._scheduleDraft(Date.now() + 3600000);
+    if (service.scheduleCalls.length !== 0)
+      return Check.fail("_scheduleDraft queued a whitespace-only draft: " + JSON.stringify(service.scheduleCalls));
+
+    composerController.setDraft("");
 
     stepper.attempts = 0;
     root.waitForScheduledLoaded();
