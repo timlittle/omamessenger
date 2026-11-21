@@ -79,17 +79,41 @@ function hints(message, bindings) {
   return parts.join(' · ');
 }
 
-// links returns every link the message's open key (o) can reach, as
-// {url, displayText} pairs, matching exactly what the bubble itself
-// renders (see Format.messageLinkAnchors) rather than a plain regex
-// match, which could disagree with the bubble across a formatting or
-// mention span boundary (see docs/decisions.md). A link preview's own
-// URL is never included; only a click on its card reaches that.
+// links returns every distinct link the message's open key (o) can
+// reach, as {url, displayText, suspicious} entries, matching what the
+// bubble itself renders (see Format.messageLinkAnchors) rather than a
+// plain regex match, which could disagree with the bubble across a
+// formatting or mention span boundary (see docs/decisions.md). A link
+// preview's own URL is never included; only a click on its card
+// reaches that. messageLinkAnchors reports one entry per href even
+// when a nested style cuts a single link span into several adjoining
+// anchors that share the same url and whole visible text (see
+// Format.styledSegment) - each needs its own href there for a click to
+// resolve correctly, but this chooser's own list must show that one
+// link only once, carrying true for suspicious if any of its pieces
+// did.
 function links(message) {
   const text = message && message.text ? message.text : '';
   const mentions = Timeline.mentions(message);
   const formatting = Timeline.formatting(message);
-  return Format.messageLinkAnchors(text, mentions, formatting);
+  return dedupeLinks(Format.messageLinkAnchors(text, mentions, formatting));
+}
+
+// dedupeLinks collapses anchors sharing the same url and displayText
+// into one entry each, in first-seen order, suspicious true if any of
+// the pieces it stands in for was.
+function dedupeLinks(anchors) {
+  const byKey = new Map();
+  for (const a of anchors) {
+    const key = a.url + '\u0000' + a.displayText;
+    const existing = byKey.get(key);
+    if (existing) {
+      existing.suspicious = existing.suspicious || a.suspicious;
+    } else {
+      byKey.set(key, Object.assign({}, a));
+    }
+  }
+  return Array.from(byKey.values());
 }
 
 // primaryLink returns the one link the open key (o) opens when the

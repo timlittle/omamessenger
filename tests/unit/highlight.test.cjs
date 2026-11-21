@@ -197,6 +197,21 @@ test('links agrees with the bubble when a formatting span starts at the exact ch
   assert.deepEqual(Highlight.links(disguised), [{ url: 'https://bank.example', displayText: 'https://bank.example', suspicious: true }]);
 });
 
+test('links lists a link cut by a nested style only once, even though its href-indexed anchors count it twice', () => {
+  // Format.messageLinkAnchors reports one entry per href, so a bold
+  // span cutting a link span into two adjoining anchors (see
+  // Format.styledSegment) duplicates its url and whole visible text;
+  // the chooser this backs must still list that one link only once.
+  const url = 'https://x.io';
+  const spans = [
+    { kind: 'link', start: 2, end: 11, url },
+    { kind: 'bold', start: 2, end: 6 }
+  ];
+  assert.deepEqual(Highlight.links(message({ text: 'a bold link', formatting: spans })), [
+    { url, displayText: 'bold link', suspicious: false }
+  ]);
+});
+
 test('links agrees with the bubble when a would-be URL spans two Markdown table cells', () => {
   // A GitHub-style pipe table's own cells are linkified one at a time
   // (see ui/lib/Markdown.js's tableHtml/cellHtml): "https://bank.example.com"
@@ -243,7 +258,12 @@ test('links always equals the bubble\'s own anchors: a property check over many 
       : [];
 
     const got = Highlight.links(message({ text, mentions, formatting }));
-    const want = Format.messageLinkAnchors(text, mentions, formatting);
+    // A link span cut by a nested style (see Format.styledSegment)
+    // reports one anchor per href, sharing the same url and whole
+    // visible text; links() collapses those down to one entry each,
+    // so the bubble's own anchors need the same collapsing applied
+    // before the two can be compared.
+    const want = Highlight.dedupeLinks(Format.messageLinkAnchors(text, mentions, formatting));
     assert.deepEqual(got, want,
       `case ${i}: text=${JSON.stringify(text)} mentions=${JSON.stringify(mentions)} formatting=${JSON.stringify(formatting)}`);
   }
