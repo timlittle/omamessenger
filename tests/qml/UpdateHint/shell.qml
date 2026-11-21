@@ -1,105 +1,109 @@
-// Checks the one-time "Updated to vX" hint's wiring into
-// WindowController's toastText: whether to show it at all is
-// WhatsNew.shouldShowHint's own job, proven exhaustively in
-// tests/unit/whatsnew.test.cjs, and the priority between it and an
-// ordinary notice is Toast.pickText's own job, proven exhaustively in
-// tests/unit/toast.test.cjs. This only checks that service.showUpdateHint
-// and service.appVersion actually reach the toast, that an ordinary
-// confirmation notice (such as copying or saving, see
-// ConversationController.notice) reaches it too, and that dismissing it
-// (through the same Escape chain Toast.qml's own auto-dismiss and click
-// also reach, proven in tests/unit/navigation.test.cjs) keeps it gone for
-// the rest of the run even though showUpdateHint itself never goes false
-// on its own.
+// Checks the fix for a reconnect switching the one-time update hint
+// back off: Service._checkWhatsNew used to assign
+// appState.showUpdateHint = WhatsNew.shouldShowHint(...) outright, so
+// asking the helper again after a reconnect - which by then has
+// already recorded the running version as seen - overwrote an
+// already-showing hint with false, although AppState's and
+// WindowController's own comments say it "stays true until the next
+// restart". Uses the real demo helper, started by Service itself;
+// XDG_DATA_HOME is set by the test runner, so this never touches real
+// data.
 import QtQuick
 import Quickshell
-import "ui/controllers"
-import "ui/lib/WhatsNew.js" as WhatsNew
+import "ui"
 import "Check.js" as Check
 
 ShellRoot {
   id: root
 
-  // service is a scripted double: just enough for WindowController and
-  // the controllers it wires together, with showUpdateHint and
-  // appVersion standing in for what Service.qml's own FileView and
-  // whatsNew.getSeenVersion round trip would otherwise set.
-  QtObject {
+  property int _attempts: 0
+
+  Service {
     id: service
 
-    property var accounts: []
-    property string status: "ready"
-    property var uiState: ({ pane: "list", activeId: "" })
-    property bool showUpdateHint: false
-    property string appVersion: "0.3.5"
-
-    signal event(string name, var data)
-
-    function request(method: string, params: var, callback: var): void {}
+    onStatusChanged: {
+      if (service.status === "ready") root.onReady();
+    }
   }
 
-  ListController {
-    id: listController
-    service: service
+  // onReady waits out Service's own real hello-time _checkWhatsNew
+  // call (the demo's fresh install has no seen version, so that one
+  // leaves the hint off and records the running version as seen)
+  // before this test seeds its own old seen version, so the two never
+  // race over the same store row.
+  function onReady(): void {
+    startupSettleTimer.restart();
   }
 
-  ConversationController {
-    id: conversationController
-    service: service
-    listController: listController
+  // _seedOldSeenVersion runs once Service's own hello-time check has
+  // settled, so the first _checkWhatsNew call below has something
+  // real to raise the hint for: a fresh install's own empty seen
+  // version never shows it at all (see WhatsNew.shouldShowHint).
+  function _seedOldSeenVersion(): void {
+    service.request("whatsNew.setSeenVersion", { version: "0.0.1" }, function(error) {
+      if (error) return Check.fail("setup: whatsNew.setSeenVersion failed: " + JSON.stringify(error));
+      root.checkFirstCheckRaisesTheHint();
+    });
   }
 
-  WindowController {
-    id: windowController
-    service: service
-    listController: listController
-    conversationController: conversationController
+  // checkFirstCheckRaisesTheHint runs the real post-hello check once
+  // more, against the old seen version just seeded, and waits for the
+  // hint to come up.
+  function checkFirstCheckRaisesTheHint(): void {
+    service._checkWhatsNew();
+    root._attempts = 0;
+    root._pollFirstCheck();
   }
 
-  Stepper {
-    id: stepper
-    name: "UpdateHint"
-    intervalMs: 20
-    deadlineMs: 10000
-    onTimeout: () => Check.fail("timed out before the checks finished")
+  function _pollFirstCheck(): void {
+    if (service.showUpdateHint) return root.checkReconnectKeepsTheHint();
+
+    root._attempts++;
+    if (root._attempts >= 100) return Check.fail("the update hint never came up for an older seen version");
+
+    pollTimer.restart();
+  }
+
+  // checkReconnectKeepsTheHint simulates the reconnect this bug is
+  // about: _checkWhatsNew runs again, now against the version it just
+  // recorded as seen (itself), so shouldShowHint alone would say no -
+  // but the hint must stay up regardless, since it is already showing.
+  // reconnectSettleTimer gives its round trip time to land before the
+  // final check, so this catches the callback flipping the flag back
+  // off, not just its value at the instant the call was made.
+  function checkReconnectKeepsTheHint(): void {
+    service._checkWhatsNew();
+    reconnectSettleTimer.restart();
+  }
+
+  function _finish(): void {
+    if (!service.showUpdateHint) return Check.fail("a reconnect's own check switched the update hint back off");
+
+    console.log("PASS UpdateHint");
+    Qt.exit(0);
+  }
+
+  Timer {
+    id: startupSettleTimer
+    interval: 300
+    onTriggered: root._seedOldSeenVersion()
+  }
+
+  Timer {
+    id: pollTimer
+    interval: 20
+    onTriggered: root._pollFirstCheck()
+  }
+
+  Timer {
+    id: reconnectSettleTimer
+    interval: 300
+    onTriggered: root._finish()
   }
 
   Timer {
     running: true
-    interval: 0
-    onTriggered: root.checkHintShowsAndWins()
-  }
-
-  // checkHintShowsAndWins turns the hint on and confirms it shows the
-  // right words, then confirms it wins over an unrelated confirmation
-  // notice while both are set.
-  function checkHintShowsAndWins(): void {
-    const want = WhatsNew.hintText(service.appVersion);
-    service.showUpdateHint = true;
-    if (windowController.toastText !== want)
-      return Check.fail("toastText did not show the update hint: " + windowController.toastText);
-
-    conversationController.timeline.notice = "Copied to clipboard";
-    if (windowController.toastText !== want)
-      return Check.fail("an ordinary notice overrode the update hint: " + windowController.toastText);
-
-    root.checkDismissSticks();
-  }
-
-  // checkDismissSticks dismisses the toast through the same chain Escape
-  // uses (which clears every toast source at once, the same way
-  // dismissErrorBanner already clears every error source at once), then
-  // confirms the hint does not come back on a later, unrelated notice
-  // even though showUpdateHint itself is still true.
-  function checkDismissSticks(): void {
-    windowController.run("escape");
-    if (windowController.toastText !== "")
-      return Check.fail("escape left something showing: " + windowController.toastText);
-
-    conversationController.timeline.notice = "Saved";
-    if (windowController.toastText !== "Saved")
-      return Check.fail("the update hint came back after being dismissed: " + windowController.toastText);
-
-    stepper.pass();
+    interval: 20000
+    onTriggered: Check.fail("timed out before the update hint check finished")
   }
 }

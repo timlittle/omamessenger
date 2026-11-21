@@ -283,7 +283,10 @@ Item {
     root.request("whatsNew.getSeenVersion", {}, function(error, result) {
       if (error) return;
 
-      appState.showUpdateHint = WhatsNew.shouldShowHint(appState.helperVersion, result.version);
+      // Never lowered once raised: a reconnect within the same run asks
+      // again (see this function's own header comment) and must not
+      // flip an already-showing hint back off for the rest of the run.
+      appState.showUpdateHint = appState.showUpdateHint || WhatsNew.shouldShowHint(appState.helperVersion, result.version);
       root.request("whatsNew.setSeenVersion", { version: appState.helperVersion }, function() {});
     });
   }
