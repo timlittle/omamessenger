@@ -72,6 +72,7 @@ var BINDINGS = [
   { action: 'cursor.top', keys: ['g', 'Home'], contexts: ['list'], label: 'First chat' },
   { action: 'cursor.bottom', keys: ['G', 'End'], contexts: ['list'], label: 'Last chat' },
   { action: 'chat.open', keys: ['Enter', 'l', 'o', 'i'], contexts: ['list'], label: 'Open chat', hint: true },
+  { action: 'list.focusSearch', keys: ['/'], contexts: ['list'], label: 'Search chats', hint: true },
   { action: 'pane.conversation', keys: ['Tab'], contexts: ['list'], label: 'Go to conversation' },
   { action: 'chat.mute', keys: ['m'], contexts: ['list', 'conversation'], label: 'Mute or unmute chat', command: true },
   { action: 'chat.pin', keys: [], contexts: ['list', 'conversation'], label: 'Pin or unpin chat', command: true },

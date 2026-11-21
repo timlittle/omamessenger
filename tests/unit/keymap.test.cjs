@@ -43,6 +43,7 @@ const cases = [
   ['list', KEY.Enter, 0, '\r', 'chat.open'],
   ['list', KEY.Tab, 0, '\t', 'pane.conversation'],
   ['list', letter('m'), 0, 'm', 'chat.mute'],
+  ['list', KEY.Slash, 0, '/', 'list.focusSearch'],
 
   ['conversation', letter('j'), 0, 'j', 'message.highlightNewer'],
   ['conversation', letter('k'), 0, 'k', 'message.highlightOlder'],

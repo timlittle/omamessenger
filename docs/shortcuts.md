@@ -34,6 +34,7 @@ The conversation list also has its own, separate search field, above the list; n
 | --- | --- |
 | j / k | Move the selection down / up |
 | Enter, i, l or o | Open the selected conversation |
+| / | Focus the list's own search field |
 | m | Mute / unmute |
 | Shift+A | Archive and mark read, after asking "Archive …?" first; unarchive at once, with no question, on a chat that is already archived |
 | u | Undo the last archive, unarchive, mute, pin, unpin, hide or block (see below) |

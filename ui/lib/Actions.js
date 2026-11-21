@@ -14,6 +14,7 @@ var OWNERS = {
   // palette instead (see WindowController), so it is owned there.
   'list.showAll': 'list',
   'list.unread': 'list',
+  'list.focusSearch': 'list',
   'rail.all': 'list',
   'rail.whatsapp': 'list',
   'rail.telegram': 'list',

@@ -175,8 +175,8 @@ Item {
   // controller leaves search while it still holds real focus (the
   // Escape chain only updates the controller's flag). Ctrl+G used to
   // request this field's focus directly; it opens the command palette
-  // now instead (see WindowController), so this only ever mirrors a
-  // mouse click into the field.
+  // now instead (see WindowController). "/" in the list context still
+  // requests it directly, through searchFocusRequested.
   Connections {
     target: root.listController
 
@@ -185,6 +185,8 @@ Item {
       listColumn.searchField.focus = false
       if (root.focusDefault) root.focusDefault()
     }
+
+    function onSearchFocusRequested() { listColumn.focusSearch() }
   }
 
   Connections {

@@ -184,6 +184,10 @@ Item {
   // neighbour, which would mark that neighbour read as a side effect.
   signal conversationFolded(string id)
 
+  // searchFocusRequested asks the caller to move keyboard focus into
+  // the list's own search field, the same as a click on it.
+  signal searchFocusRequested()
+
   // handles reports whether this controller owns action.
   function handles(action: string): bool {
     return Actions.owner(action) === "list";
@@ -227,7 +231,8 @@ Item {
       "chat.snoozeNextWeek": () => root.setReminderOnCurrent(Snooze.nextWeek(Date.now())),
       "chat.unsnooze": () => root.setReminderOnCurrent(0),
       "list.showAll": () => root.setShowAll(!root.showAll),
-      "list.unread": () => root.setUnreadView(!root.unreadView)
+      "list.unread": () => root.setUnreadView(!root.unreadView),
+      "list.focusSearch": () => root.searchFocusRequested()
     };
 
     const handler = handlers[action];
