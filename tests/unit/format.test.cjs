@@ -208,6 +208,34 @@ test('linkify does not flag a URL suspicious for an ordinary space followed by u
   assert.strictEqual(anchors[0].suspicious, false);
 });
 
+// A variation selector (U+FE0F, the character that turns a plain heart
+// glyph into the red heart emoji) and a tag character (part of a
+// subdivision flag's own tag sequence) are legitimate emoji, not hidden
+// text, so a message carrying one elsewhere must not mark an unrelated
+// link suspicious - but a URL carrying one inside its own text still is.
+test('messageLinkAnchors does not flag a link suspicious just because the message also has a heart emoji', () => {
+  const anchors = Format.messageLinkAnchors('I love this ❤️ https://example.com/path', [], []);
+  assert.strictEqual(anchors[0].suspicious, false);
+});
+
+test('messageLinkAnchors does not flag a link suspicious just because the message also has a flag built from tag characters', () => {
+  const flag = String.fromCodePoint(0x1f3f4, 0xe0067, 0xe0062, 0xe0065, 0xe006e, 0xe0067, 0xe007f);
+  const anchors = Format.messageLinkAnchors(`${flag} https://example.com/path`, [], []);
+  assert.strictEqual(anchors[0].suspicious, false);
+});
+
+test('linkify still flags a URL suspicious when a variation selector sits inside the URL itself', () => {
+  const anchors = [];
+  Format.linkify('https://example.com/' + String.fromCharCode(0xfe0f) + 'path', null, anchors);
+  assert.strictEqual(anchors[0].suspicious, true);
+});
+
+test('linkify still flags a URL suspicious when a tag character sits inside the URL itself', () => {
+  const anchors = [];
+  Format.linkify('https://example.com/' + String.fromCodePoint(0xe0020) + 'path', null, anchors);
+  assert.strictEqual(anchors[0].suspicious, true);
+});
+
 test('linkify splits a long run of trailing punctuation in linear time, not quadratic', () => {
   // Mirrors tests/unit/highlight.test.cjs's own adversarial case: a
   // regex shaped like a lazy group followed by a greedy punctuation

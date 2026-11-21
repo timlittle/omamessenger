@@ -244,7 +244,13 @@ func isASCIIControlRune(r rune) bool {
 }
 
 // bidiOrFormatRanges are the inclusive Unicode rune ranges
-// isBidiOrFormatRune flags, each a [low, high] pair.
+// isBidiOrFormatRune flags, each a [low, high] pair. Variation
+// selectors (U+FE00-U+FE0F, U+E0100-U+E01EF) and tag characters
+// (U+E0000-U+E007F) are deliberately absent: both are legitimate
+// parts of real emoji (a heart's own U+FE0F, a subdivision flag's tag
+// sequence), not hidden or disguising text, so stripping them from a
+// name, file name or reaction would mangle a real emoji rather than
+// catch an attack.
 var bidiOrFormatRanges = [...][2]rune{
 	{0x00AD, 0x00AD},
 	{0x061C, 0x061C},
@@ -253,10 +259,7 @@ var bidiOrFormatRanges = [...][2]rune{
 	{0x202A, 0x202E},
 	{0x2060, 0x2064},
 	{0x2066, 0x2069},
-	{0xFE00, 0xFE0F},
 	{0xFEFF, 0xFEFF},
-	{0xE0000, 0xE007F},
-	{0xE0100, 0xE01EF},
 	{0x2028, 0x2029},
 }
 

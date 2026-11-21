@@ -78,19 +78,15 @@ func TestCapDisplayName_StripsArabicLetterMark(t *testing.T) {
 }
 
 // TestCapDisplayName_StripsAdditionalInvisibleCharacters confirms the
-// Mongolian vowel separator, soft hyphen, variation selectors (both
-// BMP and the supplementary plane) and tag characters - every one
-// invisible or near-invisible in a rendered name - are stripped the
-// same as the other bidi and format characters above.
+// Mongolian vowel separator and soft hyphen - both invisible in a
+// rendered name - are stripped the same as the other bidi and format
+// characters above.
 func TestCapDisplayName_StripsAdditionalInvisibleCharacters(t *testing.T) {
 	t.Parallel()
 
 	for name, ch := range map[string]string{
-		"Mongolian vowel separator":     mongolianVowelSeparator,
-		"soft hyphen":                   softHyphen,
-		"variation selector":            variationSelector,
-		"tag character":                 tagCharacter,
-		"variation selector supplement": variationSelectorSupplement,
+		"Mongolian vowel separator": mongolianVowelSeparator,
+		"soft hyphen":               softHyphen,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -98,6 +94,29 @@ func TestCapDisplayName_StripsAdditionalInvisibleCharacters(t *testing.T) {
 			got := domain.CapDisplayName("Mum" + ch + "evil")
 			if got != "Mumevil" {
 				t.Errorf("CapDisplayName with %s = %q, want it stripped", name, got)
+			}
+		})
+	}
+}
+
+// TestCapDisplayName_KeepsVariationSelectorsAndTagCharacters confirms
+// a variation selector and a tag character survive a display name:
+// both are legitimate parts of emoji (a heart's own U+FE0F, a
+// subdivision flag's tag sequence), not a spoofing trick.
+func TestCapDisplayName_KeepsVariationSelectorsAndTagCharacters(t *testing.T) {
+	t.Parallel()
+
+	for name, ch := range map[string]string{
+		"variation selector":            variationSelector,
+		"tag character":                 tagCharacter,
+		"variation selector supplement": variationSelectorSupplement,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			name := "heart" + ch
+			if got := domain.CapDisplayName(name); got != name {
+				t.Errorf("CapDisplayName(%q) = %q, want it kept", name, got)
 			}
 		})
 	}
@@ -146,5 +165,17 @@ func TestCapFileName_StripsBidiAndFormatCharacters(t *testing.T) {
 	got := domain.CapFileName("invoice" + rightToLeftOverride + "gnp.exe")
 	if got != "invoicegnp.exe" {
 		t.Errorf("CapFileName(%q) = %q, want the right-to-left override stripped", "invoice<RLO>gnp.exe", got)
+	}
+}
+
+// TestCapFileName_KeepsVariationSelectorsAndTagCharacters confirms a
+// file name carrying an emoji built from a variation selector or a
+// tag character, such as a flag someone named a photo after, keeps it.
+func TestCapFileName_KeepsVariationSelectorsAndTagCharacters(t *testing.T) {
+	t.Parallel()
+
+	name := "flag" + tagCharacter + ".jpg"
+	if got := domain.CapFileName(name); got != name {
+		t.Errorf("CapFileName(%q) = %q, want it kept", name, got)
 	}
 }

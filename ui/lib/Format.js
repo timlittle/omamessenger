@@ -161,10 +161,10 @@ function cutByNarrowSpace(text, end, continuesLookup) {
 // given, adding one {url, displayText, suspicious} entry to anchors for each
 // (see messageLinkAnchors). The href is the anchor's index (see linkHref);
 // the url is unescaped. suspicious means a caller must confirm before
-// opening: the message hides a format character, the URL carries a real
-// RTL letter, it was cut short by a span or mention boundary, or by a
-// narrow space with more URL-shaped text right after it (see
-// docs/decisions.md).
+// opening: the message hides a format character, the URL itself carries a
+// hidden or unusual character or a real RTL letter, it was cut short by a
+// span or mention boundary, or by a narrow space with more URL-shaped text
+// right after it (see docs/decisions.md).
 function linkify(escaped, color, anchors = [], boundaryContinues = false, hiddenCharAnywhere = false) {
   const style = color ? ` style="color:${color}"` : '';
   const continuesLookup = continuesURLTokenLookup(escaped);
@@ -185,7 +185,7 @@ function linkify(escaped, color, anchors = [], boundaryContinues = false, hidden
     const matchEnd = offset + match.length;
     const cutShort = (boundaryContinues && offset + displayURL.length === escaped.length)
       || cutByNarrowSpace(escaped, matchEnd, continuesLookup);
-    const suspicious = hiddenCharAnywhere || cutShort || RTL_LETTER.test(url);
+    const suspicious = hiddenCharAnywhere || cutShort || RTL_LETTER.test(url) || HIDDEN_OR_UNUSUAL_CHAR.test(url);
     anchors.push({ url, displayText: url, suspicious });
     return `<a href="${href}"${style}>${displayURL}</a>${trailing}`;
   });
@@ -270,16 +270,24 @@ function renderMessage(text, linkColor, tableBorderColor, mentions, spans) {
 var LINK_SCHEMES = ['http:', 'https:', 'mailto:', 'tg:'];
 
 // HIDDEN_OR_UNUSUAL_CHAR matches what never belongs in a link: a backslash
-// (browsers treat it as '/'), whitespace, control and invisible format characters.
-// \uDB40[\uDC00-\uDC7F] is the UTF-16 surrogate pair range for the tag
-// characters (U+E0000-U+E007F); \uDB40[\uDD00-\uDDEF] is the variation
-// selectors supplement (U+E0100-U+E01EF). Both share plane 14's one
-// high surrogate, \uDB40.
+// (browsers treat it as '/'), whitespace, control and invisible format
+// characters. \uDB40[\uDC00-\uDC7F] is the UTF-16 surrogate pair range for
+// the tag characters (U+E0000-U+E007F); \uDB40[\uDD00-\uDDEF] is the
+// variation selectors supplement (U+E0100-U+E01EF). Both share plane 14's
+// one high surrogate, \uDB40. Variation selectors and tag characters are
+// legitimate parts of real emoji (a heart's own U+FE0F, a subdivision
+// flag's tag sequence), so they are kept here only because this regex
+// checks a URL's own text, where one is still unusual, never the message
+// text around it (see BIDI_OR_FORMAT_CHAR).
 var HIDDEN_OR_UNUSUAL_CHAR = /[\\\s\x00-\x1f\x7f\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFE00-\uFE0F\uFEFF]|\uDB40[\uDC00-\uDC7F\uDD00-\uDDEF]/;
 
 // BIDI_OR_FORMAT_CHAR matches invisible format characters, such as a bidi
-// override that can reverse how a nearby link reads.
-var BIDI_OR_FORMAT_CHAR = /[\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFE00-\uFE0F\uFEFF]|\uDB40[\uDC00-\uDC7F\uDD00-\uDDEF]/;
+// override that can reverse how a nearby link reads. Variation selectors
+// and tag characters are deliberately absent: both are legitimate parts of
+// real emoji, not hidden or disguising text, so a message carrying one must
+// not mark every link in it suspicious (a URL carrying one inside its own
+// text still is, via HIDDEN_OR_UNUSUAL_CHAR - see linkify and styledSegment).
+var BIDI_OR_FORMAT_CHAR = /[\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/;
 
 // URL_TOKEN_CHAR matches a character URL_PATTERN's body would consume; keep the two in sync.
 var URL_TOKEN_CHAR = /[^\u0009\u000a\u000b\u000c\u000d \u00A0\u1680\u2028\u2029\u202F\u205F\u3000\u2000-\u200A<\x22&]/;
