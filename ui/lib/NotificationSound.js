@@ -19,17 +19,22 @@ function settingState(raw) {
 
 // resolve decides which of a conversation's custom sound, its
 // service's manifest setting or the global default should play, in
-// that precedence order. Returns { source: 'silent' } when nothing
-// applies; otherwise { source, path }, with path omitted for
-// 'conversation' since sounds.fetch looks that one up by id instead.
+// that precedence order. An explicit "none" default is a kill switch,
+// checked first: manifest.json's own description says it "stops a
+// per-service sound below from being asked for either", so it beats
+// even a service's own path, not just its "inherit". Returns
+// { source: 'silent' } when nothing applies; otherwise { source,
+// path }, with path omitted for 'conversation' since sounds.fetch
+// looks that one up by id instead.
 function resolve(hasCustomSound, serviceSound, defaultSound) {
   if (hasCustomSound) return { source: 'conversation' };
+
+  const fallback = settingState(defaultSound);
+  if (fallback.kind === 'none') return { source: 'silent' };
 
   const service = settingState(serviceSound);
   if (service.kind === 'path') return { source: 'service', path: service.path };
   if (service.kind === 'none') return { source: 'silent' };
-
-  const fallback = settingState(defaultSound);
   if (fallback.kind === 'path') return { source: 'default', path: fallback.path };
 
   return { source: 'silent' };

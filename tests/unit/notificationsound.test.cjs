@@ -17,7 +17,13 @@ const resolveCases = [
   ['a blank or whitespace-only service setting falls through to the default', false, '   ', '/sounds/default.ogg', { source: 'default', path: '/sounds/default.ogg' }],
   ['an explicit "none" default setting plays nothing', false, '', 'none', { source: 'silent' }],
   ['a missing (undefined) service or default setting is treated the same as ""', false, undefined, undefined, { source: 'silent' }],
-  ['"NONE" in any case still silences it', false, 'NONE', '/sounds/default.ogg', { source: 'silent' }]
+  ['"NONE" in any case still silences it', false, 'NONE', '/sounds/default.ogg', { source: 'silent' }],
+  // manifest.json's own description of the global default: an
+  // explicit "none" there is a kill switch that "stops a per-service
+  // sound below from being asked for either", beating even a real
+  // service path, not just a service that merely inherits.
+  ['an explicit "none" default setting silences even a service sound that is set', false, '/sounds/whatsapp.ogg', 'none', { source: 'silent' }],
+  ['a conversation sound still wins over an explicit "none" default', true, '/sounds/whatsapp.ogg', 'none', { source: 'conversation' }]
 ];
 
 for (const [name, hasCustomSound, serviceSound, defaultSound, want] of resolveCases) {
