@@ -95,7 +95,10 @@ for (const [name, input, want] of unescapeHtmlCases) {
 test('linkify records a raw url with every kind of entity URL_PATTERN tolerates, decimal and hexadecimal included', () => {
   const anchors = [];
   const result = Format.linkify('https://example.com/a&#38;b&#x26;c', null, anchors);
-  assert.strictEqual(result, '<a href="oma-link:0">https://example.com/a&#38;b&#x26;c</a>');
+  // The shown text re-escapes the decoded raw url, so a numeric entity
+  // in the sender's own text comes back as the equivalent named one
+  // (both render as a literal "&") rather than its original spelling.
+  assert.strictEqual(result, '<a href="oma-link:0">https://example.com/a&amp;b&amp;c</a>');
   assert.deepStrictEqual(anchorsPlain(anchors), [{ url: 'https://example.com/a&b&c', displayText: 'https://example.com/a&b&c' }]);
 });
 
@@ -134,6 +137,40 @@ test('linkify handles multiple URLs, each with its own numbered href', () => {
     { url: 'http://one.com', displayText: 'http://one.com' },
     { url: 'https://two.com', displayText: 'https://two.com' }
   ]);
+});
+
+test('linkify keeps the semicolon of a trailing HTML entity, never trimming it as punctuation', () => {
+  // The escaped text ends "...x&amp;": the trailing-punctuation scan
+  // must not treat that entity's own closing ";" as sentence
+  // punctuation to strip, or the recovered url loses it and no longer
+  // decodes back to a real "&".
+  const anchors = [];
+  const result = Format.linkify('say "https://a.example/x&amp;"', null, anchors);
+  assert.deepStrictEqual(anchorsPlain(anchors), [{ url: 'https://a.example/x&', displayText: 'https://a.example/x&' }]);
+  assert.strictEqual(result, 'say "<a href="oma-link:0">https://a.example/x&amp;</a>"');
+});
+
+test('linkify never loses the "<" or """ of a trailing entity either', () => {
+  const quot = [];
+  Format.linkify('say "https://a.example/x&quot;"', null, quot);
+  assert.deepStrictEqual(anchorsPlain(quot), [{ url: 'https://a.example/x"', displayText: 'https://a.example/x"' }]);
+
+  const lt = [];
+  Format.linkify('say "https://a.example/x&lt;"', null, lt);
+  assert.deepStrictEqual(anchorsPlain(lt), [{ url: 'https://a.example/x<', displayText: 'https://a.example/x<' }]);
+});
+
+test('linkify still marks a boundary-cut link suspicious when its match ends in a trailing entity', () => {
+  // boundaryContinues means a longer URL keeps going in whatever
+  // comes after this segment (see styledSegment's own cutShort
+  // check); that only fires when the match runs all the way to the
+  // segment's own end. Trimming the entity's ";" as punctuation
+  // shrank displayURL by one character, so offset + displayURL.length
+  // no longer landed on the segment's end and the cut was missed.
+  const escaped = 'https://a.example/x&amp;';
+  const anchors = [];
+  Format.linkify(escaped, null, anchors, true, false);
+  assert.strictEqual(anchors[0].suspicious, true);
 });
 
 test('linkify splits a long run of trailing punctuation in linear time, not quadratic', () => {

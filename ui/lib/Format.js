@@ -128,8 +128,18 @@ function splitTrailingPunctuation(match) {
 function linkify(escaped, color, anchors = [], boundaryContinues = false, hiddenCharAnywhere = false) {
   const style = color ? ` style="color:${color}"` : '';
   return escaped.replace(URL_PATTERN, (match, offset) => {
-    const [displayURL, trailing] = splitTrailingPunctuation(match);
-    const url = unescapeHtml(displayURL);
+    // Trimming on match itself would let the scan read an HTML
+    // entity's own closing ";" as sentence punctuation (TRAILING_LINK_
+    // PUNCTUATION includes ";") and strip it, corrupting the decoded
+    // url and, since displayURL would then be shorter than the real
+    // match, missing a cutShort that really does reach the segment's
+    // end. Trimming the decoded raw text instead means the scan never
+    // sees that ";" as anything but part of the one real character
+    // (&, <, >, or ") it decodes to.
+    const [rawURL, rawTrailing] = splitTrailingPunctuation(unescapeHtml(match));
+    const displayURL = escapeHtml(rawURL);
+    const trailing = escapeHtml(rawTrailing);
+    const url = rawURL;
     const href = linkHref(anchors.length);
     const cutShort = boundaryContinues && offset + displayURL.length === escaped.length;
     anchors.push({ url, displayText: url, suspicious: hiddenCharAnywhere || cutShort });
