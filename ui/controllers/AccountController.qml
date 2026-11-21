@@ -353,13 +353,23 @@ Item {
     root.lastError = "";
   }
 
-  // answer sends what the user typed for the current step.
+  // answer sends what the user typed for the current step. The reply
+  // only moves setup to "Connecting…" while root.stage is still the
+  // one this answer was actually for: the helper's own next auth.step
+  // (the code step after the phone number, say) can arrive as an
+  // event and move it on before this reply ever lands, and that
+  // newer step must never be overwritten by a stale "waiting".
   function answer(value: string): void {
-    const field = Setup.field(root.stage);
+    const submittedStage = root.stage;
+    const field = Setup.field(submittedStage);
     if (!field || !root.accountId) return;
 
     const step = { accountId: root.accountId, step: field.step, value: value };
-    root._call("auth.submit", step, () => { root.stage = "waiting"; root.hint = ""; });
+    root._call("auth.submit", step, () => {
+      if (root.stage !== submittedStage) return;
+      root.stage = "waiting";
+      root.hint = "";
+    });
   }
 
   // cancel closes setup. An account added here that never finished

@@ -51,12 +51,21 @@ ShellRoot {
     property var pendingAuth: null
     property var requests: []
     property var services: []
+    // holdAuthSubmit defers auth.submit's own reply until the test
+    // fires pendingAuthSubmit by hand, to reproduce the helper's next
+    // auth.step event arriving before this reply does.
+    property bool holdAuthSubmit: false
+    property var pendingAuthSubmit: null
 
     signal event(string name, var data)
 
     function request(method: string, params: var, callback: var): void {
       service.requests = service.requests.concat([{ method: method, params: params }]);
       const replies = { "accounts.add": { id: "tg-1", service: "telegram", name: "Telegram", status: "connecting" } };
+      if (method === "auth.submit" && service.holdAuthSubmit) {
+        service.pendingAuthSubmit = () => callback(null, replies[method] || {});
+        return;
+      }
       callback(null, replies[method] || {});
     }
   }
@@ -150,6 +159,7 @@ ShellRoot {
     if (!root.checkFieldsDestroyedOutsideTheirOwnStep()) return;
     if (!root.checkCredentials()) return;
     if (!root.checkSignInByPhone()) return;
+    if (!root.checkLateAuthSubmitReplyNeverOverwritesANewerStep()) return;
     if (!root.checkSignInToWhatsAppByLinkCode()) return;
     if (!root.checkCancelRemoves()) return;
     if (!root.checkResumesPendingStep()) return;
@@ -278,6 +288,33 @@ ShellRoot {
 
     service.event("account.updated", { id: "tg-1", status: "connected" });
     if (controller.open) return Check.fail("setup still open after connecting");
+    return true;
+  }
+
+  // checkLateAuthSubmitReplyNeverOverwritesANewerStep reproduces
+  // submitting the phone number, the helper's own next auth.step (the
+  // code step) arriving as an event before auth.submit's own reply
+  // does, then that reply finally landing: it must not move setup
+  // back to "Connecting…" over the newer step that already showed.
+  function checkLateAuthSubmitReplyNeverOverwritesANewerStep(): bool {
+    service.event("auth.step", { accountId: "tg-1", kind: "qr", qr: "cG5n", hint: "Scan it" });
+    controller.usePhone();
+    Check.find(view, "answerField").text = "+447700900000";
+
+    service.holdAuthSubmit = true;
+    view.submit();
+    if (!service.pendingAuthSubmit) return Check.fail("setup: auth.submit was not held back");
+
+    service.event("auth.step", { accountId: "tg-1", kind: "code", hint: "Check your phone" });
+    if (controller.stage !== "code") return Check.fail("setup: the code step did not show while the reply was still pending");
+
+    service.pendingAuthSubmit();
+    service.holdAuthSubmit = false;
+    service.pendingAuthSubmit = null;
+    if (controller.stage !== "code") {
+      return Check.fail("a late auth.submit reply overwrote the newer code step: stage = " + controller.stage);
+    }
+
     return true;
   }
 
