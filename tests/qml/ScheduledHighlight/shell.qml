@@ -142,6 +142,10 @@ ShellRoot {
       if (view.composer.input) view.composer.input.focus = false;
       keyArea.forceActiveFocus();
     }
+    // Mirrors MessengerLayout.qml's own wiring: message.send's action
+    // only asks the composer to submit; nothing here would ever call
+    // Composer.submit() without it.
+    function onSubmitRequested() { view.composer.submit() }
   }
 
   Connections {
@@ -227,6 +231,17 @@ ShellRoot {
         // composerController.draft, the same gap that would make the
         // checks below pass for the wrong reason.
         onDraftEdited: text => composerController.setDraft(text)
+
+        // Mirrors MessengerLayout.qml's own onSend: editing a queued
+        // message's text routes Enter to the send-later prompt rather
+        // than sending, the exact path checkEnterReschedulesEditedText
+        // below exercises.
+        onSend: (text, replyToId, mentions) => {
+          if (composerController.editingScheduled) {
+            windowController.run("compose.sendLater");
+            Qt.callLater(() => composerController.setDraft(text));
+          } else conversationController.send(text, replyToId, mentions);
+        }
       }
     }
   }
@@ -444,6 +459,42 @@ ShellRoot {
     const s2 = scheduledController.all.find((m) => m.id === "s2");
     if (!s2 || s2.text !== "secondy")
       return Check.fail("s2's own text was not updated to the edited one: " + JSON.stringify(s2));
+
+    root.checkEnterReschedulesEditedText();
+  }
+
+  // checkEnterReschedulesEditedText is the same round trip as above,
+  // but through Enter instead of Ctrl+L, which the composer's own
+  // submit() routes to the same time prompt rather than sending: a
+  // report found that path cleared the draft before the prompt could
+  // read it back, so accepting it found nothing to reschedule with.
+  function checkEnterReschedulesEditedText(): void {
+    // Accepting the previous prompt left the composer focused again
+    // (see WindowController._scheduleDraft's own onDone); leave it so
+    // e is read as the edit key rather than typed into the field.
+    t.keyClick(Qt.Key_Escape);
+    t.keyClick(Qt.Key_J);
+    if (conversationController.highlightedScheduledId !== "s2")
+      return Check.fail("setup: s2 is no longer the queued row left to edit: got " + conversationController.highlightedScheduledId);
+
+    t.keyClick(Qt.Key_E);
+    if (composerController.draft !== "secondy")
+      return Check.fail("e did not reload s2's latest text: draft is \"" + composerController.draft + "\"");
+
+    const input = view.composer.input;
+    input.cursorPosition = input.text.length;
+    t.keyClick(Qt.Key_Z);
+    if (composerController.draft !== "secondyz")
+      return Check.fail("typing before rescheduling did not reach the composer's own text: draft is \"" + composerController.draft + "\"");
+
+    t.keyClick(Qt.Key_Return);
+    if (!windowController.paletteOpen || windowController.paletteMode !== "sendLaterCustom")
+      return Check.fail("Enter on a scheduled edit did not open the send-later prompt: paletteOpen=" + windowController.paletteOpen + " paletteMode=\"" + windowController.paletteMode + "\"");
+
+    t.keyClick(Qt.Key_Return);
+    if (windowController.paletteOpen) return Check.fail("Enter did not accept the send-later prompt");
+    if (service.editScheduledCalls.length !== 2 || service.editScheduledCalls[1].scheduledId !== "s2" || service.editScheduledCalls[1].text !== "secondyz")
+      return Check.fail("accepting the prompt after Enter did not reschedule s2 with its new text: " + JSON.stringify(service.editScheduledCalls));
 
     console.log("PASS ScheduledHighlight");
     Qt.exit(0);

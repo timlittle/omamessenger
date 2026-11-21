@@ -304,9 +304,16 @@ Item {
       onLinkOpenRequested: (url, displayText, suspicious) => root.windowController.openLink(url, displayText, suspicious)
       onSend: (text, replyToId, mentions) => {
         // Editing a scheduled message's text: Enter re-opens the time
-        // prompt rather than sending immediately.
-        if (root.composerController.editingScheduled) root.windowController.run("compose.sendLater");
-        else if (root.composerController.editing) root.composerController.saveEdit(text);
+        // prompt rather than sending immediately. Composer.submit()
+        // clears its own text right after this handler returns, which
+        // also clears composerController.draft (see onDraftEdited
+        // below); the prompt reads that draft back once a time is
+        // chosen, so it is restored here once that clearing has
+        // already happened, not before it.
+        if (root.composerController.editingScheduled) {
+          root.windowController.run("compose.sendLater");
+          Qt.callLater(() => root.composerController.setDraft(text));
+        } else if (root.composerController.editing) root.composerController.saveEdit(text);
         else root.conversationController.send(text, replyToId, mentions);
       }
       onDraftEdited: text => {
