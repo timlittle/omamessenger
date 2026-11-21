@@ -11,29 +11,35 @@ Item {
   // reporting not-on-do-not-disturb, so a sound is never held up by a slow or missing command.
   property int timeoutMs: 500
 
-  // _callback is the one check() in flight, or null between calls.
-  property var _callback: null
+  // _callbacks are every check() still waiting on the one query in
+  // flight, so two events close together (well within timeoutMs of
+  // each other) both get the same, real answer rather than the second
+  // one being told "not on do-not-disturb" just because it asked
+  // while the first was still running.
+  property var _callbacks: []
 
   // check calls callback(active) exactly once: true only for a
   // definite "on" reply within timeoutMs, false for any other outcome.
   function check(callback: var): void {
-    if (root._callback) { callback(false); return; }
+    const alreadyRunning = root._callbacks.length > 0;
+    root._callbacks.push(callback);
+    if (alreadyRunning) return;
 
-    root._callback = callback;
     process.running = true;
     timeoutTimer.restart();
   }
 
-  // _finish answers the in-flight check, once, then clears it; a
-  // second call (the process both printing a line and then exiting,
-  // or the timeout firing after an answer already arrived) is a no-op.
+  // _finish answers every check() still waiting, once, then clears
+  // them; a second call (the process both printing a line and then
+  // exiting, or the timeout firing after an answer already arrived)
+  // is a no-op.
   function _finish(active: bool): void {
-    if (!root._callback) return;
+    if (root._callbacks.length === 0) return;
 
     timeoutTimer.stop();
-    const callback = root._callback;
-    root._callback = null;
-    callback(active);
+    const callbacks = root._callbacks;
+    root._callbacks = [];
+    for (const callback of callbacks) callback(active);
   }
 
   Process {
