@@ -123,12 +123,30 @@ ShellRoot {
   // waitForConversations retries while the demo connectors are still
   // seeding, the same race the Service test accounts for.
   function waitForConversations(): void {
-    if (listController.model.count === 13) return root.checkRailFilter();
+    if (listController.model.count === 13) return root.checkOpenWithNoSelection();
 
     stepper.attempts++;
     if (stepper.attempts >= 100)
       return Check.fail("got " + listController.model.count + " conversations after retrying, want 13");
     stepper.retry(root.waitForConversations);
+  }
+
+  // checkOpenWithNoSelection confirms chat.open (Enter, what the footer
+  // always calls "Open chat") opens the first visible row the first
+  // time it is pressed, with no j/k cursor set yet: without this, the
+  // list cursor's own Selection.move default of "stay at the first
+  // row" left chat.open with nothing to open at all.
+  function checkOpenWithNoSelection(): void {
+    if (listController.selectedId !== "") return Check.fail("setup: a row is already selected");
+    if (conversationController.activeId !== "") return Check.fail("setup: a conversation is already open");
+
+    const ids = listController.visibleIds();
+    conversationController.run("chat.open");
+    if (conversationController.activeId !== ids[0])
+      return Check.fail("chat.open with no selection opened " + conversationController.activeId + ", want the first row " + ids[0]);
+
+    conversationController.close();
+    root.checkRailFilter();
   }
 
   // checkRailFilter narrows the rail to Telegram, checks every visible row

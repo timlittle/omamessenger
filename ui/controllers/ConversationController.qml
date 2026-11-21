@@ -452,10 +452,17 @@ Item {
     root.service.request("ui.setFocus", { conversationId: root.activeId, windowActive: root.windowActive }, function() {});
   }
 
-  // _openSelected opens whatever the list cursor currently points at.
+  // _openSelected opens whatever the list cursor currently points at,
+  // or the first visible row when nothing is selected yet: the footer
+  // always calls this "Open chat", so Enter must do something the
+  // first time it is pressed, not only once a j/k has set a cursor.
   function _openSelected(): void {
-    if (!root.listController || !root.listController.selectedId) return;
-    root._openById(root.listController.selectedId);
+    if (!root.listController) return;
+
+    const id = root.listController.selectedId || root.listController.visibleIds()[0];
+    if (!id) return;
+
+    root._openById(id);
   }
 
   // _openFirstVisible opens the first row a search matched.

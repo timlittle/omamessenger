@@ -4,13 +4,19 @@
 // conversation id, never an index, so a reordered list keeps it in place.
 
 // move returns the id delta steps from the selected one, stopping at the
-// ends. With no known selection it returns the first id; with no ids, "".
+// ends. With no known selection, a downward move (delta >= 0) lands on
+// the first id and an upward move (delta < 0) on the last, the same as
+// a standard listbox gives keyboard focus with nothing selected yet.
+// With no ids, "".
 function move(ids, selectedId, delta) {
   if (!ids || ids.length === 0) {
     return '';
   }
 
-  const current = Math.max(ids.indexOf(selectedId), 0);
+  const current = ids.indexOf(selectedId);
+  if (current === -1) {
+    return delta < 0 ? ids[ids.length - 1] : ids[0];
+  }
 
   return ids[Math.max(0, Math.min(current + delta, ids.length - 1))];
 }
