@@ -187,6 +187,7 @@ ShellRoot {
     if (!root.checkCancelEdit()) return;
     if (!root.checkTextTruncated()) return;
     if (!root.checkSpellSuggestionsAtCaret()) return;
+    if (!root.checkSpellSuggestionsDropsStaleReply()) return;
     if (!root.checkResetAndRestoreClearMentionTokens()) return;
 
     console.log("PASS ComposerController");
@@ -394,6 +395,37 @@ ShellRoot {
     if (!composer.run("compose.spellSuggestions")) return Check.fail("compose.spellSuggestions reported it had nothing to do");
     if (root.spellSuggestionsAtCaretCount !== 1)
       return Check.fail("compose.spellSuggestions did not ask the caller to open the picker: count=" + root.spellSuggestionsAtCaretCount);
+
+    return true;
+  }
+
+  // checkSpellSuggestionsDropsStaleReply drives two spell.suggest
+  // requests for two different words, the way picking a second
+  // misspelling before the first's reply lands would: the picker must
+  // show no stale suggestions while waiting (cleared at once, not
+  // left showing the first word's own list), and a late reply for the
+  // word it has since moved on from must never overwrite what it
+  // shows for the current one.
+  function checkSpellSuggestionsDropsStaleReply(): bool {
+    composer.requestSpellSuggestions("teh");
+    const first = root.takePending();
+    if (!first) return Check.fail("setup: requestSpellSuggestions did not call spell.suggest");
+
+    composer.requestSpellSuggestions("wrold");
+    if (composer.spellSuggestions.length !== 0) {
+      return Check.fail("spellSuggestions was not cleared once the picker moved to a new word: " + JSON.stringify(composer.spellSuggestions));
+    }
+    const second = root.takePending();
+
+    first(null, { suggestions: ["the"] });
+    if (composer.spellSuggestions.length !== 0) {
+      return Check.fail("a stale reply for an earlier word overwrote the current word's suggestions: " + JSON.stringify(composer.spellSuggestions));
+    }
+
+    second(null, { suggestions: ["world"] });
+    if (JSON.stringify(composer.spellSuggestions) !== '["world"]') {
+      return Check.fail("the current word's own reply did not land: " + JSON.stringify(composer.spellSuggestions));
+    }
 
     return true;
   }

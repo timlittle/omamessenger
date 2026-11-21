@@ -470,12 +470,23 @@ Item {
     });
   }
 
+  // _lastSuggestWord is the word requestSpellSuggestions most recently
+  // asked about, so a reply for a word the picker has since moved on
+  // from (another misspelling picked, keyboard or a right-click) is
+  // dropped instead of overwriting what the picker shows now.
+  property string _lastSuggestWord: ""
+
   // requestSpellSuggestions asks the helper for replacement words for
   // word, for the picker Composer.qml opens over a flagged word.
+  // Clears any previous word's suggestions at once, rather than
+  // leaving them showing under the new word's own highlight until
+  // this reply lands.
   function requestSpellSuggestions(word: string): void {
-    if (!root.service) { root.spellSuggestions = []; return; }
+    root.spellSuggestions = [];
+    root._lastSuggestWord = word;
+    if (!root.service) return;
 
-    const isCurrent = Rpc.guard(() => word, word);
+    const isCurrent = Rpc.guard(() => root._lastSuggestWord, word);
     root.service.request("spell.suggest", { word: word }, function(error, result) {
       if (!isCurrent()) return;
       root.spellSuggestions = error ? [] : (result.suggestions || []);
