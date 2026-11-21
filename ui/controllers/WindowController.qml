@@ -170,15 +170,17 @@ Item {
 
   // errorBannerText is the safe text of whichever controller most
   // recently failed a request, shown as Panel's dismissible banner.
-  // ErrorBanner.pick keeps the priority among the six sources (the open
-  // conversation, reactions, delete, the list, the new-chat dialog, this
-  // controller itself) in one tested function instead of inline QML.
+  // ErrorBanner.pick keeps the priority among the seven sources (the
+  // open conversation, reactions, delete, the list, the new-chat
+  // dialog, polls, this controller itself) in one tested function
+  // instead of inline QML.
   readonly property string errorBannerText: ErrorBanner.pick([
     root.conversationController ? root.conversationController.lastError : "",
     root.reactionsController ? root.reactionsController.lastError : "",
     root.deleteController ? root.deleteController.lastError : "",
     root.listController ? root.listController.lastError : "",
     root.dialogController ? root.dialogController.lastError : "",
+    root.pollsController ? root.pollsController.lastError : "",
     root.lastError
   ])
   onErrorBannerTextChanged: {
@@ -427,6 +429,7 @@ Item {
     if (root.deleteController) root.deleteController.lastError = "";
     if (root.listController) root.listController.lastError = "";
     if (root.dialogController) root.dialogController.lastError = "";
+    if (root.pollsController) root.pollsController.lastError = "";
   }
 
   // dismissToast hides the confirmation toast: a click on it, its own

@@ -44,11 +44,18 @@ ShellRoot {
     listController: listController
   }
 
+  PollsController {
+    id: pollsController
+    service: service
+    conversation: conversationController
+  }
+
   WindowController {
     id: windowController
     service: service
     listController: listController
     conversationController: conversationController
+    pollsController: pollsController
     errorBannerTimeoutMs: 20
   }
 
@@ -94,6 +101,22 @@ ShellRoot {
     windowController.dismissErrorBanner();
     if (windowController.errorBannerText !== "") return Check.fail("dismissErrorBanner left the conversation's error showing");
     if (conversationController.lastError !== "") return Check.fail("dismissErrorBanner did not clear the bound conversation lastError");
+
+    root.checkPollErrorShowsAndClears();
+  }
+
+  // checkPollErrorShowsAndClears confirms a failed vote reaches the
+  // banner too, and that dismissErrorBanner reaches it: a report found
+  // a vote error stored on the polls controller, which was not one of
+  // the banner's sources, so it was never shown.
+  function checkPollErrorShowsAndClears(): void {
+    pollsController.lastError = "could not cast the vote";
+    if (windowController.errorBannerText !== "could not cast the vote")
+      return Check.fail("errorBannerText did not pick up pollsController.lastError: " + windowController.errorBannerText);
+
+    windowController.dismissErrorBanner();
+    if (windowController.errorBannerText !== "") return Check.fail("dismissErrorBanner left the poll error showing");
+    if (pollsController.lastError !== "") return Check.fail("dismissErrorBanner did not clear pollsController.lastError");
 
     root.checkAutoClear();
   }
