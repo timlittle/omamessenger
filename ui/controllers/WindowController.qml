@@ -640,10 +640,17 @@ Item {
   }
 
   // quit stops the helper, and with it every notification, until the
-  // window is opened again.
+  // window is opened again. The window-closed record is sent before
+  // the helper is told to stop, not after: hideRequested()'s own hide
+  // path records it too, once the window actually hides, but by then
+  // the helper has already been asked to stop and almost never
+  // receives it.
   function quit(): void {
     root.confirmingClose = false;
-    if (root.service) root.service.quit();
+    if (root.service) {
+      root.service.markWindowClosed();
+      root.service.quit();
+    }
     root.hideRequested();
   }
 
