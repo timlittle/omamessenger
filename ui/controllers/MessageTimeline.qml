@@ -126,7 +126,7 @@ Item {
     if (result.update) {
       const merged = Timeline.mergeRow(messagesModel.get(result.at), message);
       messagesModel.set(result.at, Timeline.row(merged));
-    } else {
+    } else if (result.inserted) {
       messagesModel.insert(result.at, Timeline.row(message));
       root._insertAnnotation(result.at);
       if (result.evicted > 0) {

@@ -146,26 +146,38 @@ function carryVerifiedDimensions(oldRow, newMedia) {
 // cap bounds order's size (see windowNewest); protectId is the
 // highlighted message, so the caller can tell if it was just evicted
 // (protectIdEvicted). Returns the new order/index to use in place of
-// the old ones; order and index are consumed, not copied.
+// the old ones; order and index are consumed, not copied. inserted is
+// false only when a brand new message landed past cap and was itself
+// evicted at once: at is then -1 and touched empty, since nothing
+// entered the visible window for the caller to show or reannotate.
 function applyUpsert(order, index, message, cap, protectId) {
   const at = index[message.id];
   if (at !== undefined) {
     order[at] = { id: message.id, created: message.created };
-    return { update: true, at, order, index, evicted: 0, protectIdEvicted: false, touched: at > 0 ? [at - 1, at] : [at] };
+    return { update: true, inserted: true, at, order, index, evicted: 0, protectIdEvicted: false, touched: at > 0 ? [at - 1, at] : [at] };
   }
 
   const insertAt = insertIndex(order, message);
   order.splice(insertAt, 0, { id: message.id, created: message.created });
 
   const windowed = windowNewest(order, cap);
-  const evicted = order.length - windowed.length;
+  // An old message inserted into an already-full window can itself
+  // land past the cap and be the one evicted; nothing was actually
+  // added to the visible window, so at and touched must say so rather
+  // than naming a position past windowed's own end.
+  const inserted = insertAt < windowed.length;
+  const evicted = inserted ? order.length - windowed.length : 0;
   const protectIdEvicted = evicted > 0 && !!protectId && order.slice(windowed.length).some((r) => r.id === protectId);
   const nextIndex = reindex(windowed);
 
-  const touched = insertAt > 0 ? [insertAt - 1, insertAt] : [insertAt];
-  if (evicted > 0 && windowed.length > 0) touched.push(windowed.length - 1);
+  const touched = [];
+  if (inserted) {
+    if (insertAt > 0) touched.push(insertAt - 1);
+    touched.push(insertAt);
+    if (evicted > 0 && windowed.length > 0) touched.push(windowed.length - 1);
+  }
 
-  return { update: false, at: insertAt, order: windowed, index: nextIndex, evicted, protectIdEvicted, touched };
+  return { update: false, inserted, at: inserted ? insertAt : -1, order: windowed, index: nextIndex, evicted, protectIdEvicted, touched };
 }
 
 // applyRemove decides how dropping id changes a loaded timeline, the

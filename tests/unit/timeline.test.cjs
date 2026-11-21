@@ -679,6 +679,22 @@ test('applyUpsert reports protectIdEvicted false when nothing is protected', () 
   assert.strictEqual(result.protectIdEvicted, false);
 });
 
+test('applyUpsert does not insert or touch anything when the new message is itself the one evicted from a full window', () => {
+  // An old message inserted into an already-full window can land past
+  // the cap and be evicted in the same step; at and touched must never
+  // point past the returned, already-trimmed order.
+  const order = [{ id: 'b', created: 20 }, { id: 'a', created: 10 }];
+  const index = Timeline.reindex(order);
+
+  const result = Timeline.applyUpsert(order, index, { id: 'z', created: 1 }, 2, '');
+  assert.strictEqual(result.inserted, false);
+  assert.strictEqual(result.at, -1);
+  assert.deepEqual(result.touched, []);
+  assert.strictEqual(result.evicted, 0);
+  assert.deepEqual(result.order.map((r) => r.id), ['b', 'a']);
+  assert.deepEqual(result.index, { b: 0, a: 1 });
+});
+
 test('applyRemove drops a loaded row and marks its newer neighbour touched', () => {
   const order = [{ id: 'c', created: 30 }, { id: 'b', created: 20 }, { id: 'a', created: 10 }];
   const index = Timeline.reindex(order);
