@@ -6,7 +6,7 @@ OmaMessenger is keyboard-first; every action also works with the mouse. **Ctrl+/
 
 | Keys | Does |
 | --- | --- |
-| Ctrl+/ or Ctrl+Shift+P | Command palette |
+| Ctrl+/, Ctrl+Shift+? or Ctrl+Shift+P | Command palette |
 | Ctrl+K, Ctrl+T or Ctrl+G | Jump to a conversation or search messages, in one palette |
 | Ctrl+N or Ctrl+Shift+K | New message |
 | Ctrl+J, Alt+Shift+↓ / ↑ | Next / previous unread conversation (works from the list, an open conversation or the unread view, and keeps whichever mode you were in: writing stays writing, scrolling stays scrolling). Ctrl+J inserts a new line instead while writing (see Open conversation); Alt+Shift+↓ / ↑ still jump from there |
@@ -15,12 +15,16 @@ OmaMessenger is keyboard-first; every action also works with the mouse. **Ctrl+/
 | Ctrl+0 / 1 / 2 / 3 | All / WhatsApp / Telegram / Signal |
 | Ctrl+Tab, Ctrl+Shift+Tab | Next / previous account or service |
 | Ctrl+W | Close the window (asks whether to keep running) |
-| Ctrl+Q | Quit |
+| Ctrl+Q | Quit at once, with no question |
 | Ctrl+R | Retry installing the helper, if it failed to install |
-| Esc | Step back: dismiss a helper error notice, dismiss the confirmation toast (only while focus is not in the composer or search field), close the palette, a dialog, account setup or the photo viewer, clear the search, leave the composer or the conversation, or leave the unread view |
-| Ctrl+V or Shift+Insert, in any text field other than the composer | Paste the clipboard's text at the cursor (see Open conversation below for the composer's own paste, which also tries a clipboard image first) |
+| Esc | Step back, in order: dismiss a helper error notice; dismiss the confirmation toast (only while focus is not in the composer or search field); close the close question, account setup, the photo viewer, the health check, What's new, the command palette or the reaction picker; cancel a delete, archive, block, risky-file or mismatched-link question; close a dialog; clear or leave the search field; clear an attachment, cancel a scheduled edit or a sent-message edit, cancel a reply, or leave the composer; close the open conversation; clear the list's own search; leave the unread view; or, with nothing left, open the close question |
+| Ctrl+V or Shift+Insert, in any text field other than the composer | Paste the clipboard's text at the cursor (see Open conversation below for the composer's own paste, which also tries a clipboard image first). The Paste key, F18, Meta+Y and Ctrl+Shift+V are all recognised as the same paste too |
+
+List navigation also works with Up/Down (as well as j/k), g/Home and G/End (first/last chat), and Tab goes to the open conversation, if one is open. Those same keys, plus m (mute), u (undo) and Ctrl+Shift+Up/Down (move pin), also work while a conversation is open, acting on whichever chat is open. The command palette's own list (Ctrl+K/Ctrl+G) also accepts Ctrl+J, Ctrl+N (next) and Ctrl+K, Ctrl+P (previous), alongside Down/Up.
 
 Ctrl+K and Ctrl+G both open the same palette, so there is one search to reach for instead of two: typing filters conversations by title at once, unread ones first, and, after a short pause, also searches message text, listing matches in their own "Messages" section below, each showing who sent it, which conversation it is in and a snippet. Up/Down move the highlight across both sections together (j/k are not special here: they are just typed into the search field); Enter on a conversation opens it, and Enter on a message opens its conversation and highlights that exact message.
+
+The conversation list also has its own, separate search field, above the list; no key focuses it, so it can only be reached with the mouse. Typing there filters the list the same way, and Enter or Down on it opens the first result.
 
 "Toggle read receipts", in the command palette (Ctrl+/), switches incognito mode: off, OmaMessenger never tells a service a chat here was read, so the sender and this account's own other devices keep showing it unread, even though it still clears locally. The footer shows "Read receipts off" whenever incognito mode is on, so it is never a silent surprise. It is also a plugin setting, under the same name.
 
@@ -41,13 +45,13 @@ Archiving a chat, from Shift+A or the command palette's "Archive or unarchive ch
 
 **Undo** (u): after archiving, unarchiving, muting, unmuting, pinning, unpinning, hiding, unhiding or blocking a chat, a toast names what happened and ends "· u to undo" for a few seconds; pressing u reverses exactly that, through the same service call its opposite action would make (unblocking, for a block). Only the most recent such action can be undone, and only while its own toast is still showing: dismissing it, by any means, also closes the undo window. Unblocking, and a spam report, offer no undo of their own, since the former only ever reverses a block already confirmed once and the latter also hides the chat.
 
-If a key that archives, mutes, pins, hides, blocks, reports, deletes or marks a chat read or unread arrives within about 300ms of another plain letter key - matched to something or not - while the list or an open conversation has focus (outside the composer), OmaMessenger treats it as typing landed in the wrong place rather than a shortcut, and does nothing: a toast reads "Press i to write a message". Separately, once a plain key has matched nothing at all in the burst - the shape an ordinary mistyped letter takes - every key after it, including opening a chat or starting to write, is held back the same way, for as long as the burst keeps going: typing "hello" with the list focused, say, no longer opens the selected chat on its "l". A deliberate chain of real shortcuts, however many and however fast, is never held back this way, since none of them is ever itself a mistyped letter: replying then writing, editing then writing, and moving the selection or the highlighted message (j/k, the arrows) however fast it repeats, or right after any other key, always still work. Esc clears whatever a burst had tracked, so a deliberate Esc then a shortcut typed quickly afterwards is never caught by one that started before it.
+If a key that archives, mutes, pins, hides, blocks, reports, deletes or marks a chat read or unread arrives within about 300ms of another plain letter key - matched to something or not - while the list or an open conversation has focus (outside the composer), OmaMessenger treats it as typing landed in the wrong place rather than a shortcut, and does nothing: a toast reads "Press i to write a message". Separately, once a plain key has matched nothing at all in the burst - the shape an ordinary mistyped letter takes - every key after it, including opening a chat or starting to write, is held back the same way, for as long as the burst keeps going: typing "hello" with the list focused, say, no longer opens the selected chat on its "l". A deliberate chain of real shortcuts, however many and however fast, is never held back this way, since none of them is ever itself a mistyped letter: replying then writing, editing then writing, and moving the selection or the highlighted message (j/k, the arrows) all still work right after another real shortcut. Once an unmatched key has started a burst, though, navigation is held back along with everything else until the burst ends or Esc clears it - j/k do not keep moving the selection "no matter what" during one. Esc clears whatever a burst had tracked, so a deliberate Esc then a shortcut typed quickly afterwards is never caught by one that started before it.
 
 Any number of chats can be pinned; a service with its own limit (WhatsApp's own app allows three) stops that one service's copy from agreeing, but never unpins it here. Pinned chats keep their own order, newest pin at the bottom: **Move pin up** / **Move pin down** (command palette, or Ctrl+Shift+↑ / ↓) move the selected or open chat one place within the pinned group, or drag a pinned row with the mouse to reorder it directly.
 
 **Archive all read conversations** (command palette only) archives every conversation in the current list with no unread messages, except pinned ones, after asking "Archive N read conversations?" since it is a bulk action: Enter or y confirms, n or Esc cancels.
 
-**Snooze**: the command palette offers "Snooze until later today" (+3 hours), "tomorrow" (09:00), "next week" (Monday 09:00) and "Snooze until…" for a custom time, typed as a duration (`2h`, `30m`), a clock time (`18:00`) or a weekday and clock time (`mon 9:00`). A snoozed conversation is hidden from the standard list, like hide, until its time arrives, when it returns to the top of the list marked "Reminder" and triggers a desktop notification. "Show all" shows a still-snoozed conversation dimmed, labelled "Snoozed until …". **Remove snooze** (command palette) clears it early.
+**Snooze**: the command palette offers "Snooze until later today" (+3 hours), "tomorrow" (09:00), "next week" (Monday 09:00) and "Snooze until…" for a custom time, typed as a duration (`2h`, `30m`, `1h30m`, `5 min`, `5 minutes`, `2 hours`, optionally starting with `in `), a clock time (`18:00`) or a weekday and clock time (`mon 9:00`). A snoozed conversation is hidden from the standard list, like hide, until its time arrives, when it returns to the top of the list marked "Reminder" and triggers a desktop notification. "Show all" shows a still-snoozed conversation dimmed, labelled "Snoozed until …". **Remove snooze** (command palette) clears it early.
 
 **Set notification sound…** (command palette only) picks an audio file for the selected or open chat's own notification sound, overriding whatever service or default sound applies otherwise; **Reset notification sound** clears it back to inheriting one. See [README.md](README.md#notifications) for how the three levels (chat, service, default) combine, and [docs/privacy.md](docs/privacy.md) for what plays, and when. **Play notification sound** (command palette only, with a chat open) previews whichever of those three levels that chat would actually use right now, through the same do-not-disturb check a real arriving message takes, so trying a choice never needs a real message to arrive first.
 
@@ -76,7 +80,7 @@ While not writing, j/k move a highlighted message instead of scrolling by lines,
 | Ctrl+D, PageDown / Ctrl+U, PageUp | Page down / up |
 | G, End / g, Home | Jump to the newest / oldest message |
 | i or a | Start writing |
-| Enter | Open the highlighted message's photo in the full-size viewer, or a file in your own application; play or pause its video, GIF or voice note in the chat (click a playing video for the full-size viewer); see Media viewer below |
+| Enter | Open the highlighted message's photo in the full-size viewer, or a file in your own application; play or pause its video, GIF or voice note in the chat - a video or "GIF" video never opens the full-size viewer this way, only a photo does; see Media viewer below |
 | Space | Play or pause the highlighted video inline, without opening the full-size viewer |
 | c | Copy the highlighted photo or video |
 | s | Save the highlighted photo or video to your downloads directory |
@@ -118,7 +122,7 @@ v, on a highlighted message with an open poll, moves the highlight into its opti
 | Keys | Does |
 | --- | --- |
 | j / k, ↓ / ↑ | Move the highlighted option |
-| Space | Check or uncheck the highlighted option (a multiple-choice poll only) |
+| Space | Check or uncheck the highlighted option in a multiple-choice poll; in a single-choice poll, selects just that option |
 | Enter | Cast the vote: whatever is checked, or the highlighted option alone if nothing was |
 | Esc | Cancel without voting |
 
@@ -159,7 +163,7 @@ The service chooser, shown when more than one service is offered, and the QR and
 | t / w / s | Jump straight to Telegram / WhatsApp / Signal |
 | p | At the QR step, use a phone number instead |
 | q | At the phone step, go back to the QR code |
-| Esc | At the phone step, back to the QR code; anywhere else, cancel setup |
+| Esc | At the phone step, back to the QR code, or cancels setup instead if no QR code has been cached yet; anywhere else, cancel setup |
 
 ## Removing an account
 
@@ -167,7 +171,7 @@ The service chooser, shown when more than one service is offered, and the QR and
 | --- | --- |
 | j / k, ↓ / ↑ | Move the highlighted account |
 | 1-9 | Jump straight to that account |
-| Enter or y | Remove the highlighted account (does nothing if Cancel, the default, is highlighted) |
+| Enter or y | Remove the highlighted account; while Cancel (the default) is highlighted, closes the question instead, the same as n or Esc |
 | n or Esc | Cancel without removing anything |
 
 ## Renaming an account
@@ -178,7 +182,7 @@ The service chooser, shown when more than one service is offered, and the QR and
 | --- | --- |
 | j / k, ↓ / ↑ | Move the highlighted account |
 | 1-9 | Jump straight to that account |
-| Enter | Choose the highlighted account (does nothing if Cancel, the default, is highlighted) |
+| Enter | Choose the highlighted account; while Cancel (the default) is highlighted, closes the dialog instead, the same as n or Esc |
 | n or Esc | Cancel without renaming anything |
 
 At the alias field, Enter saves it; leaving it empty clears the alias and falls back to the account's plain name. Esc cancels without changing anything.
@@ -237,14 +241,14 @@ Opening a link whose own visible text does not read as the same destination as w
 
 ## Media viewer
 
-Clicking a photo, or pressing Enter on a highlighted photo, video or GIF, opens it inside the window, sized to fit. A video or GIF plays with the same play/pause, seek and mute controls it has inline, just bigger; a real .gif file animates without needing the optional QtMultimedia module at all.
+Clicking a photo, or pressing Enter on a highlighted photo, opens it inside the window, sized to fit. A video or "GIF" video never opens this viewer from a click or Enter: both just toggle its inline playback instead (see Open conversation above). A real .gif *file* (not a service's "animated video" flag) still animates in place inline, with no click needed and no viewer of its own either.
 
 | Keys | Does |
 | --- | --- |
-| ← / → | Previous / next photo in the conversation (does nothing while viewing a video or GIF) |
+| ← / → | Previous / next photo in the conversation |
 | o | Open in your own application |
 
-**Open in your own application** (o) opens the photo, video or GIF in your own application and leaves the in-app view; a plain file always opens externally, since it has no in-app view of its own.
+**Open in your own application** (o) opens the photo in your own application and leaves the in-app view; a plain file always opens externally, since it has no in-app view of its own.
 
 ## Remapping keys
 
@@ -261,6 +265,6 @@ action.name = Key[, Key…]
 - several keys for one action are comma-separated: `unread.next = Ctrl+J, Alt+Shift+Down`
 - an override *replaces* that action's default keys; it does not add to them
 
-The file is re-read automatically whenever you save it; no restart needed. An unknown action name or a key OmaMessenger cannot parse is reported, not fatal: that one line is ignored and everything else in the file still applies. If two actions end up wanting the same key in the same context, that is reported too, and the default wins for both, the same as if neither line had been written. The command palette, the footer's key hints and a highlighted message's own key-hint row all show the effective keys, overrides included.
+The file is re-read automatically whenever you save it; no restart needed. An unknown action name or a key OmaMessenger cannot parse is reported, not fatal: that one line is ignored and everything else in the file still applies. If two actions end up wanting the same key in the same context, that is reported too, and whichever side you actually overrode reverts to its default; if the other side was never touched, there is only the one line to revert, so only your own override changes, not the one you didn't write. The command palette, the footer's key hints and a highlighted message's own key-hint row all show the effective keys, overrides included - though a few hardcoded hints elsewhere (toast and banner text such as "u to undo", "Esc to cancel", or a dialog's own mnemonic buttons) always show the default key, regardless of any override.
 
 The command palette's **Show key bindings** lists every effective binding by context, marking which are overridden by `keys.conf` and showing any conflicts or errors from the file. For a bug report, or anywhere outside the running shell, `make keys` prints the same listing from a checkout of this repository, reading the same file.
