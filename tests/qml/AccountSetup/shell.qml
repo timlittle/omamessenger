@@ -712,8 +712,30 @@ ShellRoot {
         return Check.fail("toggling the window stole focus into a credentials field that never had it");
       }
 
-      console.log("PASS AccountSetup");
-      Qt.exit(0);
+      root.checkUnsolicitedAuthStepNamesItsOwnService();
     });
+  }
+
+  // checkUnsolicitedAuthStepNamesItsOwnService: setup is closed, and
+  // chosenService still holds "telegram" from the Telegram sign-in
+  // earlier in this file - an auth.step for a different account, with
+  // no accounts.add or chooseService of its own first (a WhatsApp
+  // account re-pairing on its own), must still open on WhatsApp's own
+  // name, not whatever service was last set up.
+  function checkUnsolicitedAuthStepNamesItsOwnService(): void {
+    controller.cancel();
+    if (controller.open) return Check.fail("setup: could not close it before this check");
+    // Stands in for whatever an earlier sign-in (or the "telegram"
+    // default) left chosenService holding.
+    controller.chosenService = "telegram";
+
+    service.accounts = service.accounts.concat([{ id: "wa-9", service: "whatsapp", name: "Personal", status: "needs-auth" }]);
+    service.event("auth.step", { accountId: "wa-9", kind: "qr", qr: "cG5n", hint: "Scan it" });
+
+    if (controller.serviceName !== "WhatsApp")
+      return Check.fail("an unsolicited auth.step named the setup screen \"" + controller.serviceName + "\", want \"WhatsApp\"");
+
+    console.log("PASS AccountSetup");
+    Qt.exit(0);
   }
 }

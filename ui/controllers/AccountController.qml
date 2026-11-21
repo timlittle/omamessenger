@@ -399,6 +399,13 @@ Item {
       return;
     }
 
+    // An unsolicited step (an account re-pairing on its own, with no
+    // chooseService/accounts.add of its own first) must name its own
+    // service, not whatever chosenService last held from an earlier
+    // sign-in.
+    const account = (root.service && root.service.accounts ? root.service.accounts : []).find((a) => a.id === step.accountId);
+    if (account) root.chosenService = account.service;
+
     root.open = true;
     root.accountId = step.accountId;
     root.stage = step.kind;
