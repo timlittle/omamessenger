@@ -114,6 +114,20 @@ test('needsConfirmation ignores a missing scheme on a web link', () => {
   assert.strictEqual(Links.needsConfirmation('example.com/page', 'https://example.com/page'), false);
 });
 
+test('needsConfirmation is true for a non-ASCII host even when the visible text is the url itself', () => {
+  // hostForDisplay already escapes the lookalike glyphs for display,
+  // but a plain autolink whose own text equals its href would
+  // otherwise sail through needsConfirmation with sameTarget alone,
+  // never asking at all.
+  const cyrillicA = String.fromCodePoint(0x0430);
+  const url = 'https://p' + cyrillicA + 'ypal.com/login';
+  assert.strictEqual(Links.needsConfirmation(url, url), true);
+});
+
+test('needsConfirmation stays false for an ordinary ASCII host whose text matches its own url', () => {
+  assert.strictEqual(Links.needsConfirmation('https://example.com/page', 'https://example.com/page'), false);
+});
+
 test('needsConfirmation is true when the visible text names a different destination', () => {
   assert.strictEqual(Links.needsConfirmation('click here', 'https://evil.example.com'), true);
   assert.strictEqual(Links.needsConfirmation('https://good.example.com', 'https://evil.example.com'), true);

@@ -72,13 +72,22 @@ function isQueryMailto(url) {
   return /^mailto:/i.test(url || '') && url.includes('?');
 }
 
+// hasNonASCIIHost reports whether url's own authority host carries any
+// non-ASCII character: a lookalike domain (Cyrillic "а" for Latin
+// "a") reads identical to the real one even once its text matches its
+// own href exactly, so sameTarget alone would never catch it.
+function hasNonASCIIHost(url) {
+  return /[^\x00-\x7f]/.test(urlHost(url));
+}
+
 // needsConfirmation reports whether a link's visible text could
 // mislead about where it actually goes: a query-string mailto (see
 // isQueryMailto), a suspicious anchor flagged by Format.js (a bidi
-// character, or a span cut short of a full URL), or a textual
-// mismatch (see sameTarget).
+// character, or a span cut short of a full URL), a host with a
+// non-ASCII character (see hasNonASCIIHost), or a textual mismatch
+// (see sameTarget).
 function needsConfirmation(displayText, url, suspicious = false) {
-  return suspicious || isQueryMailto(url) || !sameTarget(displayText, url);
+  return suspicious || isQueryMailto(url) || hasNonASCIIHost(url) || !sameTarget(displayText, url);
 }
 
 // resolveClickedLink turns href, from Qt's onLinkActivated, into
