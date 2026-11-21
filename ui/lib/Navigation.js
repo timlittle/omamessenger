@@ -4,16 +4,20 @@
 // and what Escape does based on UI state.
 
 // keyContext determines the highest-priority context for key bindings based on
-// the current UI state. Precedence: the close question > account setup > the
-// photo viewer > the health check report > the "What's new" overlay >
-// palette > reaction picker > poll vote mode > the delete question > the
+// the current UI state. Precedence: the close question > palette > account
+// setup > the photo viewer > the health check report > the "What's new"
+// overlay > reaction picker > poll vote mode > the delete question > the
 // archive-all question > the block or report-spam question > the
 // risky-open question > the mismatched-link question > dialog > search >
 // compose > conversation > list.
-// The viewer, the reaction picker and poll vote mode are never open
-// together, so their relative order only matters in theory.
+// The palette can be summoned over setup, the viewer, the health check
+// report or "What's new" (see WindowController.togglePalette), and must
+// keep every key once open rather than leaving them with the overlay it
+// now covers. The viewer, the reaction picker and poll vote mode are never
+// open together, so their relative order only matters in theory.
 function keyContext(state) {
   if (state.confirmOpen) return 'confirm';
+  if (state.paletteOpen) return 'palette';
   // setupContext names the exact step showing (chooseService, qr, phone,
   // removeAccount, …) so each one can answer to its own keys; "setup"
   // is the fallback for a caller that only knows setup is open.
@@ -21,7 +25,6 @@ function keyContext(state) {
   if (state.viewerOpen) return 'viewer';
   if (state.doctorOpen) return 'doctor';
   if (state.whatsNewOpen) return 'whatsNew';
-  if (state.paletteOpen) return 'palette';
   if (state.reactionPickerOpen) return 'reactionPicker';
   if (state.pollVoteOpen) return 'pollVote';
   if (state.deleteConfirmOpen) return 'deleteConfirm';
@@ -42,22 +45,24 @@ function keyContext(state) {
 // (copying, saving, the update hint, …) clears next, but only while focus
 // is not in a text field - typing "Esc" to leave the composer or clear
 // search must not instead swallow a notice that happens to be showing.
-// Below that it undoes the innermost thing first (account setup, the
-// photo viewer, the health check report, the "What's new" overlay,
-// palette, the reaction picker, the delete question, dialog, search,
+// Below that it undoes the innermost thing first (the palette, account
+// setup, the photo viewer, the health check report, the "What's new"
+// overlay, the reaction picker, the delete question, dialog, search,
 // composer, open conversation, query, the all-unreads view) and hides the
-// window only when there is nothing left to undo. Inside the composer:
-// clear attachment, then cancel a scheduled edit, then a sent-message
-// edit or reply, then leave the composer.
+// window only when there is nothing left to undo. The palette closes
+// before whatever overlay it was summoned over, so a bare Escape never
+// has to be pressed twice. Inside the composer: clear attachment, then
+// cancel a scheduled edit, then a sent-message edit or reply, then leave
+// the composer.
 function escapeAction(state) {
   if (state.errorOpen) return 'dismiss-error';
   if (state.toastOpen && !state.composeFocused && !state.searchFocused) return 'dismiss-toast';
   if (state.confirmOpen) return 'cancel-close';
+  if (state.paletteOpen) return 'close-palette';
   if (state.setupOpen) return 'close-setup';
   if (state.viewerOpen) return 'close-viewer';
   if (state.doctorOpen) return 'close-doctor';
   if (state.whatsNewOpen) return 'close-whatsNew';
-  if (state.paletteOpen) return 'close-palette';
   if (state.reactionPickerOpen) return 'close-reaction-picker';
   if (state.deleteConfirmOpen) return 'close-delete-confirm';
   if (state.archiveConfirmOpen) return 'cancel-archive-all';

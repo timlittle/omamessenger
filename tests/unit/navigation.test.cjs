@@ -148,62 +148,75 @@ test('the close question takes keys before anything else', () => {
   assert.strictEqual(Navigation.escapeAction(state), 'cancel-close');
 });
 
-test('keyContext puts account setup above everything but the close question', () => {
-  assert.strictEqual(Navigation.keyContext({ setupOpen: true, paletteOpen: true, pane: 'list' }), 'setup');
+test('keyContext puts account setup above everything but the close question and the palette', () => {
+  assert.strictEqual(Navigation.keyContext({ setupOpen: true, pane: 'list' }), 'setup');
+  assert.strictEqual(Navigation.keyContext({ setupOpen: true, paletteOpen: true, pane: 'list' }), 'palette');
   assert.strictEqual(Navigation.keyContext({ setupOpen: true, confirmOpen: true, pane: 'list' }), 'confirm');
 });
 
 test('keyContext answers to setup\'s own step, such as "phone" or "removeAccount", when the caller names one', () => {
-  assert.strictEqual(Navigation.keyContext({ setupOpen: true, setupContext: 'phone', paletteOpen: true, pane: 'list' }), 'phone');
+  assert.strictEqual(Navigation.keyContext({ setupOpen: true, setupContext: 'phone', pane: 'list' }), 'phone');
   assert.strictEqual(Navigation.keyContext({ setupOpen: true, setupContext: 'removeAccount', pane: 'list' }), 'removeAccount');
+  assert.strictEqual(Navigation.keyContext({ setupOpen: true, setupContext: 'phone', paletteOpen: true, pane: 'list' }), 'palette');
   assert.strictEqual(Navigation.keyContext({ setupOpen: true, setupContext: 'phone', confirmOpen: true, pane: 'list' }), 'confirm');
 });
 
-test('escapeAction closes account setup before anything beneath it', () => {
+test('escapeAction closes account setup before anything beneath it, but not before the palette or the close question', () => {
   assert.strictEqual(Navigation.escapeAction({ setupOpen: true, dialogOpen: true }), 'close-setup');
+  assert.strictEqual(Navigation.escapeAction({ setupOpen: true, paletteOpen: true }), 'close-palette');
   assert.strictEqual(Navigation.escapeAction({ setupOpen: true, confirmOpen: true }), 'cancel-close');
 });
 
-test('keyContext puts the photo viewer above the palette but below setup and the close question', () => {
-  assert.strictEqual(Navigation.keyContext({ viewerOpen: true, paletteOpen: true, dialogOpen: true, pane: 'conversation' }), 'viewer');
+test('keyContext puts the photo viewer below the palette and setup', () => {
+  assert.strictEqual(Navigation.keyContext({ viewerOpen: true, paletteOpen: true, dialogOpen: true, pane: 'conversation' }), 'palette');
+  assert.strictEqual(Navigation.keyContext({ viewerOpen: true, dialogOpen: true, pane: 'conversation' }), 'viewer');
   assert.strictEqual(Navigation.keyContext({ viewerOpen: true, setupOpen: true, pane: 'list' }), 'setup');
   assert.strictEqual(Navigation.keyContext({ viewerOpen: true, confirmOpen: true, pane: 'list' }), 'confirm');
 });
 
-test('escapeAction closes the photo viewer before anything beneath it, but not before setup or the close question', () => {
-  assert.strictEqual(Navigation.escapeAction({ viewerOpen: true, paletteOpen: true, dialogOpen: true, searchFocused: true }), 'close-viewer');
+test('escapeAction closes the palette before the photo viewer beneath it, but closes setup before the viewer', () => {
+  assert.strictEqual(Navigation.escapeAction({ viewerOpen: true, paletteOpen: true, dialogOpen: true, searchFocused: true }), 'close-palette');
   assert.strictEqual(Navigation.escapeAction({ viewerOpen: true, setupOpen: true }), 'close-setup');
   assert.strictEqual(Navigation.escapeAction({ viewerOpen: true, confirmOpen: true }), 'cancel-close');
 });
 
-test('keyContext puts the health check report above the palette but below the photo viewer, setup and the close question', () => {
-  assert.strictEqual(Navigation.keyContext({ doctorOpen: true, paletteOpen: true, dialogOpen: true, pane: 'conversation' }), 'doctor');
+test('keyContext puts the health check report below the palette, the photo viewer and setup', () => {
+  assert.strictEqual(Navigation.keyContext({ doctorOpen: true, paletteOpen: true, dialogOpen: true, pane: 'conversation' }), 'palette');
+  assert.strictEqual(Navigation.keyContext({ doctorOpen: true, dialogOpen: true, pane: 'conversation' }), 'doctor');
   assert.strictEqual(Navigation.keyContext({ doctorOpen: true, viewerOpen: true, pane: 'list' }), 'viewer');
   assert.strictEqual(Navigation.keyContext({ doctorOpen: true, setupOpen: true, pane: 'list' }), 'setup');
   assert.strictEqual(Navigation.keyContext({ doctorOpen: true, confirmOpen: true, pane: 'list' }), 'confirm');
 });
 
-test('escapeAction closes the health check report before anything beneath it, but not before the photo viewer, setup or the close question', () => {
-  assert.strictEqual(Navigation.escapeAction({ doctorOpen: true, paletteOpen: true, dialogOpen: true, searchFocused: true }), 'close-doctor');
+test('escapeAction closes the palette before the health check report beneath it, but closes the report before the dialog beneath that', () => {
+  assert.strictEqual(Navigation.escapeAction({ doctorOpen: true, paletteOpen: true, dialogOpen: true, searchFocused: true }), 'close-palette');
+  assert.strictEqual(Navigation.escapeAction({ doctorOpen: true, dialogOpen: true }), 'close-doctor');
   assert.strictEqual(Navigation.escapeAction({ doctorOpen: true, viewerOpen: true }), 'close-viewer');
   assert.strictEqual(Navigation.escapeAction({ doctorOpen: true, setupOpen: true }), 'close-setup');
   assert.strictEqual(Navigation.escapeAction({ doctorOpen: true, confirmOpen: true }), 'cancel-close');
 });
 
-test('keyContext puts the "What\'s new" overlay above the palette but below the health check report, the photo viewer, setup and the close question', () => {
-  assert.strictEqual(Navigation.keyContext({ whatsNewOpen: true, paletteOpen: true, dialogOpen: true, pane: 'conversation' }), 'whatsNew');
+test('keyContext puts the "What\'s new" overlay below the palette, the health check report, the photo viewer and setup', () => {
+  assert.strictEqual(Navigation.keyContext({ whatsNewOpen: true, paletteOpen: true, dialogOpen: true, pane: 'conversation' }), 'palette');
+  assert.strictEqual(Navigation.keyContext({ whatsNewOpen: true, dialogOpen: true, pane: 'conversation' }), 'whatsNew');
   assert.strictEqual(Navigation.keyContext({ whatsNewOpen: true, doctorOpen: true, pane: 'list' }), 'doctor');
   assert.strictEqual(Navigation.keyContext({ whatsNewOpen: true, viewerOpen: true, pane: 'list' }), 'viewer');
   assert.strictEqual(Navigation.keyContext({ whatsNewOpen: true, setupOpen: true, pane: 'list' }), 'setup');
   assert.strictEqual(Navigation.keyContext({ whatsNewOpen: true, confirmOpen: true, pane: 'list' }), 'confirm');
 });
 
-test('escapeAction closes the "What\'s new" overlay before anything beneath it, but not before the health check report, the photo viewer, setup or the close question', () => {
-  assert.strictEqual(Navigation.escapeAction({ whatsNewOpen: true, paletteOpen: true, dialogOpen: true, searchFocused: true }), 'close-whatsNew');
+test('escapeAction closes the palette before the "What\'s new" overlay beneath it, but closes the overlay before the report, viewer or setup', () => {
+  assert.strictEqual(Navigation.escapeAction({ whatsNewOpen: true, paletteOpen: true, dialogOpen: true, searchFocused: true }), 'close-palette');
   assert.strictEqual(Navigation.escapeAction({ whatsNewOpen: true, doctorOpen: true }), 'close-doctor');
   assert.strictEqual(Navigation.escapeAction({ whatsNewOpen: true, viewerOpen: true }), 'close-viewer');
   assert.strictEqual(Navigation.escapeAction({ whatsNewOpen: true, setupOpen: true }), 'close-setup');
   assert.strictEqual(Navigation.escapeAction({ whatsNewOpen: true, confirmOpen: true }), 'cancel-close');
+});
+
+test('keyContext: the palette keeps every key once summoned over any overlay it can open on top of', () => {
+  for (const overlay of ['setupOpen', 'viewerOpen', 'doctorOpen', 'whatsNewOpen']) {
+    assert.strictEqual(Navigation.keyContext({ paletteOpen: true, [overlay]: true, pane: 'list' }), 'palette');
+  }
 });
 
 test('keyContext returns reactionPicker when open, above dialog, search and compose', () => {
