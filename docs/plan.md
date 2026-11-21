@@ -200,13 +200,15 @@ Do these after the UI. Connectors never reach real services in tests: use record
 
 ## Signal
 
-Status: planned. Signal joins as a third service on the same footing as WhatsApp and Telegram, through `go.mau.fi/mautrix-signal`'s `signalmeow` inside the helper (see "Signal: built on signalmeow" in decisions.md). Do the briefs in order; each ends with `make check` and `make ci` passing.
+Status: built. Signal joined as a third service on the same footing as WhatsApp and Telegram, through `go.mau.fi/mautrix-signal`'s `signalmeow` inside the helper (see "Signal: built on signalmeow" in decisions.md).
 
 Signal itself sets two limits no brief can lift: a linked device gets its history once, at link time, and only if the user picks "Transfer message history" on the phone ("Don't transfer" means no history at all); media older than 45 days is gone from Signal's servers.
 
 Already proven against `signalmeow` v26.10 (libsignal v0.105.0): the dependency resolves next to the pinned whatsmeow; libsignal builds for x86_64 and arm64; the x86_64 helper links and the whole Go suite passes with cgo and `-race`; `signalmeow`'s store migrates cleanly on `modernc.org/sqlite`; nothing in `signalmeow` writes to stdout. Not yet proven: the arm64 helper link (a cross container lacked arm64 zlib; native arm runners avoid that) and a real link with history transfer, which needs a phone.
 
 ### S1 · cgo build and AGPL release
+
+Status: built.
 
 The helper now needs cgo and Signal's Rust library, `libsignal_ffi`, at the exact version `signalmeow` pins (`pkg/libsignalgo/signalversion`).
 
@@ -221,6 +223,8 @@ The helper now needs cgo and Signal's Rust library, `libsignal_ffi`, at the exac
 
 ### S2 · Disappearing and view-once messages, every service
 
+Status: built.
+
 Today a disappearing message from WhatsApp or Telegram is stored forever (WhatsApp's normalizer unwraps the ephemeral and view-once wrappers and keeps the content as an ordinary message), and a Signal one would be too. Senders turn these on expecting the message to go. This brief makes the helper honour them for all three services, before Signal arrives.
 
 - Domain and store: a message carries its expiry period and when its timer starts; the store keeps the resulting `expires_at` and re-arms from it after a restart. A sweeper goroutine in `app`, shaped like the retry scheduler, deletes each expired message's text, media files and search entry at its time and emits the same event a delete does. It never sends a delete to the service.
@@ -231,6 +235,8 @@ Today a disappearing message from WhatsApp or Telegram is stored forever (WhatsA
 - Accept: in synctest, a received Signal message expires its period after being read and a WhatsApp one its period after being sent, with text, media file and search entry gone and the UI told; a restart keeps pending expiries; a view-once photo is never fetched.
 
 ### S3 · Signal connector: link and receive
+
+Status: built.
 
 `backend/internal/connector/signal`, shaped like the WhatsApp connector: the real `signalmeow` client sits behind a small interface with a hand-written fake, as WhatsApp's `device` does, so the 90 % coverage gate holds without exclusions.
 
@@ -248,6 +254,8 @@ Today a disappearing message from WhatsApp or Telegram is stored forever (WhatsA
 
 ### S4 · Signal connector: send and act
 
+Status: built.
+
 - Send text with replies, mentions and formatting, media and voice notes, through `SendMessage`/`SendGroupMessage` with `WrapDataMessage`; `UploadAttachment` for files.
 - `Reactor`, `MessageEditor` (`WrapEditMessage`), `Deleter` (delete for everyone within Signal's own time limit), `Voter`: Signal votes by option index plus a per-voter vote counter, which the connector stores, since `signalmeow` keeps none.
 - `MarkRead`: read receipts go to each sender's ACI (`ReadReceptMessageForTimestamps`); `signalmeow` also sends the read sync to the user's own devices, so the phone clears its unread count.
@@ -257,9 +265,13 @@ Today a disappearing message from WhatsApp or Telegram is stored forever (WhatsA
 
 ### S5 · Pin, archive and mute stay on this computer
 
+Status: built.
+
 `signalmeow` can read Signal's synced chat settings but cannot write them. So the Signal connector does not implement `Organizer`, and `connector.Manager` keeps pin and archive local, as it does for any connector without one; mute is already local for every service. A Signal chat starts from the state in the transferred history; later changes on the phone do not arrive (`signalmeow` raises no event for them), and changes here do not reach the phone. The README says so in one line. A later brief can poll `FetchStorage` for phone-side changes and, separately, write them back through the storage service.
 
 ### S6 · Signal in the UI
+
+Status: built.
 
 - Nerd Fonts has no Signal logo, so `ServiceGlyph.qml` uses `md-message_lock` (U+F0FCC, present in the installed JetBrainsMono Nerd Font) with the label "Signal".
 - `Rail.js` and `Tooltip.js` service lists; `Keymap.js` `rail.signal` on Ctrl+3 (free) and `setup.chooseSignal` on `s` (free in that dialog); the matching entries in `Actions.js`, `AccountController.qml` and `ListController.qml`; `Setup.js` mnemonic `s`.
