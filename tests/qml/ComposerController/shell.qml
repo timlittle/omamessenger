@@ -93,6 +93,7 @@ ShellRoot {
     conversation: fakeConversation
 
     onTextInsertRequested: text => root.insertedTexts.push(text)
+    onMentionTokensClearRequested: root.mentionClears++
   }
 
   Timer {
@@ -186,9 +187,35 @@ ShellRoot {
     if (!root.checkCancelEdit()) return;
     if (!root.checkTextTruncated()) return;
     if (!root.checkSpellSuggestionsAtCaret()) return;
+    if (!root.checkResetAndRestoreClearMentionTokens()) return;
 
     console.log("PASS ComposerController");
     Qt.exit(0);
+  }
+
+  // mentionClears counts mentionTokensClearRequested emissions.
+  property int mentionClears: 0
+
+  // checkResetAndRestoreClearMentionTokens confirms both reset (the
+  // conversation closing) and restore (switching to another one) ask
+  // the caller to drop the composer's own in-progress @-mention picks:
+  // without this, a mention picked in one conversation but left
+  // unsent would still resolve against another chat's member once
+  // typed again there, since Composer.qml's own _mentionTokens has no
+  // other way to hear about the switch.
+  function checkResetAndRestoreClearMentionTokens(): bool {
+    root.mentionClears = 0;
+    composer.reset();
+    if (root.mentionClears !== 1) {
+      return Check.fail("reset() emitted mentionTokensClearRequested " + root.mentionClears + " times, want 1");
+    }
+
+    composer.restore("a");
+    if (root.mentionClears !== 2) {
+      return Check.fail("restore() did not also emit mentionTokensClearRequested (via its own reset())");
+    }
+
+    return true;
   }
 
   // checkPickAttachFile drives pickAttachFile, the attach button's

@@ -100,6 +100,14 @@ Item {
   // composeFocusRequested asks the caller to focus the composer.
   signal composeFocusRequested()
 
+  // mentionTokensClearRequested asks the caller to drop the composer's
+  // own in-progress @-mention picks: reset and restore both call this,
+  // since neither can reach Composer.qml's private _mentionTokens
+  // itself, and a mention picked in one conversation but left unsent
+  // must never resolve against another chat's member once the
+  // conversation switches.
+  signal mentionTokensClearRequested()
+
   // attachFileRequested asks the caller to open the composer's file
   // picker, for the command palette's "Attach a file" command.
   signal attachFileRequested()
@@ -409,6 +417,7 @@ Item {
     root.attachmentLimit = 0;
     root.spellMisspellings = [];
     root.spellSuggestions = [];
+    root.mentionTokensClearRequested();
   }
 
   // restore loads id's saved draft and clears any reply or attachment

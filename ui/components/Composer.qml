@@ -249,6 +249,14 @@ Item {
     root._mentionTokens = []
   }
 
+  // clearMentions drops every @-mention picked so far without
+  // submitting: the caller's own reset/restore, since a mention
+  // picked in one conversation but left unsent must never resolve
+  // against another chat's member once the conversation switches.
+  function clearMentions() {
+    root._mentionTokens = []
+  }
+
   // focusInput starts writing, loading the text input if it doesn't
   // exist yet and moving keyboard focus into it.
   function focusInput() {

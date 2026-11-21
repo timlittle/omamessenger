@@ -480,6 +480,7 @@ ShellRoot {
   function runFocusedChecks(): void {
     if (!root.checkMentionPicker()) return;
     if (!root.checkMentionPickerShowsMemberNamesPlainly()) return;
+    if (!root.checkClearMentionsDropsTokens()) return;
     if (!root.checkSpellCheck()) return;
     if (!root.checkOversizedMisspellingListStaysBounded()) return;
     if (!root.checkNativePasteInterception()) return;
@@ -565,6 +566,38 @@ ShellRoot {
     // an offscreen, zero-geometry window.
     picker2.accepted(0);
     if (input.text !== "hi @Ben ") return Check.fail("clicking the row did not insert the mention: " + input.text);
+
+    return true;
+  }
+
+  // checkClearMentionsDropsTokens picks a mention, then calls
+  // clearMentions() the way a conversation switch now does (see
+  // ComposerController.reset/restore), and checks the text submitted
+  // afterwards carries no resolved mention at all: the literal
+  // "@Nadia" stays plain text, since the token that would have
+  // resolved it was dropped, rather than resolving against whichever
+  // member happens to share that id in the conversation now open.
+  function checkClearMentionsDropsTokens(): bool {
+    const input = composer.input;
+    input.text = "";
+    input.text = "hi @nad";
+    input.cursorPosition = input.text.length;
+    if (!composer.pickerOpen) return Check.fail("setup: picker did not open");
+
+    t.keyClick(Qt.Key_Tab);
+    if (input.text !== "hi @Nadia ") return Check.fail("setup: Tab did not insert the mention: " + input.text);
+
+    composer.clearMentions();
+
+    root.sent = [];
+    root.sentMentions = [];
+    composer.submit();
+    if (JSON.stringify(root.sent) !== '["hi @Nadia"]') {
+      return Check.fail("sent " + JSON.stringify(root.sent) + ", want the text unchanged: [\"hi @Nadia\"]");
+    }
+    if (root.sentMentions[0] && root.sentMentions[0].length !== 0) {
+      return Check.fail("clearMentions did not drop the picked token: resolved mentions = " + JSON.stringify(root.sentMentions[0]));
+    }
 
     return true;
   }

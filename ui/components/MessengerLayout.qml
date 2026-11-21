@@ -143,6 +143,7 @@ Item {
     target: root.composerController
 
     function onComposeFocusRequested() { conversationView.focusComposer() }
+    function onMentionTokensClearRequested() { conversationView.composer.clearMentions() }
     function onSubmitRequested() { conversationView.composer.submit() }
     function onNewlineRequested() {
       const input = conversationView.composer.input
