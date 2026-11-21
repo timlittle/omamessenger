@@ -254,6 +254,32 @@ test('linkify still flags a URL suspicious when a tag character sits inside the 
   assert.strictEqual(anchors[0].suspicious, true);
 });
 
+// A span link (a Telegram text-URL entity, say) has its own visible
+// label, separate from its url: the same hidden-character check
+// linkify runs on an autolinked URL's text must also run on that
+// label, or a span whose label hides a character behind something
+// readable is never flagged at all.
+test('messageLinkAnchors flags a span link suspicious when its own label hides a character', () => {
+  const label = 'cli\u200Bck';
+  const spans = [{ kind: 'link', start: 0, end: label.length, url: 'https://example.com/a' }];
+  const anchors = Format.messageLinkAnchors(label, [], spans);
+  assert.strictEqual(anchors[0].suspicious, true);
+});
+
+test('messageLinkAnchors flags a span link suspicious when its label carries a variation selector', () => {
+  const label = '❤️';
+  const spans = [{ kind: 'link', start: 0, end: label.length, url: 'https://example.com/a' }];
+  const anchors = Format.messageLinkAnchors(label, [], spans);
+  assert.strictEqual(anchors[0].suspicious, true);
+});
+
+test('messageLinkAnchors does not flag a span link suspicious for an ordinary label with an emoji and a space', () => {
+  const label = '\u{1F44D} click here';
+  const spans = [{ kind: 'link', start: 0, end: label.length, url: 'https://example.com/a' }];
+  const anchors = Format.messageLinkAnchors(label, [], spans);
+  assert.strictEqual(anchors[0].suspicious, false);
+});
+
 test('linkify splits a long run of trailing punctuation in linear time, not quadratic', () => {
   // Mirrors tests/unit/highlight.test.cjs's own adversarial case: a
   // regex shaped like a lazy group followed by a greedy punctuation

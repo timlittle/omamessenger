@@ -289,12 +289,21 @@ var LINK_SCHEMES = ['http:', 'https:', 'mailto:', 'tg:'];
 // text around it (see BIDI_OR_FORMAT_CHAR).
 var HIDDEN_OR_UNUSUAL_CHAR = /[\\\s\x00-\x1f\x7f\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFE00-\uFE0F\uFEFF]|\uDB40[\uDC00-\uDC7F\uDD00-\uDDEF]/;
 
+// HIDDEN_CHAR_IN_LABEL matches the same invisible, bidi, control and
+// emoji-variation characters HIDDEN_OR_UNUSUAL_CHAR flags, minus the
+// backslash and whitespace: a span link's own label (its Telegram
+// text-URL entity text, say) is ordinary prose, where a space or a
+// backslash is just a visible character, never something hiding
+// another one behind it the way it would inside a URL's own text.
+var HIDDEN_CHAR_IN_LABEL = /[\x00-\x1f\x7f\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFE00-\uFE0F\uFEFF]|\uDB40[\uDC00-\uDC7F\uDD00-\uDDEF]/;
+
 // BIDI_OR_FORMAT_CHAR matches invisible format characters, such as a bidi
 // override that can reverse how a nearby link reads. Variation selectors
 // and tag characters are deliberately absent: both are legitimate parts of
 // real emoji, not hidden or disguising text, so a message carrying one must
 // not mark every link in it suspicious (a URL carrying one inside its own
-// text still is, via HIDDEN_OR_UNUSUAL_CHAR - see linkify and styledSegment).
+// text still is, via HIDDEN_OR_UNUSUAL_CHAR, and so is a span link's own
+// label, via HIDDEN_CHAR_IN_LABEL - see linkify and styledSegment).
 var BIDI_OR_FORMAT_CHAR = /[\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/;
 
 // URL_TOKEN_CHAR matches a character URL_PATTERN's body would consume; keep the two in sync.
@@ -514,8 +523,9 @@ function styledSegment(text, start, end, linkColor, active, anchors = [], hidden
     const href = linkHref(anchors.length);
     // URL text running into either end means the span is part of a longer URL.
     const startsMidURL = link.start > 0 && URL_TOKEN_CHAR.test(text[link.start - 1]);
-    const suspicious = hiddenCharAnywhere || continues[link.end] || startsMidURL;
-    anchors.push({ url: link.url, displayText: text.slice(link.start, link.end), suspicious });
+    const displayText = text.slice(link.start, link.end);
+    const suspicious = hiddenCharAnywhere || continues[link.end] || startsMidURL || HIDDEN_CHAR_IN_LABEL.test(displayText);
+    anchors.push({ url: link.url, displayText, suspicious });
     html = `<a href="${href}"${style}>${html}</a>`;
   }
 
