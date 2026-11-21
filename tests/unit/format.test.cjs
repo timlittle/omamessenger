@@ -417,6 +417,13 @@ test('messageHtml ignores overlapping mentions, keeping the earlier one', () => 
   assert.equal(html, '<b>@Alice</b>');
 });
 
+test('messageHtml drops a mention with a negative length rather than duplicating text', () => {
+  // A negative length moves boldEnd before offset, so pos would step
+  // backwards and the next segment re-render text already shown.
+  const html = Format.messageHtml('see @Alice here', null, null, [{ offset: 4, length: -6 }]);
+  assert.equal(html, 'see @Alice here');
+});
+
 test('messageHtml with no mentions renders exactly as before', () => {
   assert.equal(Format.messageHtml('plain text', null, null, []), 'plain text');
 });

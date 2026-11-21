@@ -464,7 +464,7 @@ function mentionHtml(text, linkColor, mentions, anchors = []) {
   let pos = 0;
 
   for (const m of ordered) {
-    if (m.offset < pos || m.offset + m.length > text.length) {
+    if (m.length <= 0 || m.offset < pos || m.offset + m.length > text.length) {
       continue;
     }
 
