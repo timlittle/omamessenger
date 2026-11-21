@@ -37,12 +37,16 @@ ShellRoot {
     // just by emitting it directly.
     signal event(string name, var data)
 
-    // Only ui.setFocus is recorded; every other request (loading
-    // messages, marking read, …) is left unanswered, since this test
-    // only cares whether the controller tells the helper who is
-    // looking again once it comes back.
+    // messages.list requests are queued, not answered, so a test can
+    // resolve them by hand, in whatever order it wants, to reproduce
+    // a reply arriving after the conversation it was for is no longer
+    // open. Every other request (marking read, …) is dropped, since
+    // no other check here needs it answered at all.
+    property var pendingList: []
+
     function request(method: string, params: var, callback: var): void {
       if (method === "ui.setFocus") fakeService.focusCalls.push(params);
+      else if (method === "messages.list") fakeService.pendingList.push(callback);
     }
   }
 
@@ -80,14 +84,58 @@ ShellRoot {
 
     if (!root.checkFloodMovesHighlightOffAnEvictedRow()) return;
     if (!root.checkTypingNameRendersPlainly()) return;
+    if (!root.checkReconnectReloadDropsStaleReply()) return;
 
     console.log("PASS ConversationController");
     Qt.exit(0);
   }
 
+  // checkReconnectReloadDropsStaleReply reproduces a helper restart's
+  // own reload (onStatusChanged's "ready" handler) replying after the
+  // conversation has since switched away: it must drop that stale
+  // page, the same way opening a conversation already guards its own
+  // loadInitial, rather than splicing chat-1's reload into whatever
+  // conversation is open by the time it lands. Returns false, having
+  // already called Check.fail, on the first thing that does not hold.
+  function checkReconnectReloadDropsStaleReply(): bool {
+    fakeService.pendingList = [];
+    conversationController.open({ id: "chat-1" });
+    fakeService.pendingList.shift()(null, { hasMore: false, messages: [root.message("c1-0", 0)] });
+
+    fakeService.status = "starting";
+    fakeService.status = "ready";
+    if (fakeService.pendingList.length !== 1) {
+      return Check.fail("the reconnect's own reload did not start a fresh messages.list request");
+    }
+    const staleReload = fakeService.pendingList.shift();
+
+    conversationController.open({ id: "chat-2" });
+    fakeService.pendingList.shift()(null, { hasMore: false, messages: [root.message("c2-0", 0)] });
+
+    const idsBeforeStaleReply = root.idsOf(conversationController.timeline);
+    staleReload(null, { hasMore: true, historyUnavailable: true, messages: [root.message("stale-1", 1)] });
+
+    const idsAfterStaleReply = root.idsOf(conversationController.timeline);
+    if (idsAfterStaleReply !== idsBeforeStaleReply) {
+      return Check.fail("a stale reconnect reload for chat-1 changed chat-2's own loaded messages: " + idsAfterStaleReply);
+    }
+    if (conversationController.hasMore !== false || conversationController.historyUnavailable !== false) {
+      return Check.fail("a stale reconnect reload overwrote hasMore/historyUnavailable for the conversation actually open");
+    }
+
+    return true;
+  }
+
   // message is a minimal message with id and created time, for chat-1.
   function message(id: string, created: int): var {
     return { id: id, conversationId: "chat-1", senderId: "s", senderName: "S", text: id, outgoing: false, status: "received", created: created };
+  }
+
+  // idsOf joins a timeline's own loaded message ids, in order.
+  function idsOf(tl: var): string {
+    const out = [];
+    for (let i = 0; i < tl.model.count; i++) out.push(tl.model.get(i).id);
+    return out.join(",");
   }
 
   // checkFloodMovesHighlightOffAnEvictedRow reproduces a user's

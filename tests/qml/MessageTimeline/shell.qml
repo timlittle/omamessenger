@@ -516,6 +516,45 @@ ShellRoot {
       return;
     }
 
+    root.checkStaleLoadOlderReplyDoesNotUnlockOrError();
+  }
+
+  // checkStaleLoadOlderReplyDoesNotUnlockOrError is a fresh, standalone
+  // two-conversation scenario ("x" then "y", neither related to the
+  // "a"/"b" ones above): "x"'s own older-page request is still
+  // unanswered when the conversation switches to "y", which starts
+  // its own older-page request; "x"'s late reply - an error - must
+  // not write into "y"'s lastError, and must not free the lock a
+  // second, concurrent loadOlder("y") call would need to actually
+  // start one of its own.
+  function checkStaleLoadOlderReplyDoesNotUnlockOrError(): void {
+    root.staleActiveId = "x";
+    staleTimeline.loadInitial(staleService, "x", () => "x" === root.staleActiveId, false);
+    staleService.pending.shift()(null, { hasMore: true, messages: [root.message("x1", 1)] });
+    staleTimeline.loadOlder(staleService, "x", () => "x" === root.staleActiveId, false);
+    const staleXReply = staleService.pending.shift();
+
+    root.staleActiveId = "y";
+    staleTimeline.loadInitial(staleService, "y", () => "y" === root.staleActiveId, false);
+    staleService.pending.shift()(null, { hasMore: true, messages: [root.message("y1", 1)] });
+    staleTimeline.loadOlder(staleService, "y", () => "y" === root.staleActiveId, false);
+    if (staleService.pending.length !== 1) {
+      Check.fail("setup: \"y\"'s own loadOlder did not start its own request, got " + staleService.pending.length + " pending");
+      return;
+    }
+
+    staleXReply({ code: -32000, message: "unexpected" }, null);
+    if (staleTimeline.lastError) {
+      Check.fail("\"x\"'s stale loadOlder error reached lastError for the conversation actually open: " + staleTimeline.lastError);
+      return;
+    }
+
+    staleTimeline.loadOlder(staleService, "y", () => "y" === root.staleActiveId, false);
+    if (staleService.pending.length !== 1) {
+      Check.fail("\"x\"'s stale reply freed the lock: a second, concurrent loadOlder(\"y\") call was allowed to start its own request");
+      return;
+    }
+
     console.log("PASS MessageTimeline");
     Qt.exit(0);
   }

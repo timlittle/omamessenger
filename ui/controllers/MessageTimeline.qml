@@ -102,9 +102,15 @@ Item {
     root._loadingMore = true;
     const before = root._order[root._order.length - 1].id;
     service.request("messages.list", { conversationId: conversationId, before: before, limit: 50 }, function(error, result) {
+      // Checked before touching anything else: a late reply for the
+      // conversation left behind must not clear _loadingMore (which
+      // could free a second, concurrent older-page request for
+      // whichever conversation is open now) or write its own error
+      // into that other conversation's lastError.
+      if (!guard()) return;
+
       root._loadingMore = false;
       if (error) { root.lastError = Rpc.errorText(error); return; }
-      if (!guard()) return;
 
       root.lastError = "";
       root.hasMore = result.hasMore;

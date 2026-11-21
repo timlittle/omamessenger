@@ -848,7 +848,11 @@ Item {
       // backend/internal/app/ingest.go, which catches up any backlog
       // this uncovers).
       root._reportFocus();
-      if (root.activeId) timeline.loadInitial(root.service, root.activeId, () => true, root.isGroup);
+      // Guarded the same way open() and _restoreActiveFromState guard
+      // their own loadInitial: opening another conversation before
+      // this reply lands must drop it, not merge a stale page into
+      // whichever timeline is open by then.
+      if (root.activeId) timeline.loadInitial(root.service, root.activeId, Rpc.guard(() => root.activeId, root.activeId), root.isGroup);
     }
 
     function onEvent(name, data) {
