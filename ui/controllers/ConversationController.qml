@@ -716,10 +716,18 @@ Item {
   }
 
   // _removeMessage drops a deleted message from the timeline, ignoring
-  // one for a conversation that is not the open one.
+  // one for a conversation that is not the open one. Moves the
+  // highlight to the newest loaded message once its own row is the
+  // one removed, the same as an evicted row's highlight already moves
+  // (see applyMessage's own upsert call below): otherwise nothing
+  // stays highlighted at all, and r/e/d/Enter do nothing until the
+  // next j/k.
   function _removeMessage(data: var): void {
     if (data.conversationId !== root.activeId) return;
+
+    const wasHighlighted = data.messageId === highlight.highlightedId;
     timeline.remove(data.messageId, root.isGroup);
+    if (wasHighlighted) highlight.reset(timeline);
   }
 
   // _handleTyping applies a typing event for the open conversation; events

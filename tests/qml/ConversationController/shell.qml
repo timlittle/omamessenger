@@ -85,9 +85,36 @@ ShellRoot {
     if (!root.checkFloodMovesHighlightOffAnEvictedRow()) return;
     if (!root.checkTypingNameRendersPlainly()) return;
     if (!root.checkReconnectReloadDropsStaleReply()) return;
+    if (!root.checkRemovingTheHighlightedMessageMovesTheHighlight()) return;
 
     console.log("PASS ConversationController");
     Qt.exit(0);
+  }
+
+  // checkRemovingTheHighlightedMessageMovesTheHighlight reproduces
+  // deleting the one message the keyboard highlight was sitting on:
+  // without moving the highlight off it, nothing stays highlighted at
+  // all, and r/e/d/Enter do nothing until the next j/k. Returns false,
+  // having already called Check.fail, on the first thing that does
+  // not hold.
+  function checkRemovingTheHighlightedMessageMovesTheHighlight(): bool {
+    conversationController.open({ id: "chat-1" });
+    conversationController.applyMessage(root.message("rm0", 0));
+    conversationController.applyMessage(root.message("rm1", 1));
+    conversationController.resetHighlight();
+    if (conversationController.highlightedId !== "rm1") {
+      return Check.fail("setup: resetHighlight did not land on the newest message: got " + conversationController.highlightedId);
+    }
+
+    fakeService.event("message.removed", { conversationId: "chat-1", messageId: "rm1" });
+    if (conversationController.highlightedId === "rm1") {
+      return Check.fail("removing the highlighted message left the highlight dangling on it");
+    }
+    if (conversationController.highlightedId !== "rm0") {
+      return Check.fail("removing the highlighted message did not move it to the newest message left: got " + conversationController.highlightedId);
+    }
+
+    return true;
   }
 
   // checkReconnectReloadDropsStaleReply reproduces a helper restart's
