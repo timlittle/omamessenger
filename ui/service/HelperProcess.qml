@@ -66,10 +66,17 @@ Item {
     helper.running = true;
   }
 
-  // stop ends the helper deliberately; the exit handler will not restart it.
+  // stop ends the helper deliberately; the exit handler will not restart
+  // it. It always cancels a pending restart and a queued start() (see
+  // _handleExit), and only latches _stopping when a process is
+  // actually running to report an exit for: latching it with nothing
+  // running would otherwise survive to the next real crash and be
+  // mistaken for this deliberate stop.
   function stop(): void {
     console.info("OmaMessenger: stopping the helper");
-    root._stopping = true;
+    restartTimer.stop();
+    root._startAfterStop = false;
+    root._stopping = helper.running;
     helper.running = false;
     root.status = "stopped";
   }
