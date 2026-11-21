@@ -138,18 +138,28 @@ func TestAllowedLinkURL_RefusesHiddenOrUnusualCharacters(t *testing.T) {
 	wordJoiner := string(rune(8288))
 	byteOrderMark := string(rune(65279))
 	arabicLetterMark := string(rune(1564))
+	mongolianVowelSeparator := string(rune(0x180E))
+	softHyphen := string(rune(0x00AD))
+	variationSelector := string(rune(0xFE0F))
+	tagCharacter := string(rune(0xE0020))
+	variationSelectorSupplement := string(rune(0xE0100))
 
 	tests := map[string]string{
-		"a space":                  "https://evil.example/ login",
-		"a tab":                    "https://evil.example/\tlogin",
-		"a NUL byte":               "https://evil.example/\x00login",
-		"a zero-width space":       "https://evil.example/" + zeroWidthSpace + "login",
-		"a right-to-left mark":     "https://evil.example/" + rightToLeftMark + "login",
-		"a left-to-right override": "https://evil" + leftToRightOverride + "example.com/login",
-		"a left-to-right isolate":  "https://evil" + leftToRightIsolate + "example.com/login",
-		"a word joiner":            "https://evil" + wordJoiner + "example.com/login",
-		"a byte-order mark":        "https://paypal-login.ru" + byteOrderMark + ".paypal.com/login",
-		"an Arabic letter mark":    "https://evil.example/" + arabicLetterMark + "login",
+		"a space":                         "https://evil.example/ login",
+		"a tab":                           "https://evil.example/\tlogin",
+		"a NUL byte":                      "https://evil.example/\x00login",
+		"a zero-width space":              "https://evil.example/" + zeroWidthSpace + "login",
+		"a right-to-left mark":            "https://evil.example/" + rightToLeftMark + "login",
+		"a left-to-right override":        "https://evil" + leftToRightOverride + "example.com/login",
+		"a left-to-right isolate":         "https://evil" + leftToRightIsolate + "example.com/login",
+		"a word joiner":                   "https://evil" + wordJoiner + "example.com/login",
+		"a byte-order mark":               "https://paypal-login.ru" + byteOrderMark + ".paypal.com/login",
+		"an Arabic letter mark":           "https://evil.example/" + arabicLetterMark + "login",
+		"a Mongolian vowel separator":     "https://evil.example/" + mongolianVowelSeparator + "login",
+		"a soft hyphen":                   "https://evil.example/" + softHyphen + "login",
+		"a variation selector":            "https://evil.example/" + variationSelector + "login",
+		"a tag character":                 "https://evil.example/" + tagCharacter + "login",
+		"a variation selector supplement": "https://evil.example/" + variationSelectorSupplement + "login",
 	}
 
 	for name, url := range tests {

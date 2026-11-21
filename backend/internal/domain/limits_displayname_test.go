@@ -26,10 +26,15 @@ func TestCapDisplayName_StripsControlCharacters(t *testing.T) {
 // in a Go string literal, so there is nothing here for a reader - or
 // an editor - to mistake for ordinary text.
 var (
-	rightToLeftOverride = string(rune(0x202E))
-	zeroWidthSpace      = string(rune(0x200B))
-	zeroWidthJoiner     = string(rune(0x200D))
-	arabicLetterMark    = string(rune(0x061C))
+	rightToLeftOverride         = string(rune(0x202E))
+	zeroWidthSpace              = string(rune(0x200B))
+	zeroWidthJoiner             = string(rune(0x200D))
+	arabicLetterMark            = string(rune(0x061C))
+	mongolianVowelSeparator     = string(rune(0x180E))
+	softHyphen                  = string(rune(0x00AD))
+	variationSelector           = string(rune(0xFE0F))
+	tagCharacter                = string(rune(0xE0020))
+	variationSelectorSupplement = string(rune(0xE0100))
 )
 
 // TestCapDisplayName_StripsBidiAndFormatCharacters confirms the
@@ -69,6 +74,32 @@ func TestCapDisplayName_StripsArabicLetterMark(t *testing.T) {
 	got := domain.CapDisplayName("Mum" + arabicLetterMark + "evil")
 	if got != "Mumevil" {
 		t.Errorf("CapDisplayName(%q) = %q, want the Arabic letter mark stripped", "Mum<ALM>evil", got)
+	}
+}
+
+// TestCapDisplayName_StripsAdditionalInvisibleCharacters confirms the
+// Mongolian vowel separator, soft hyphen, variation selectors (both
+// BMP and the supplementary plane) and tag characters - every one
+// invisible or near-invisible in a rendered name - are stripped the
+// same as the other bidi and format characters above.
+func TestCapDisplayName_StripsAdditionalInvisibleCharacters(t *testing.T) {
+	t.Parallel()
+
+	for name, ch := range map[string]string{
+		"Mongolian vowel separator":     mongolianVowelSeparator,
+		"soft hyphen":                   softHyphen,
+		"variation selector":            variationSelector,
+		"tag character":                 tagCharacter,
+		"variation selector supplement": variationSelectorSupplement,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got := domain.CapDisplayName("Mum" + ch + "evil")
+			if got != "Mumevil" {
+				t.Errorf("CapDisplayName with %s = %q, want it stripped", name, got)
+			}
+		})
 	}
 }
 

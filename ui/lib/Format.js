@@ -227,11 +227,15 @@ var LINK_SCHEMES = ['http:', 'https:', 'mailto:', 'tg:'];
 
 // HIDDEN_OR_UNUSUAL_CHAR matches what never belongs in a link: a backslash
 // (browsers treat it as '/'), whitespace, control and invisible format characters.
-var HIDDEN_OR_UNUSUAL_CHAR = /[\\\s\x00-\x1f\x7f\u061C\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/;
+// \uDB40[\uDC00-\uDC7F] is the UTF-16 surrogate pair range for the tag
+// characters (U+E0000-U+E007F); \uDB40[\uDD00-\uDDEF] is the variation
+// selectors supplement (U+E0100-U+E01EF). Both share plane 14's one
+// high surrogate, \uDB40.
+var HIDDEN_OR_UNUSUAL_CHAR = /[\\\s\x00-\x1f\x7f\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFE00-\uFE0F\uFEFF]|\uDB40[\uDC00-\uDC7F\uDD00-\uDDEF]/;
 
 // BIDI_OR_FORMAT_CHAR matches invisible format characters, such as a bidi
 // override that can reverse how a nearby link reads.
-var BIDI_OR_FORMAT_CHAR = /[\u061C\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/;
+var BIDI_OR_FORMAT_CHAR = /[\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFE00-\uFE0F\uFEFF]|\uDB40[\uDC00-\uDC7F\uDD00-\uDDEF]/;
 
 // URL_TOKEN_CHAR matches a character URL_PATTERN's body would consume; keep the two in sync.
 var URL_TOKEN_CHAR = /[^\u0009\u000a\u000b\u000c\u000d \u00A0\u1680\u2028\u2029\u202F\u205F\u3000\u2000-\u200A<\x22&]/;

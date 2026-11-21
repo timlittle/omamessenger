@@ -555,7 +555,12 @@ const hiddenCharCases = [
   // short, unrelated link to a trailing ".paypal.com/login" that was
   // never really part of it.
   ['a byte-order mark', 'https://paypal-login.ru' + String.fromCharCode(65279) + '.paypal.com/login'],
-  ['an Arabic letter mark', 'https://evil.example/' + String.fromCharCode(1564) + 'login']
+  ['an Arabic letter mark', 'https://evil.example/' + String.fromCharCode(1564) + 'login'],
+  ['a Mongolian vowel separator', 'https://evil.example/' + String.fromCharCode(0x180e) + 'login'],
+  ['a soft hyphen', 'https://evil.example/' + String.fromCharCode(0xad) + 'login'],
+  ['a variation selector', 'https://evil.example/' + String.fromCharCode(0xfe0f) + 'login'],
+  ['a tag character', 'https://evil.example/' + String.fromCodePoint(0xe0020) + 'login'],
+  ['a variation selector supplement', 'https://evil.example/' + String.fromCodePoint(0xe0100) + 'login']
 ];
 
 for (const [name, url] of hiddenCharCases) {
