@@ -187,6 +187,31 @@ ShellRoot {
     if (JSON.stringify(root.openedLinks) !== '["https://evil.example/phish"]')
       return Check.fail("\"y\" did not open the link: " + JSON.stringify(root.openedLinks));
 
+    root.checkRefusedLinkIgnoresCopyAndOpenKeys();
+  }
+
+  // checkRefusedLinkIgnoresCopyAndOpenKeys opens the question for a
+  // link Links.isAllowed refuses outright (a hidden character), where
+  // LinkOpenConfirm.qml shows only "n Close" - but "c" and "y" stay
+  // bound in the linkConfirm context regardless, since Keymap knows
+  // nothing about that runtime distinction. Both must still do nothing
+  // but close the question, never open or copy the refused link.
+  function checkRefusedLinkIgnoresCopyAndOpenKeys(): void {
+    const hiddenCharURL = "https://evil.example/x" + String.fromCharCode(8203) + "y";
+    windowController.openLink(hiddenCharURL, hiddenCharURL, true);
+    if (!windowController.linkConfirmOpen) return Check.fail("setup: openLink did not open the question for a refused link");
+
+    root.openedLinks = [];
+    t.keyClick(Qt.Key_Y);
+    if (windowController.linkConfirmOpen) return Check.fail("\"y\" did not close the question for a refused link");
+    if (root.openedLinks.length !== 0) return Check.fail("\"y\" opened a refused link: " + JSON.stringify(root.openedLinks));
+
+    windowController.openLink(hiddenCharURL, hiddenCharURL, true);
+    if (!windowController.linkConfirmOpen) return Check.fail("setup: openLink did not reopen the question");
+
+    t.keyClick(Qt.Key_C);
+    if (windowController.linkConfirmOpen) return Check.fail("\"c\" did not close the question for a refused link");
+
     console.log("PASS LinkConfirmKeys");
     Qt.exit(0);
   }
