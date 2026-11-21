@@ -119,12 +119,13 @@ QtObject {
   // message. A photo opens in the in-app viewer: Omarchy's window rule
   // floats the external image viewer small and keeps keyboard focus on
   // this window, so its close keys never reach it. A video or GIF
-  // plays or pauses in the chat, the same as clicking it (see
-  // toggleVideo); the full-size viewer is a click on one already
-  // playing, and x opens it externally. A voice note or audio message
-  // plays or pauses in place only once the helper has validated its
-  // downloaded bytes (see _toggleVoice); otherwise it falls through to
-  // the same "open in your own application" path a file gets.
+  // plays or pauses in the chat the same way whether clicked or opened
+  // with Enter (see toggleVideo); neither ever reaches the full-size
+  // viewer, which is a photo's own (see PhotoViewerController.show),
+  // and x opens it externally. A voice note or audio message plays or
+  // pauses in place only once the helper has validated its downloaded
+  // bytes (see _toggleVoice); otherwise it falls through to the same
+  // "open in your own application" path a file gets.
   function openMedia(timeline: var, id: string): void {
     const media = timeline.media(id);
     const kind = Media.kindFor(media);
