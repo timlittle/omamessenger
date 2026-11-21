@@ -47,7 +47,9 @@ function voterLabel(totalVoters) {
 // accepted a vote for optionIds, replacing the signed-in user's own
 // previous choice, if any: each option's Chosen flag and vote count
 // move to match optionIds, and TotalVoters only grows the first time
-// this user votes at all.
+// this user votes at all and only shrinks when they withdraw every
+// choice they had, never moving for a no-op (picking nothing while
+// never having voted, or keeping a vote while changing options).
 function applyLocalVote(poll, optionIds) {
   const options = (poll.options || []).map((o) => {
     const wasChosen = !!o.chosen;
@@ -60,7 +62,10 @@ function applyLocalVote(poll, optionIds) {
   });
 
   const votedBefore = (poll.options || []).some((o) => o.chosen);
-  const totalVoters = votedBefore ? poll.totalVoters : (poll.totalVoters || 0) + 1;
+  const votesNow = optionIds.length > 0;
+  let totalVoters = poll.totalVoters || 0;
+  if (!votedBefore && votesNow) totalVoters += 1;
+  if (votedBefore && !votesNow) totalVoters = Math.max(0, totalVoters - 1);
 
   return Object.assign({}, poll, { options: options, totalVoters: totalVoters });
 }

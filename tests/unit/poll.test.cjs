@@ -81,3 +81,26 @@ test('applyLocalVote never drops a vote count below zero', () => {
 
   assert.strictEqual(got.options[0].votes, 0);
 });
+
+test('applyLocalVote lowers totalVoters when withdrawing a vote', () => {
+  const poll = { totalVoters: 3, options: [{ id: 'a', votes: 1, chosen: true }, { id: 'b', votes: 2, chosen: false }] };
+  const got = Poll.applyLocalVote(poll, []);
+
+  assert.strictEqual(got.totalVoters, 2);
+});
+
+test('applyLocalVote never raises totalVoters for a first-time voter who picks nothing', () => {
+  const poll = { totalVoters: 0, options: [{ id: 'a', votes: 0, chosen: false }] };
+  const got = Poll.applyLocalVote(poll, []);
+
+  assert.strictEqual(got.totalVoters, 0);
+});
+
+test('applyLocalVote never drops totalVoters below zero', () => {
+  // Already at 0 (stale or inconsistent server data); withdrawing must
+  // not read as a negative number of voters.
+  const poll = { totalVoters: 0, options: [{ id: 'a', votes: 0, chosen: true }] };
+  const got = Poll.applyLocalVote(poll, []);
+
+  assert.strictEqual(got.totalVoters, 0);
+});
