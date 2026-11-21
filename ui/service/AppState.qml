@@ -72,11 +72,15 @@ QtObject {
     root.services = result.services || [];
   }
 
-  // applyAccountUpdated replaces one account in the list, or appends it
-  // when it is new.
+  // applyAccountUpdated replaces one account in the list in place, or
+  // appends it when it is new, never reordering the rest: a rename,
+  // reconnect or any other detail change keeps the account where it
+  // was.
   function applyAccountUpdated(account: var): void {
-    const next = root.accounts.filter((a) => a.id !== account.id);
-    next.push(account);
+    const index = root.accounts.findIndex((a) => a.id === account.id);
+    const next = root.accounts.slice();
+    if (index === -1) next.push(account);
+    else next[index] = account;
     root.accounts = next;
     if (account.status === "connected") root._clearPendingAuth(account.id);
   }
