@@ -48,6 +48,30 @@ ShellRoot {
     service: service
   }
 
+  // raceService holds back its unqueried conversations.list reply the
+  // same way service holds back a search, so a test can fire a
+  // conversation.updated event while that initial load is still
+  // outstanding, reproducing the helper answering out of order.
+  QtObject {
+    id: raceService
+
+    property string status: "starting"
+    property var accounts: []
+    property var uiState: ({ railKey: "all", selectedId: "", query: "", drafts: {} })
+    property var pendingLoad: null
+
+    signal event(string name, var data)
+
+    function request(method: string, params: var, callback: var): void {
+      if (method === "conversations.list" && !params.query) raceService.pendingLoad = callback;
+    }
+  }
+
+  ListController {
+    id: raceList
+    service: raceService
+  }
+
   // readyService is already running when it reaches a controller that was
   // created without one, as happens when Omarchy recreates the service.
   QtObject {
@@ -456,6 +480,28 @@ ShellRoot {
 
   // run types two searches, answers the later one first, and checks the
   // earlier reply is ignored when it arrives last.
+  // checkOutOfOrderEventDuringInitialLoad reproduces a conversation.updated
+  // for a later change arriving before the conversations.list request
+  // that was already outstanding when it happened: that answer reflects
+  // an earlier state (not yet archived), and without queuing the event
+  // to replay once it lands, the archived chat would stay listed.
+  function checkOutOfOrderEventDuringInitialLoad(): bool {
+    raceService.status = "ready";
+    const loadReply = raceService.pendingLoad;
+    if (!loadReply) return Check.fail("becoming ready did not call conversations.list");
+
+    raceService.event("conversation.updated",
+      { id: "r1", title: "Later Update", lastActivity: Date.now(), unread: 0, pinned: false, archived: true, hidden: false });
+
+    loadReply(null, [{ id: "r1", title: "Later Update", lastActivity: Date.now(), unread: 0, pinned: false, archived: false, hidden: false }]);
+
+    const row = raceList.findConversation("r1");
+    if (!row || !row.archived)
+      return Check.fail("an out-of-order conversation.updated during the initial load was lost: " + JSON.stringify(row));
+
+    return true;
+  }
+
   function run(): void {
     late.service = readyService;
     if (late.model.count !== 1 || late.hiddenCount !== 1) {
@@ -479,6 +525,8 @@ ShellRoot {
       Check.fail("a late reply for an earlier search replaced the results: " + controller.model.count + " rows");
       return;
     }
+
+    if (!root.checkOutOfOrderEventDuringInitialLoad()) return;
 
     const orderedIds = [];
     for (let i = 0; i < ordered.model.count; i++) orderedIds.push(ordered.model.get(i).id);

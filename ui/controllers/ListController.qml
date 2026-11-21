@@ -738,15 +738,48 @@ Item {
     });
   }
 
+  // _loadInFlight is true while a conversations.list request from
+  // _loadAll is outstanding: the helper answers it with whatever state
+  // held when asked, so a conversation.updated (or the other events
+  // below) for a later change can arrive first and would otherwise be
+  // overwritten the moment that older snapshot lands, e.g. a chat
+  // archived after _loadAll was sent staying listed once it answers.
+  property bool _loadInFlight: false
+
+  // _queuedEvents holds every onEvent conversation event that arrived
+  // while _loadInFlight, replayed in order once that answer lands, so
+  // none of them are ever lost to an answer reflecting an earlier state.
+  property var _queuedEvents: []
+
   // _loadAll fetches every conversation, run once the helper is ready.
   function _loadAll(): void {
+    root._loadInFlight = true;
     root.service.request("conversations.list", {}, function(error, result) {
+      root._loadInFlight = false;
       if (error) { root.lastError = Rpc.errorText(error); return; }
       root.lastError = "";
       root._all = result ?? [];
       if (root.query.length > 0) root._search();
       else root._syncModel();
+      root._replayQueuedEvents();
     });
+  }
+
+  // _replayQueuedEvents applies, in order, every conversation event
+  // _loadAll's own request held back while it was outstanding.
+  function _replayQueuedEvents(): void {
+    const events = root._queuedEvents;
+    root._queuedEvents = [];
+    for (const e of events) root._dispatchEvent(e.name, e.data);
+  }
+
+  // _dispatchEvent is onEvent's own handling of a conversation event,
+  // shared with _replayQueuedEvents so a queued one runs exactly the
+  // same way a live one would.
+  function _dispatchEvent(name: string, data: var): void {
+    if (name === "conversation.updated") root._applyConversationUpdated(data);
+    else if (name === "unread.changed") root._syncModel();
+    else if (name === "account.removed") root._dropAccount(data.accountId);
   }
 
   // _applyConversationUpdated upserts one conversation into the full list
@@ -879,9 +912,8 @@ Item {
     }
 
     function onEvent(name, data) {
-      if (name === "conversation.updated") root._applyConversationUpdated(data);
-      else if (name === "unread.changed") root._syncModel();
-      else if (name === "account.removed") root._dropAccount(data.accountId);
+      if (root._loadInFlight) { root._queuedEvents.push({ name: name, data: data }); return; }
+      root._dispatchEvent(name, data);
     }
   }
 }
