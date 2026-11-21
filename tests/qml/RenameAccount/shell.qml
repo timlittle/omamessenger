@@ -31,12 +31,21 @@ ShellRoot {
     property var accounts: []
     property var services: []
     property var requests: []
+    // holdSetAlias defers accounts.setAlias's own reply until the test
+    // fires pendingSetAlias by hand, to reproduce Enter twice before
+    // the first reply lands.
+    property bool holdSetAlias: false
+    property var pendingSetAlias: null
 
     signal event(string name, var data)
 
     function request(method: string, params: var, callback: var): void {
       service.requests = service.requests.concat([{ method: method, params: params }]);
       const replies = { "accounts.setAlias": { id: params.accountId, alias: params.alias } };
+      if (method === "accounts.setAlias" && service.holdSetAlias) {
+        service.pendingSetAlias = () => callback(null, replies[method]);
+        return;
+      }
       callback(null, replies[method] || {});
     }
   }
@@ -85,8 +94,46 @@ ShellRoot {
     if (!root.checkChoosesThenSaves()) return;
     if (!root.checkCancellingTheChooserSendsNothing()) return;
     if (!root.checkRemovingTheAccountClosesItsRenameDialog()) return;
+    if (!root.checkEnterTwiceWhileBusySendsOnce()) return;
 
     root.beginWindowInactiveCheck();
+  }
+
+  // checkEnterTwiceWhileBusySendsOnce reproduces pressing Enter twice
+  // in the alias field before the first accounts.setAlias reply has
+  // landed: only the Save button was gated on busy, not the field's
+  // own onAccepted, so a second Enter sent a second request.
+  function checkEnterTwiceWhileBusySendsOnce(): bool {
+    service.accounts = [{ id: "wa-1", service: "whatsapp", name: "WhatsApp", alias: "" }];
+    service.requests = [];
+    service.holdSetAlias = true;
+
+    controller.run("account.rename");
+    controller.run("rename.down");
+    controller.run("rename.accept");
+    if (view.stage !== "alias") return Check.fail("setup: rename.accept did not move to the alias field");
+
+    const field = Check.find(view, "aliasField");
+    field.text = "New Name";
+    field.accepted();
+    if (!controller.busy) return Check.fail("setup: submitting the alias did not mark the controller busy");
+    field.accepted();
+
+    if (service.requests.length !== 1) {
+      return Check.fail("Enter twice before the first reply landed sent accounts.setAlias " + service.requests.length + " times, want 1");
+    }
+
+    service.pendingSetAlias();
+    service.holdSetAlias = false;
+    service.pendingSetAlias = null;
+
+    // Restored to two accounts: beginWindowInactiveCheck, next, needs
+    // the chooser step this single-account setup skips straight past.
+    service.accounts = [
+      { id: "wa-1", service: "whatsapp", name: "WhatsApp", alias: "Work WhatsApp" },
+      { id: "tg-1", service: "telegram", name: "Telegram", alias: "" }
+    ];
+    return true;
   }
 
   // checkDoesNothingWithNoAccounts proves "Rename account" is a no-op

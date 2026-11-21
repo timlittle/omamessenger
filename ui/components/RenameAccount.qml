@@ -157,7 +157,10 @@ Item {
             }
             if (root.routeKey && root.routeKey(event.key, event.modifiers, event.text)) event.accepted = true
           }
-          onAccepted: root.submitted(root._aliasDraft.trim())
+          // Guarded the same way AccountSetup.submit() is: only the
+          // Save button disabled while busy, so Enter twice before
+          // the first reply lands sent accounts.setAlias twice.
+          onAccepted: if (!root.busy) root.submitted(root._aliasDraft.trim())
           onTextChanged: root._aliasDraft = text
           // Losing focus because the window went inactive is not a real blur,
           // so leave _aliasHadFocus alone for that case.
