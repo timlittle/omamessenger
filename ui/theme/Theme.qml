@@ -22,6 +22,7 @@ pragma Singleton
 // member here when the UI needs one Omarchy defines.
 import QtQuick
 import qs.Commons as Commons
+import "../lib/Hue.js" as Hue
 
 QtObject {
   component Fonts: QtObject {
@@ -137,9 +138,7 @@ QtObject {
   // otherwise read too close to it to stay legible.
   function senderColor(index: int): color {
     const accent = Commons.Color.accent
-    const steps = ((index % senderPaletteSize) + senderPaletteSize) % senderPaletteSize
-    const hueStep = 1 / (senderPaletteSize + 1)
-    const hue = (accent.hslHue + hueStep * (steps + 1)) % 1
+    const hue = Hue.rotate(accent.hslHue, senderPaletteSize, index)
 
     const saturation = Math.max(accent.hslSaturation, 0.35)
     const bgLightness = Commons.Color.background.hslLightness
@@ -166,9 +165,7 @@ QtObject {
   // to be.
   function accountColor(index: int): color {
     const accent = Commons.Color.accent
-    const steps = ((index % accountPaletteSize) + accountPaletteSize) % accountPaletteSize
-    const hueStep = 1 / (accountPaletteSize + 1)
-    const hue = (accent.hslHue + hueStep * (steps + 1) + hueStep / 2) % 1
+    const hue = Hue.rotate(accent.hslHue, accountPaletteSize, index, 0.5)
 
     const saturation = Math.max(accent.hslSaturation * 0.6, 0.2)
     const bgLightness = Commons.Color.background.hslLightness
