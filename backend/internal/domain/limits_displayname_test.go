@@ -29,6 +29,7 @@ var (
 	rightToLeftOverride = string(rune(0x202E))
 	zeroWidthSpace      = string(rune(0x200B))
 	zeroWidthJoiner     = string(rune(0x200D))
+	arabicLetterMark    = string(rune(0x061C))
 )
 
 // TestCapDisplayName_StripsBidiAndFormatCharacters confirms the
@@ -56,6 +57,18 @@ func TestCapDisplayName_KeepsZeroWidthJoiner(t *testing.T) {
 	family := "a" + zeroWidthJoiner + "b" + zeroWidthJoiner + "c"
 	if got := domain.CapDisplayName(family); got != family {
 		t.Errorf("CapDisplayName(%q) = %q, want the zero-width joiner kept", family, got)
+	}
+}
+
+// TestCapDisplayName_StripsArabicLetterMark confirms the Arabic letter
+// mark, a bidi control outside the contiguous ranges this cap already
+// strips, is removed like the other invisible-format characters.
+func TestCapDisplayName_StripsArabicLetterMark(t *testing.T) {
+	t.Parallel()
+
+	got := domain.CapDisplayName("Mum" + arabicLetterMark + "evil")
+	if got != "Mumevil" {
+		t.Errorf("CapDisplayName(%q) = %q, want the Arabic letter mark stripped", "Mum<ALM>evil", got)
 	}
 }
 

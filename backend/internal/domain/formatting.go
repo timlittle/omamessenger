@@ -48,9 +48,11 @@ func hasHiddenOrUnusualRune(r rune) bool {
 
 // hiddenFormatRuneRanges are the inclusive [low, high] Unicode "format"
 // (category Cf) ranges a spoofed link could use to hide or split its
-// destination: zero-width spaces and marks, bidi controls, word joiner,
-// invisible operators and the byte-order mark.
+// destination: the Arabic letter mark, zero-width spaces and marks,
+// bidi controls, word joiner, invisible operators and the byte-order
+// mark.
 var hiddenFormatRuneRanges = [][2]rune{
+	{0x061C, 0x061C},
 	{0x200B, 0x200F},
 	{0x202A, 0x202E},
 	{0x2060, 0x2064},

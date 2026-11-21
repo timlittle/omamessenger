@@ -137,6 +137,7 @@ func TestAllowedLinkURL_RefusesHiddenOrUnusualCharacters(t *testing.T) {
 	leftToRightIsolate := string(rune(8294))
 	wordJoiner := string(rune(8288))
 	byteOrderMark := string(rune(65279))
+	arabicLetterMark := string(rune(1564))
 
 	tests := map[string]string{
 		"a space":                  "https://evil.example/ login",
@@ -148,6 +149,7 @@ func TestAllowedLinkURL_RefusesHiddenOrUnusualCharacters(t *testing.T) {
 		"a left-to-right isolate":  "https://evil" + leftToRightIsolate + "example.com/login",
 		"a word joiner":            "https://evil" + wordJoiner + "example.com/login",
 		"a byte-order mark":        "https://paypal-login.ru" + byteOrderMark + ".paypal.com/login",
+		"an Arabic letter mark":    "https://evil.example/" + arabicLetterMark + "login",
 	}
 
 	for name, url := range tests {

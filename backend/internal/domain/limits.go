@@ -239,6 +239,7 @@ func isASCIIControlRune(r rune) bool {
 // bidiOrFormatRanges are the inclusive Unicode rune ranges
 // isBidiOrFormatRune flags, each a [low, high] pair.
 var bidiOrFormatRanges = [...][2]rune{
+	{0x061C, 0x061C},
 	{0x200B, 0x200F},
 	{0x202A, 0x202E},
 	{0x2060, 0x2064},

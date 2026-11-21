@@ -176,7 +176,8 @@ const invisibleCharCases = [
   ['a right-to-left mark', 'https://paypal-login.ru' + String.fromCharCode(8207) + '.paypal.com/login'],
   ['a left-to-right override', 'https://paypal-login.ru' + String.fromCharCode(8238) + '.paypal.com/login'],
   ['a left-to-right isolate', 'https://paypal-login.ru' + String.fromCharCode(8294) + '.paypal.com/login'],
-  ['a word joiner', 'https://paypal-login.ru' + String.fromCharCode(8288) + '.paypal.com/login']
+  ['a word joiner', 'https://paypal-login.ru' + String.fromCharCode(8288) + '.paypal.com/login'],
+  ['an Arabic letter mark', 'https://paypal-login.ru' + String.fromCharCode(1564) + '.paypal.com/login']
 ];
 
 for (const [name, text] of invisibleCharCases) {
@@ -507,7 +508,8 @@ const hiddenCharCases = [
   // The review's own example: the invisible byte-order mark glues a
   // short, unrelated link to a trailing ".paypal.com/login" that was
   // never really part of it.
-  ['a byte-order mark', 'https://paypal-login.ru' + String.fromCharCode(65279) + '.paypal.com/login']
+  ['a byte-order mark', 'https://paypal-login.ru' + String.fromCharCode(65279) + '.paypal.com/login'],
+  ['an Arabic letter mark', 'https://evil.example/' + String.fromCharCode(1564) + 'login']
 ];
 
 for (const [name, url] of hiddenCharCases) {
