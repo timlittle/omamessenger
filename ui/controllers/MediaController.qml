@@ -222,10 +222,17 @@ QtObject {
     root.downloadMedia(timeline, id, true, false, true, () => root._selectOrOpenVideo(timeline, id));
   }
 
-  // _selectOrOpenVideo plays id in-window once a playPath exists,
-  // otherwise opens the original externally.
+  // _selectOrOpenVideo plays id in-window once a playPath exists and
+  // QtMultimedia is loaded, the same availability check
+  // _selectOrOpenVoice already makes; otherwise opens the original
+  // externally. Without it, a playPath with no available decoder
+  // selected the video for in-window playback and then played
+  // nothing, and never fell back to opening it either.
   function _selectOrOpenVideo(timeline: var, id: string): void {
-    if (timeline.mediaPlayPath(id)) { root.videoController.toggle(id); return; }
+    if (root.videoController && root.videoController.available && timeline.mediaPlayPath(id)) {
+      root.videoController.toggle(id);
+      return;
+    }
 
     const path = timeline.mediaPath(id);
     if (path) root._openIfAllowed(timeline, id, path);

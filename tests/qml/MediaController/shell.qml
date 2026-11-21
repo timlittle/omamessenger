@@ -131,7 +131,12 @@ ShellRoot {
       // voice note, each asked for with a silent, download-only
       // prefetch first, then a play click before that prefetch answers.
       { id: "v9", conversationId: "c1", senderId: "s", senderName: "S", text: "[Video]", outgoing: false, status: "received", created: -8, media: { kind: "video", width: 800, height: 600, duration: 5 }, mediaPath: "" },
-      { id: "vn1", conversationId: "c1", senderId: "s", senderName: "S", text: "[Voice note]", outgoing: false, status: "received", created: -9, media: { kind: "voice", duration: 3 }, mediaPath: "" }
+      { id: "vn1", conversationId: "c1", senderId: "s", senderName: "S", text: "[Voice note]", outgoing: false, status: "received", created: -9, media: { kind: "voice", duration: 3 }, mediaPath: "" },
+      // v10 is a never-clicked, never-fetched video with a mediaPath
+      // already cached, used by exactly one check (the videoController
+      // "unavailable" fallback) so its own cooldown and play-known
+      // state never interact with another check's.
+      { id: "v10", conversationId: "c1", senderId: "s", senderName: "S", text: "[Video]", outgoing: false, status: "received", created: -10, media: { kind: "video", width: 800, height: 600, duration: 5 }, mediaPath: "/tmp/v10.mp4" }
     ];
     // pendingFetch holds each media.fetch callback until the test answers it.
     property var pendingFetch: ({})
@@ -294,6 +299,7 @@ ShellRoot {
   function finishAfterCooldown(): void {
     if (!root.checkCooldownClearsAfterItPasses()) return;
     if (!root.checkOpenMediaPlaysAVideoInline()) return;
+    if (!root.checkOpenMediaOpensVideoExternallyWithNoAvailablePlayer()) return;
     if (!root.checkCopyMediaShowsAConfirmation()) return;
     if (!root.checkSaveMediaShowsWhereItWentWithHomeFolded()) return;
     if (!root.checkFetchMediaAlwaysSendsAutoAndRetryMediaDoesNot()) return;
@@ -617,6 +623,31 @@ ShellRoot {
     viewer.close();
     controller.videoController = null;
     controller.photoViewer = null;
+    return true;
+  }
+
+  // checkOpenMediaOpensVideoExternallyWithNoAvailablePlayer verifies a
+  // video with a real playPath but a videoController reporting
+  // QtMultimedia unavailable falls back to opening externally,
+  // instead of being wrongly selected for in-window playback (which
+  // would then show nothing, and never fall back either) - the same
+  // availability check _selectOrOpenVoice already makes.
+  function checkOpenMediaOpensVideoExternallyWithNoAvailablePlayer(): bool {
+    root.openCalls = [];
+    fakeVideoController.toggleCalls = [];
+    fakeVideoController.available = false;
+    controller.videoController = fakeVideoController;
+    controller.timeline.setMediaPlayPath("v10", "/tmp/v10-play.mp4");
+
+    controller.openMedia("v10");
+
+    if (fakeVideoController.toggleCalls.includes("v10"))
+      return Check.fail("a video was selected for in-window playback although the player reported itself unavailable");
+    if (!root.openCalls.includes("/tmp/v10.mp4"))
+      return Check.fail("a video with no available player did not fall back to opening externally: " + JSON.stringify(root.openCalls));
+
+    fakeVideoController.available = true;
+    controller.videoController = null;
     return true;
   }
 
