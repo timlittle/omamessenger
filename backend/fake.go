@@ -10,6 +10,7 @@ import (
 	"github.com/timlittle/omamessenger/backend/internal/app"
 	"github.com/timlittle/omamessenger/backend/internal/connector"
 	"github.com/timlittle/omamessenger/backend/internal/connector/fake"
+	"github.com/timlittle/omamessenger/backend/internal/domain"
 )
 
 // fakeConnectors returns the scripted fake accounts that test builds run,
@@ -24,6 +25,19 @@ func fakeConnectors() ([]connector.Connector, app.Injector) {
 	connectors := suite.Connectors()
 
 	return connectors, suite
+}
+
+// providers lists every messaging service a test build's accounts.add
+// can start a new account for, every one of them scripted rather than a
+// real sign-in over the network: a release build must never link
+// whatsapp.Provider or telegram.Provider's real sign-in into a fake
+// build's own accounts.add path.
+func providers() []connector.Provider {
+	return []connector.Provider{
+		fake.Provider{ServiceID: domain.ServiceWhatsApp, DisplayName: "WhatsApp"},
+		fake.Provider{ServiceID: domain.ServiceTelegram, DisplayName: "Telegram"},
+		fake.Provider{ServiceID: domain.ServiceSignal, DisplayName: "Signal"},
+	}
 }
 
 // newTranscoder returns the passthrough transcoder test builds use instead of

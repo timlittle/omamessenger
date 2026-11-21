@@ -19,8 +19,6 @@ import (
 	"github.com/timlittle/omamessenger/backend/internal/cache"
 	"github.com/timlittle/omamessenger/backend/internal/clipboard"
 	"github.com/timlittle/omamessenger/backend/internal/connector"
-	"github.com/timlittle/omamessenger/backend/internal/connector/telegram"
-	"github.com/timlittle/omamessenger/backend/internal/connector/whatsapp"
 	"github.com/timlittle/omamessenger/backend/internal/doctor"
 	"github.com/timlittle/omamessenger/backend/internal/notify"
 	"github.com/timlittle/omamessenger/backend/internal/portal"
@@ -28,13 +26,6 @@ import (
 	"github.com/timlittle/omamessenger/backend/internal/spell"
 	"github.com/timlittle/omamessenger/backend/internal/store"
 )
-
-// providers lists every messaging service this helper can add an account
-// for. signalProviders comes from signal_cgo.go or signal_nocgo.go.
-func providers() []connector.Provider {
-	p := []connector.Provider{telegram.Provider{Version: helperVersion}, whatsapp.Provider{}}
-	return append(p, signalProviders()...)
-}
 
 // mediaCacheLimit is how much downloaded media the helper keeps before it
 // drops the least recently used: 1 GiB.

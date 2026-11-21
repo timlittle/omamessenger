@@ -7,7 +7,33 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/timlittle/omamessenger/backend/internal/connector/fake"
+	"github.com/timlittle/omamessenger/backend/internal/domain"
 )
+
+// TestProviders_AreAllFake confirms a test build's own accounts.add can
+// never start a real sign-in: every provider it offers is fake.Provider,
+// never whatsapp.Provider or telegram.Provider, covering every service
+// the real build offers.
+func TestProviders_AreAllFake(t *testing.T) {
+	t.Parallel()
+
+	got := providers()
+	services := make(map[string]bool, len(got))
+	for _, p := range got {
+		if _, ok := p.(fake.Provider); !ok {
+			t.Errorf("providers() returned a %T for %q, want fake.Provider", p, p.Service())
+		}
+		services[p.Service()] = true
+	}
+
+	for _, service := range []string{domain.ServiceWhatsApp, domain.ServiceTelegram, domain.ServiceSignal} {
+		if !services[service] {
+			t.Errorf("providers() did not offer %q", service)
+		}
+	}
+}
 
 // TestNewTranscoder_ReportsPlaybackAvailable confirms the test
 // build's own transcoder always reports playback available: it needs

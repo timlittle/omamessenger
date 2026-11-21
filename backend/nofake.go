@@ -7,6 +7,8 @@ import (
 
 	"github.com/timlittle/omamessenger/backend/internal/app"
 	"github.com/timlittle/omamessenger/backend/internal/connector"
+	"github.com/timlittle/omamessenger/backend/internal/connector/telegram"
+	"github.com/timlittle/omamessenger/backend/internal/connector/whatsapp"
 	"github.com/timlittle/omamessenger/backend/internal/sandbox"
 	"github.com/timlittle/omamessenger/backend/internal/transcode"
 )
@@ -14,6 +16,14 @@ import (
 // fakeConnectors returns nothing: release builds run only real accounts.
 func fakeConnectors() ([]connector.Connector, app.Injector) {
 	return nil, nil
+}
+
+// providers lists every messaging service a release build's accounts.add
+// can start a real sign-in for. signalProviders comes from signal_cgo.go
+// or signal_nocgo.go.
+func providers() []connector.Provider {
+	p := []connector.Provider{telegram.Provider{Version: helperVersion}, whatsapp.Provider{}}
+	return append(p, signalProviders()...)
 }
 
 // newTranscoder resolves the system ffmpeg and bubblewrap and returns the
