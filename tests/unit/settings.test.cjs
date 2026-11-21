@@ -90,6 +90,20 @@ test('withDefaults falls back to the manifest default for an unknown spellLangua
   assert.strictEqual(Settings.withDefaults({ spellLanguage: 'Klingon' }).spellLanguage, 'auto');
 });
 
+test('withDefaults falls back to the manifest default for an inherited object name, never returning a function', () => {
+  // DETAIL_LABELS and LANGUAGE_LABELS are plain objects, so a value such
+  // as "toString" or "constructor" names something every object
+  // inherits rather than a key of its own; a lookup that does not tell
+  // the two apart would send that inherited function to the helper.
+  const detail = Settings.withDefaults({ notificationDetail: 'toString' }).notificationDetail;
+  assert.strictEqual(typeof detail, 'string');
+  assert.strictEqual(detail, 'none');
+
+  const language = Settings.withDefaults({ spellLanguage: 'constructor' }).spellLanguage;
+  assert.strictEqual(typeof language, 'string');
+  assert.strictEqual(language, 'auto');
+});
+
 test('reopenAfterRestart defaults to true when nothing was changed', () => {
   assert.strictEqual(Settings.reopenAfterRestart({}), true);
   assert.strictEqual(Settings.reopenAfterRestart(undefined), true);

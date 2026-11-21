@@ -83,7 +83,7 @@ function reopenAfterRestart(settings) {
 // manifest default.
 function resolveLanguage(given) {
   var language = given.spellLanguage;
-  if (LANGUAGE_LABELS[language]) return LANGUAGE_LABELS[language];
+  if (Object.prototype.hasOwnProperty.call(LANGUAGE_LABELS, language)) return LANGUAGE_LABELS[language];
   if (LANGUAGE_VALUES.includes(language)) return language;
 
   return DEFAULTS.spellLanguage;
@@ -95,7 +95,7 @@ function resolveLanguage(given) {
 // (true meaning name and message), otherwise the manifest default.
 function resolveDetail(given) {
   var detail = given.notificationDetail;
-  if (DETAIL_LABELS[detail]) return DETAIL_LABELS[detail];
+  if (Object.prototype.hasOwnProperty.call(DETAIL_LABELS, detail)) return DETAIL_LABELS[detail];
   if (DETAIL_VALUES.includes(detail)) return detail;
   if (typeof given.notificationPreview === 'boolean') {
     return given.notificationPreview ? 'nameAndMessage' : 'nameOnly';
