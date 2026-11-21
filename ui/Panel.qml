@@ -216,7 +216,8 @@ Item {
   }
 
   // _tryOpenPending opens _pendingConversationId once it is found, or
-  // gives up quietly after twenty tries (three seconds).
+  // gives up quietly after twenty tries, 150ms apart, ending at 2.85s
+  // (the first try runs at once, so it is 19 waits, not 20).
   function _tryOpenPending(): void {
     if (!root._pendingConversationId) return;
 
