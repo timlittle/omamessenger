@@ -257,6 +257,12 @@ Item {
       if (error) return;
 
       appState.applyHello(result);
+      // The helper keeps settings in memory only, so a restarted one
+      // runs on its defaults until the bar widget's settings change
+      // again; resending them after every hello, including the first
+      // one after a restart, keeps the helper in step with whatever
+      // this run last knew, even before Omarchy forwards anything new.
+      root.applySettings(root._lastSettings);
       root._checkWhatsNew();
       windowReopen.check();
       root.request("accounts.list", {}, function(listError, accounts) {
