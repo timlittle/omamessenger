@@ -45,6 +45,20 @@ ShellRoot {
   property string capturedURL: ""
   property string capturedDisplayText: ""
 
+  // previewCapturedSuspicious records the link preview card's own
+  // linkOpenRequested suspicious flag (see Links.previewSuspicious):
+  // the card's url is also an anchor in the message text, but one a
+  // span boundary already cut short, so the card must ask too.
+  property var previewCapturedSuspicious: null
+
+  // previewCutShortURL is the message's own cut-short anchor text,
+  // matching what the link preview card below claims as its url.
+  readonly property string previewCutShortURL: "https://paypal-login.ru"
+  readonly property string previewCutShortText: root.previewCutShortURL + ".paypal.com/login"
+  readonly property var previewCutShortSpans: [
+    { kind: "link", start: 0, end: root.previewCutShortURL.length, url: root.previewCutShortURL }
+  ]
+
   // linkAt finds the href TextEdit's rich text engine resolved for the
   // word starting at charIndex in delegate's own "body" TextEdit, or ""
   // when that position is not inside a real anchor.
@@ -82,6 +96,12 @@ ShellRoot {
       return Check.fail("a click on the disguise span reported " + JSON.stringify(root.capturedDisplayText) + ", want its own text \"Barclays here\"");
     if (root.capturedURL !== root.disguiseURL)
       return Check.fail("a click on the disguise span reported url " + JSON.stringify(root.capturedURL) + ", want " + JSON.stringify(root.disguiseURL));
+
+    const previewCard = Check.find(previewed, "linkPreview");
+    if (!previewCard) return Check.fail("link preview card not found");
+    previewCard.opened(root.previewCutShortURL);
+    if (root.previewCapturedSuspicious !== true)
+      return Check.fail("link preview card reported suspicious " + JSON.stringify(root.previewCapturedSuspicious) + ", want true for a url matching a cut-short anchor");
 
     console.log("PASS MessageFormatting");
     Qt.exit(0);
@@ -129,6 +149,21 @@ ShellRoot {
         onLinkOpenRequested: (url, displayText) => {
           root.capturedURL = url;
           root.capturedDisplayText = displayText;
+        }
+      }
+
+      MessageDelegate {
+        id: previewed
+        width: 400
+        annotation: root.noAnnotation
+        message: ({
+          id: "d", outgoing: false, status: "received", created: 0, senderName: "",
+          text: root.previewCutShortText,
+          formatting: root.previewCutShortSpans,
+          media: JSON.stringify({ kind: "link", url: root.previewCutShortURL, title: "Suspicious" })
+        })
+        onLinkOpenRequested: (url, displayText, suspicious) => {
+          root.previewCapturedSuspicious = suspicious;
         }
       }
     }

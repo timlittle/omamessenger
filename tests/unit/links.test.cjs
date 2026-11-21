@@ -260,6 +260,24 @@ test('previewDisplayText matches a raw ampersand in the message text against a p
   assert.equal(Links.previewDisplayText(url, `see ${url}`, [], [], 'Example'), url);
 });
 
+test('previewSuspicious is false when the url is not shown as any anchor at all', () => {
+  assert.strictEqual(Links.previewSuspicious('https://evil.example/login', 'refund: https://www.paypal.com/refund', [], []), false);
+});
+
+test('previewSuspicious is false for a plain, honest anchor matching the preview\'s url', () => {
+  assert.strictEqual(Links.previewSuspicious('https://a.example/x', 'see https://a.example/x', [], []), false);
+});
+
+test('previewSuspicious is true when the preview\'s url matches an anchor cut short by a span boundary', () => {
+  // Same shape as Format.js's own "entity covering only a prefix"
+  // case: the card's url is exactly what a cut-short span rendered as
+  // its own visible text, so the card must ask too.
+  const prefix = 'https://paypal-login.ru';
+  const text = prefix + '.paypal.com/login';
+  const spans = [{ kind: 'link', start: 0, end: prefix.length, url: prefix }];
+  assert.strictEqual(Links.previewSuspicious(prefix, text, [], spans), true);
+});
+
 // sameTarget strips a trailing slash run in linear time, not quadratic.
 // Mirrors tests/unit/format.test.cjs's and tests/unit/highlight.test.cjs's
 // own adversarial cases: a regex with no start anchor before a

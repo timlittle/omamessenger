@@ -131,6 +131,17 @@ function hostForDisplay(host) {
     .join('');
 }
 
+// previewSuspicious reports whether url matches one of the message's
+// own rendered anchors (see Format.messageLinkAnchors) that is itself
+// flagged suspicious: a preview card standing in for a cut-short or
+// bidi-hidden link must ask before opening exactly as a click on that
+// link's own text would have.
+function previewSuspicious(url, messageText, mentions, spans) {
+  const anchors = Format.messageLinkAnchors(messageText || '', mentions, spans);
+  const anchor = anchors.find((a) => a.displayText === url);
+  return anchor ? anchor.suspicious === true : false;
+}
+
 // previewDisplayText returns url itself only when it is the exact
 // visible text of one of the message's own rendered link anchors (see
 // Format.messageLinkAnchors) — never a mere href or substring match,
