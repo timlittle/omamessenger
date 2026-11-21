@@ -921,7 +921,7 @@ const expiryTooltipCases = [
   ['minutes under an hour away', nowMs + 5 * 60 * 1000, 'Disappears in 5 minutes'],
   ['singular minute', nowMs + 30 * 1000, 'Disappears in 1 minute'],
   ['hours under a day away', nowMs + 3 * 3600 * 1000, 'Disappears in 3 hours'],
-  ['singular hour', nowMs + 61 * 60 * 1000, 'Disappears in 2 hours'],
+  ['singular hour', nowMs + 60 * 60 * 1000, 'Disappears in 1 hour'],
   ['days a day or more away', nowMs + 2 * 86400 * 1000, 'Disappears in 2 days'],
   ['just over a day rounds up to two days', nowMs + 25 * 3600 * 1000, 'Disappears in 2 days'],
   ['singular day', nowMs + 86400 * 1000, 'Disappears in 1 day'],

@@ -510,12 +510,6 @@ test('windowNewest leaves a list at or under the cap alone', () => {
   assert.strictEqual(Timeline.windowNewest(rows, 5), rows);
 });
 
-test('windowNewest drops the oldest rows, at the back of a newest-first list, past the cap', () => {
-  const rows = [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd' }];
-  const result = Timeline.windowNewest(rows, 2);
-  assert.deepEqual(result.map((r) => r.id), ['a', 'b']);
-});
-
 // windowNewest's cap is absolute: an earlier version took a protectId
 // and let it grow the window past cap without bound, which a flood
 // could ride forever since the highlighted message it names never
@@ -525,7 +519,7 @@ test('windowNewest drops the oldest rows, at the back of a newest-first list, pa
 // below, with a fixed protectId, since that is the real shape the
 // vulnerability took: one upsert call per live message, not a single
 // windowNewest call on an already-built list.
-test('windowNewest drops past the cap regardless of how long any one row has been loaded', () => {
+test('windowNewest drops the oldest rows, at the back of a newest-first list, past the cap', () => {
   const rows = [{ id: 'a' }, { id: 'b' }, { id: 'c' }, { id: 'd' }];
   const result = Timeline.windowNewest(rows, 2);
   assert.deepEqual(result.map((r) => r.id), ['a', 'b']);
