@@ -45,11 +45,18 @@ Item {
   implicitWidth: root._size
   implicitHeight: root._size
 
-  // A fetchable sticker (FileName set on the Go side) asks for its
-  // image as soon as it is shown, the same as a photo; one this UI can
-  // only show as its emoji or thumbnail never has a path to ask for.
-  Component.onCompleted: if (root.visible && !root.path) root.wanted()
-  onVisibleChanged: if (root.visible && !root.path) root.wanted()
+  // _fetchable is true only for a sticker the helper can actually
+  // download (FileName set on the Go side, see domain.Media); a
+  // Lottie or webm sticker this UI can only ever show as its emoji or
+  // thumbnail carries no FileName at all, so asking media.fetch for
+  // it every time it scrolls into view would be one pointless request
+  // after another, forever.
+  readonly property bool _fetchable: !!root.sticker.fileName
+
+  // A fetchable sticker asks for its image as soon as it is shown, the
+  // same as a photo.
+  Component.onCompleted: if (root.visible && root._fetchable && !root.path) root.wanted()
+  onVisibleChanged: if (root.visible && root._fetchable && !root.path) root.wanted()
 
   Image {
     id: image
