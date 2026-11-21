@@ -346,13 +346,13 @@ QtObject {
     if (play) params.play = true;
 
     root.service.request("media.fetch", params, (error, result) =>
-      root._handleFetchAnswer(timeline, id, play, expected, error, result));
+      root._handleFetchAnswer(timeline, id, auto, play, expected, error, result));
   }
 
   // _handleFetchAnswer applies the media.fetch answer for id: records
   // it, notifies waiters, and re-asks for play on behalf of anything
   // queued in _rejoinAsPlay. Runs exactly once per request.
-  function _handleFetchAnswer(timeline: var, id: string, play: bool, expected: var, error: var, result: var): void {
+  function _handleFetchAnswer(timeline: var, id: string, auto: bool, play: bool, expected: var, error: var, result: var): void {
     const entry = root._fetching[id];
     delete root._fetching[id];
     if (play) timeline.setMediaPreparing(id, false);
@@ -362,7 +362,7 @@ QtObject {
       root._rejoinAsPlay(timeline, id, entry.rejoin);
       return;
     }
-    if (root._answerIsStale(timeline, id, expected, play, result)) {
+    if (root._answerIsStale(timeline, id, expected, auto, play, result)) {
       root._rejoinAsPlay(timeline, id, entry.rejoin);
       return;
     }
@@ -395,8 +395,14 @@ QtObject {
   // an edit swapped the media while the request was in flight. A
   // stale answer is dropped and a fresh fetch started rather than
   // written back, since an unchecked file could reach a view that
-  // trusts it (a photo's Image with no verified size).
-  function _answerIsStale(timeline: var, id: string, expected: var, play: bool, result: var): bool {
+  // trusts it (a photo's Image with no verified size). The refetch
+  // keeps the original request's own auto flag rather than forcing it
+  // true: auto is only ever set for the no-click thumbnail fetch, and
+  // every play request already passes auto false (see downloadMedia's
+  // callers), so forcing it here would apply the smaller automatic
+  // size cap to a deliberate play request a sender's own edit happened
+  // to race.
+  function _answerIsStale(timeline: var, id: string, expected: var, auto: bool, play: bool, result: var): bool {
     const current = timeline.media(id);
     if (!current) return false;
 
@@ -405,7 +411,7 @@ QtObject {
 
     delete root._riskyVerdicts[id];
     console.warn("media.fetch answered after message " + id + " changed media; refetching");
-    root.downloadMedia(timeline, id, false, true, play, () => {});
+    root.downloadMedia(timeline, id, false, auto, play, () => {});
     return true;
   }
 

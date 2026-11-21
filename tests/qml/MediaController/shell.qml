@@ -786,6 +786,16 @@ ShellRoot {
     if (service.fetchRequests.filter((id) => id === "stale1").length !== 2) {
       return Check.fail("the stale answer did not trigger a fresh fetch for the row's current media: " + JSON.stringify(service.fetchRequests));
     }
+    // auto is only ever set for the no-click thumbnail fetch, never
+    // combined with a deliberate play request; the stale refetch must
+    // keep the original request's own auto (false here), not force it
+    // true and apply the smaller automatic size cap to this play.
+    if (service.fetchParams["stale1"].auto === true) {
+      return Check.fail("the stale refetch forced auto:true onto a deliberate play request: " + JSON.stringify(service.fetchParams["stale1"]));
+    }
+    if (service.fetchParams["stale1"].play !== true) {
+      return Check.fail("the stale refetch dropped the original play request: " + JSON.stringify(service.fetchParams["stale1"]));
+    }
 
     root.answerFetchSuccess("stale1", "/tmp/stale1-photo.jpg", true);
     if (controller.timeline.mediaPath("stale1") !== "/tmp/stale1-photo.jpg") {
