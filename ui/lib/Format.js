@@ -97,10 +97,13 @@ function unescapeHtml(text) {
 
     const isHex = body[1] === 'x' || body[1] === 'X';
     const codePoint = parseInt(isHex ? body.slice(2) : body.slice(1), isHex ? 16 : 10);
-    // A numeric entity outside Unicode's own range (0 to 0x10FFFF) is
-    // never a sender's real character; leave it as written rather than
-    // letting String.fromCodePoint throw on it.
-    if (codePoint < 0 || codePoint > 0x10ffff) return whole;
+    // A numeric entity outside Unicode's own range (0 to 0x10FFFF), or
+    // naming one of the surrogate code points (0xD800-0xDFFF, never a
+    // real character on their own, only halves of a UTF-16 pair) is
+    // never a sender's real character; leave it as written rather
+    // than letting String.fromCodePoint produce an unpaired surrogate,
+    // which is invalid UTF-16 and can desync later indexing.
+    if (codePoint < 0 || codePoint > 0x10ffff || (codePoint >= 0xd800 && codePoint <= 0xdfff)) return whole;
     return String.fromCodePoint(codePoint);
   });
 }
@@ -183,7 +186,12 @@ function linkify(escaped, color, anchors = [], boundaryContinues = false, hidden
     const url = rawURL;
     const href = linkHref(anchors.length);
     const matchEnd = offset + match.length;
-    const cutShort = (boundaryContinues && offset + displayURL.length === escaped.length)
+    // Compared against the original match's own length, not
+    // displayURL's: an entity whose decoded character escapeHtml
+    // never re-encodes (an apostrophe's "&#39;", say) makes
+    // displayURL shorter than the real match it came from, which
+    // missed a cut that really does reach the segment's end.
+    const cutShort = (boundaryContinues && matchEnd === escaped.length)
       || cutByNarrowSpace(escaped, matchEnd, continuesLookup);
     const suspicious = hiddenCharAnywhere || cutShort || RTL_LETTER.test(url) || HIDDEN_OR_UNUSUAL_CHAR.test(url);
     anchors.push({ url, displayText: url, suspicious });

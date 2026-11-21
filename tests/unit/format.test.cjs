@@ -83,7 +83,13 @@ const unescapeHtmlCases = [
   ['leaves an ampersand with no matching entity after it untouched', 'a & b', 'a & b'],
   ['decodes more than one entity in the same text', 'a&amp;b&lt;c', 'a&b<c'],
   ['leaves an out-of-range decimal numeric entity untouched rather than throwing', 'a&#99999999;b', 'a&#99999999;b'],
-  ['leaves an out-of-range hexadecimal numeric entity untouched rather than throwing', 'a&#xFFFFFFF;b', 'a&#xFFFFFFF;b']
+  ['leaves an out-of-range hexadecimal numeric entity untouched rather than throwing', 'a&#xFFFFFFF;b', 'a&#xFFFFFFF;b'],
+  // A surrogate code point (0xD800-0xDFFF) is only ever half of a
+  // UTF-16 pair, never a real character on its own: decoding one
+  // produces a lone surrogate, invalid UTF-16 that can desync later
+  // indexing (UTF16Len, slicing), so it is left as written instead.
+  ['leaves a decimal entity naming a lone high surrogate untouched', 'a&#55296;b', 'a&#55296;b'],
+  ['leaves a hexadecimal entity naming a lone low surrogate untouched', 'a&#xDFFF;b', 'a&#xDFFF;b']
 ];
 
 for (const [name, input, want] of unescapeHtmlCases) {
@@ -168,6 +174,18 @@ test('linkify still marks a boundary-cut link suspicious when its match ends in 
   // shrank displayURL by one character, so offset + displayURL.length
   // no longer landed on the segment's end and the cut was missed.
   const escaped = 'https://a.example/x&amp;';
+  const anchors = [];
+  Format.linkify(escaped, null, anchors, true, false);
+  assert.strictEqual(anchors[0].suspicious, true);
+});
+
+test('linkify still marks a boundary-cut link suspicious when its match ends in an entity escapeHtml never re-encodes', () => {
+  // "&#39;" decodes to a plain apostrophe, which escapeHtml does not
+  // escape back: displayURL (built from that decoded, re-escaped
+  // text) is shorter than the real match, so comparing against
+  // displayURL's own length missed a cut that really does reach the
+  // segment's end.
+  const escaped = "https://a.example/x&#39;";
   const anchors = [];
   Format.linkify(escaped, null, anchors, true, false);
   assert.strictEqual(anchors[0].suspicious, true);
