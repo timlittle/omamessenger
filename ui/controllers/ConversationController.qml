@@ -768,7 +768,10 @@ Item {
       root.activeId = state.activeId;
       root.conversation = root.listController ? root.listController.findConversation(state.activeId) : null;
       if (root.composer) root.composer.restore(state.activeId);
-      if (root.service.status === "ready") timeline.loadInitial(root.service, state.activeId, Rpc.guard(() => root.activeId, state.activeId), root.isGroup);
+      if (root.service.status === "ready") {
+        timeline.loadInitial(root.service, state.activeId, Rpc.guard(() => root.activeId, state.activeId), root.isGroup);
+        root._loadMembers(state.activeId);
+      }
     }
   }
 
