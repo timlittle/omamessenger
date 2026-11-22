@@ -98,7 +98,8 @@ ShellRoot {
     t.keyClick(Qt.Key_J);
     t.keyClick(Qt.Key_J);
 
-    root._wantAfterDown = root.rowAt(listView, 4);
+    // With nothing selected the first j selects row 0, so three land on row 2.
+    root._wantAfterDown = root.rowAt(listView, 3);
 
     t.keyClick(Qt.Key_Down, Qt.AltModifier);
     stepper.attempts = 0;
