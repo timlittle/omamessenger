@@ -416,6 +416,11 @@ func (c *Connector) rememberName(remoteID, name string, rank nameRank) (string, 
 		return existing.name, existing.rank
 	}
 
+	// The generic fallback is not a name; caching it would read back as one.
+	if rank == nameRankNone {
+		return name, rank
+	}
+
 	if c.names == nil {
 		c.names = map[string]namedEntry{}
 	}

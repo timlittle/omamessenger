@@ -387,3 +387,24 @@ func drain(t *testing.T, done <-chan error) {
 		t.Error("Run did not return promptly after its context was cancelled")
 	}
 }
+
+// TestRememberName_NeverCachesTheGenericFallback checks the placeholder a
+// sender gets when nothing names them is never cached as a real name,
+// since a later title or typing label would read it back as one.
+func TestRememberName_NeverCachesTheGenericFallback(t *testing.T) {
+	t.Parallel()
+
+	c := &Connector{}
+	name, rank := c.rememberName("s1@s.whatsapp.net", genericSenderName, nameRankNone)
+	if name != genericSenderName || rank != nameRankNone {
+		t.Errorf("rememberName() = %q, %v; want the fallback handed back", name, rank)
+	}
+	if cached, _ := c.nameFor("s1@s.whatsapp.net"); cached != "" {
+		t.Errorf("nameFor() = %q, want nothing cached", cached)
+	}
+
+	c.rememberName("s2@s.whatsapp.net", "Jane", nameRankPushName)
+	if name, _ := c.rememberName("s2@s.whatsapp.net", genericSenderName, nameRankNone); name != "Jane" {
+		t.Errorf("rememberName() = %q, want the cached Jane kept", name)
+	}
+}
