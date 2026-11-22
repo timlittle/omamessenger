@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"go.mau.fi/whatsmeow"
@@ -502,10 +503,9 @@ func (d *waDevice) requestOlderHistory(ctx context.Context, anchor *types.Messag
 // caller instead of only saving it locally (see docs/decisions.md).
 func (d *waDevice) verifiedBusinessNames(ctx context.Context, jids []types.JID) (map[types.JID]string, error) {
 	phones := make([]string, len(jids))
-	byPhone := make(map[string]types.JID, len(jids))
 	for i, jid := range jids {
-		phones[i] = jid.User
-		byPhone[jid.User] = jid
+		// whatsmeow wants international format with the leading +.
+		phones[i] = "+" + jid.User
 	}
 
 	results, err := d.cli.IsOnWhatsApp(ctx, phones)
@@ -513,9 +513,24 @@ func (d *waDevice) verifiedBusinessNames(ctx context.Context, jids []types.JID) 
 		return nil, fmt.Errorf("whatsapp: verified business names: %w", err)
 	}
 
+	return verifiedNamesFrom(results, jids), nil
+}
+
+// verifiedNamesFrom matches IsOnWhatsApp answers back to the chats asked
+// about: by the echoed query, else by the answer's phone number, since the
+// answer's own JID can be a LID rather than the phone JID asked.
+func verifiedNamesFrom(results []types.IsOnWhatsAppResponse, jids []types.JID) map[types.JID]string {
+	byPhone := make(map[string]types.JID, len(jids))
+	for _, jid := range jids {
+		byPhone[jid.User] = jid
+	}
+
 	names := make(map[types.JID]string, len(results))
 	for _, info := range results {
-		jid, ok := byPhone[info.Query]
+		jid, ok := byPhone[strings.TrimPrefix(info.Query, "+")]
+		if !ok {
+			jid, ok = byPhone[info.PhoneNumber.User]
+		}
 		name := businessNameOf(info.VerifiedName)
 		if !ok || name == "" {
 			continue
@@ -523,7 +538,7 @@ func (d *waDevice) verifiedBusinessNames(ctx context.Context, jids []types.JID) 
 		names[jid] = name
 	}
 
-	return names, nil
+	return names
 }
 
 // Status values device reports through onStatus. statusStopped covers

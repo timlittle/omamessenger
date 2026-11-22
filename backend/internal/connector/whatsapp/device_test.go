@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"go.mau.fi/whatsmeow/proto/waAdv"
+	"go.mau.fi/whatsmeow/proto/waVnameCert"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 )
@@ -339,5 +340,32 @@ func TestOpenDevice_RejectsAnUnwritableDirectory(t *testing.T) {
 
 	if _, err := openDevice(t.Context(), dir, "wa-1"); err == nil {
 		t.Error("openDevice in an unwritable directory = nil error, want one")
+	}
+}
+
+// TestVerifiedNamesFrom_MatchesByQueryOrPhoneNumber checks an answer is
+// matched to the chat asked about by its echoed query (with or without
+// the +), or by its phone number when the query is missing, and that an
+// answer with no verified name or no match is skipped.
+func TestVerifiedNamesFrom_MatchesByQueryOrPhoneNumber(t *testing.T) {
+	t.Parallel()
+
+	shop := types.NewJID("441111", types.DefaultUserServer)
+	courier := types.NewJID("442222", types.DefaultUserServer)
+	person := types.NewJID("443333", types.DefaultUserServer)
+	named := func(name string) *types.VerifiedName {
+		return &types.VerifiedName{Details: &waVnameCert.VerifiedNameCertificate_Details{VerifiedName: &name}}
+	}
+
+	results := []types.IsOnWhatsAppResponse{
+		{Query: "+441111", JID: types.NewJID("9001", types.HiddenUserServer), VerifiedName: named("Shop")},
+		{PhoneNumber: courier, JID: types.NewJID("9002", types.HiddenUserServer), VerifiedName: named("Courier")},
+		{Query: "+443333", JID: person},
+		{Query: "+449999", VerifiedName: named("Stranger")},
+	}
+
+	got := verifiedNamesFrom(results, []types.JID{shop, courier, person})
+	if len(got) != 2 || got[shop] != "Shop" || got[courier] != "Courier" {
+		t.Errorf("verifiedNamesFrom() = %v, want Shop and Courier only", got)
 	}
 }
