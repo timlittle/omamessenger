@@ -72,6 +72,30 @@ ShellRoot {
     service: raceService
   }
 
+  // raceService2 is raceService's own twin, kept separate so the
+  // account-removed race below starts from a fresh, unconsumed load
+  // rather than reusing one checkOutOfOrderEventDuringInitialLoad already
+  // answered.
+  QtObject {
+    id: raceService2
+
+    property string status: "starting"
+    property var accounts: []
+    property var uiState: ({ railKey: "all", selectedId: "", query: "", drafts: {} })
+    property var pendingLoad: null
+
+    signal event(string name, var data)
+
+    function request(method: string, params: var, callback: var): void {
+      if (method === "conversations.list" && !params.query) raceService2.pendingLoad = callback;
+    }
+  }
+
+  ListController {
+    id: raceList2
+    service: raceService2
+  }
+
   // readyService is already running when it reaches a controller that was
   // created without one, as happens when Omarchy recreates the service.
   QtObject {
@@ -502,6 +526,32 @@ ShellRoot {
     return true;
   }
 
+  // checkAccountRemovedDuringInitialLoad reproduces an account.removed
+  // arriving while the initial conversations.list is outstanding: the
+  // reply that lands after still carries that account's chats, since the
+  // helper answered with the state as of before the removal. None of
+  // them must stay listed once the reply and the queued event have both
+  // been applied (see ListController._dropAccount).
+  function checkAccountRemovedDuringInitialLoad(): bool {
+    raceService2.status = "ready";
+    const loadReply = raceService2.pendingLoad;
+    if (!loadReply) return Check.fail("becoming ready did not call conversations.list");
+
+    raceService2.event("account.removed", { accountId: "acc-removed" });
+
+    loadReply(null, [
+      { id: "r1", title: "Kept", lastActivity: Date.now(), unread: 0, pinned: false, archived: false, hidden: false, accountId: "acc-kept" },
+      { id: "r2", title: "Stale", lastActivity: Date.now(), unread: 0, pinned: false, archived: false, hidden: false, accountId: "acc-removed" }
+    ]);
+
+    if (raceList2.findConversation("r2"))
+      return Check.fail("a removed account's chat from a stale reply was still listed: " + JSON.stringify(raceList2.all));
+    if (!raceList2.findConversation("r1"))
+      return Check.fail("an unrelated account's chat was dropped too: " + JSON.stringify(raceList2.all));
+
+    return true;
+  }
+
   function run(): void {
     late.service = readyService;
     if (late.model.count !== 1 || late.hiddenCount !== 1) {
@@ -527,6 +577,7 @@ ShellRoot {
     }
 
     if (!root.checkOutOfOrderEventDuringInitialLoad()) return;
+    if (!root.checkAccountRemovedDuringInitialLoad()) return;
 
     const orderedIds = [];
     for (let i = 0; i < ordered.model.count; i++) orderedIds.push(ordered.model.get(i).id);
