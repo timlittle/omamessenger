@@ -126,7 +126,7 @@ func message(ctx context.Context, dev device, info types.MessageInfo, raw *waE2E
 	}
 
 	out.SenderID = remoteID(info.Sender)
-	out.SenderName = senderDisplayName(ctx, dev, info)
+	out.SenderName, _ = senderDisplayName(ctx, dev, info)
 	return out
 }
 
@@ -195,18 +195,31 @@ func historySender(chat types.JID, raw *waWeb.WebMessageInfo) types.JID {
 	return jid
 }
 
-// senderDisplayName names who sent a message: their resolved contact
-// name, mapping a LID to its phone JID first (see device.contactName),
-// or, failing that, whatever senderName can tell from the message
+// senderDisplayName names who sent a message, with how much that name
+// can be trusted (see nameRank): their resolved saved contact name,
+// mapping a LID to its phone JID first (see device.contactName), or,
+// failing that, whatever senderNameRanked can tell from the message
 // itself. Resolving the contact first is what names a group's other
-// members instead of the generic "WhatsApp user" once their contact or
-// push name is known locally.
-func senderDisplayName(ctx context.Context, dev device, info types.MessageInfo) string {
-	if name, _ := dev.contactName(ctx, info.Sender); name != "" {
-		return name
+// members from the maintainer's rule - your own saved contact name
+// before their own WhatsApp name - instead of the generic "WhatsApp
+// user" once their contact or push name is known locally.
+func senderDisplayName(ctx context.Context, dev device, info types.MessageInfo) (string, nameRank) {
+	if name, fromContact := dev.contactName(ctx, info.Sender); name != "" {
+		return name, rankFor(fromContact)
 	}
 
-	return senderName(info)
+	return senderNameRanked(info)
+}
+
+// senderNameRank is senderDisplayName's own rank for info's sender,
+// without resolving the name a second time: handleContent, handleEdit
+// and syncMessage each already have the name message, edit or
+// historyMessage resolved, and only need this alongside it to let
+// Connector.improvedSenderName compare it against this connector's
+// own cache.
+func senderNameRank(ctx context.Context, dev device, info types.MessageInfo) nameRank {
+	_, rank := senderDisplayName(ctx, dev, info)
+	return rank
 }
 
 // genericSenderName is senderName's last-resort fallback, for a sender
@@ -222,15 +235,23 @@ const genericSenderName = "WhatsApp user"
 // neither. It never falls back to the phone number in their JID, which
 // is not a name.
 func senderName(info types.MessageInfo) string {
+	name, _ := senderNameRanked(info)
+	return name
+}
+
+// senderNameRanked is senderName's own result together with how much
+// it can be trusted (see nameRank), for senderDisplayName and
+// senderNameRank to build on without repeating its fallback order.
+func senderNameRanked(info types.MessageInfo) (string, nameRank) {
 	if info.PushName != "" {
-		return info.PushName
+		return info.PushName, nameRankPushName
 	}
 
 	if name := verifiedName(info); name != "" {
-		return name
+		return name, nameRankBusiness
 	}
 
-	return genericSenderName
+	return genericSenderName, nameRankNone
 }
 
 // verifiedName is a business account's own name, or "" when the sender

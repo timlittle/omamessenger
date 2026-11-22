@@ -88,11 +88,20 @@ type Connector struct {
 // (WhatsApp's own best answer) always wins over a business's verified
 // name, which in turn always wins over a bare push name, self-chosen
 // and unverified, matching the priority WhatsApp's own apps give these
-// (see contactDisplayName).
+// (see contactDisplayName). The same ranking decides which sender name
+// a live message, an edit or a history sync shows, through
+// improvedSenderName, so the maintainer's rule - your own saved
+// contact name first, then the sender's own WhatsApp name - applies
+// identically everywhere, not just to a message that resolved nothing
+// at all.
 type nameRank int
 
 const (
-	nameRankPushName nameRank = iota + 1
+	// nameRankNone marks a sender resolved to nothing better than the
+	// generic placeholder, so any real name cached for them later
+	// always wins.
+	nameRankNone nameRank = iota
+	nameRankPushName
 	nameRankBusiness
 	nameRankContact
 )
@@ -372,24 +381,23 @@ func (c *Connector) nameFor(remoteID string) (string, nameRank) {
 	return entry.name, entry.rank
 }
 
-// improvedSenderName replaces m's sender name with this connector's
-// own cached name for the sender (see nameFor and rememberName), but
-// only when message or historyMessage could not resolve one of their
-// own and fell all the way back to genericSenderName: a group's
-// history sync often carries no push name of its own for each
-// individual message, even though the account-wide push name list
-// (see syncPushnames) or a later contact event already named that
-// same sender from somewhere else. A message that already carries a
-// real name, or one that is this account's own, is returned
-// unchanged.
-func (c *Connector) improvedSenderName(m domain.Message) domain.Message {
-	if m.Outgoing || m.SenderName != genericSenderName {
+// improvedSenderName resolves m's sender name against this
+// connector's own cache of names seen for them so far (see nameFor
+// and rememberName), letting the better of the two win by nameRank
+// regardless of which path resolved either one: a live group
+// message whose sender's LID has no contact mapping yet picks up the
+// saved contact name a history sync already cached for the same
+// person, and a message that resolves a better name than whatever is
+// cached improves it for every later message from that sender too.
+// rank is whatever message, edit or historyMessage resolved m's own
+// SenderName at (see senderNameRank). An outgoing message is returned
+// unchanged: "You" is never looked up or cached.
+func (c *Connector) improvedSenderName(m domain.Message, rank nameRank) domain.Message {
+	if m.Outgoing {
 		return m
 	}
 
-	if cached, _ := c.nameFor(m.SenderID); cached != "" {
-		m.SenderName = cached
-	}
+	m.SenderName, _ = c.rememberName(m.SenderID, m.SenderName, rank)
 
 	return m
 }

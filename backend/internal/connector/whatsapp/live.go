@@ -78,7 +78,7 @@ func (c *Connector) handleContent(ctx context.Context, sink connector.Sink, dev 
 		c.ensureChat(ctx, sink, dev, media, e.Info)
 	}
 
-	m := c.improvedSenderName(message(ctx, dev, e.Info, e.Message))
+	m := c.improvedSenderName(message(ctx, dev, e.Info, e.Message), senderNameRank(ctx, dev, e.Info))
 	// An album's photo or video, or anything in a disappearing-message
 	// chat, arrives wrapped; its media and poll are read from the message
 	// inside, the same one its kind and text came from (see unwrap), as
@@ -202,7 +202,7 @@ func (c *Connector) handleEdit(ctx context.Context, sink connector.Sink, dev dev
 		return
 	}
 
-	m := c.improvedSenderName(edit(ctx, dev, e.Info, e.Message))
+	m := c.improvedSenderName(edit(ctx, dev, e.Info, e.Message), senderNameRank(ctx, dev, e.Info))
 	sink.Edited(ctx, c.account.ID, remote, m)
 }
 
@@ -312,8 +312,9 @@ func (c *Connector) handleUndecryptable(ctx context.Context, sink connector.Sink
 	}
 
 	m.SenderID = remoteID(e.Info.Sender)
-	m.SenderName = senderName(e.Info)
-	m = c.improvedSenderName(m)
+	name, rank := senderDisplayName(ctx, dev, e.Info)
+	m.SenderName = name
+	m = c.improvedSenderName(m, rank)
 	saveMessageKey(ctx, media, remote, m.RemoteID, messageKey{senderID: senderKeyID(e.Info), fromMe: false, timestamp: m.Created})
 	sink.Incoming(ctx, c.account.ID, remote, m)
 }

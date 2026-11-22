@@ -184,7 +184,8 @@ func (c *Connector) syncMessage(ctx context.Context, sink connector.Sink, target
 
 		return false
 	}
-	m = c.improvedSenderName(m)
+	rank := senderNameRank(ctx, target.dev, historyMessageInfo(target.chat, hm.GetMessage()))
+	m = c.improvedSenderName(m, rank)
 
 	// content is still whichever ephemeral, view-once or other wrapper
 	// WhatsApp stored it in (see unwrap's own doc comment: a live
