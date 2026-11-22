@@ -101,16 +101,26 @@ func NewManager(connectors ...Connector) (*Manager, error) {
 	}, nil
 }
 
-// Start records each initial connector's account, then runs connectors
-// until ctx is cancelled. Call it once; Wait blocks until every run has
-// stopped.
-func (m *Manager) Start(ctx context.Context, accounts AccountUpserter, sink Sink) error {
+// Register records each initial connector's account with accounts.
+// Call it once, before Start, and before anything can ask to list
+// accounts: a caller that starts serving requests before Start launches
+// the connectors (see main.go, so the UI sees their first live events)
+// must still see every initial account, in the store's own
+// deterministic order, rather than whatever order they settle in.
+func (m *Manager) Register(ctx context.Context, accounts AccountUpserter) error {
 	for _, c := range m.initial {
 		if err := accounts.UpsertAccount(ctx, c.Account()); err != nil {
 			return fmt.Errorf("connector: record account %q: %w", c.Account().ID, err)
 		}
 	}
 
+	return nil
+}
+
+// Start launches every initial connector, then runs connectors added
+// later until ctx is cancelled. Call Register first. Call Start once;
+// Wait blocks until every run has stopped.
+func (m *Manager) Start(ctx context.Context, sink Sink) error {
 	for _, c := range m.initial {
 		m.launch(ctx, c, sink)
 	}

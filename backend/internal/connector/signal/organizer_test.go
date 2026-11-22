@@ -52,7 +52,10 @@ func TestManager_KeepsPinAndArchiveLocalForSignal(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 
-		if err := m.Start(ctx, accountList{}, &connectortest.Sink{}); err != nil {
+		if err := m.Register(ctx, accountList{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Start(ctx, &connectortest.Sink{}); err != nil {
 			t.Fatal(err)
 		}
 

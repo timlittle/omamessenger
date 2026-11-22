@@ -278,7 +278,10 @@ func startManager(t *testing.T, ctx context.Context, connectors ...connector.Con
 	}
 
 	sink := &connectortest.Sink{}
-	if err := m.Start(ctx, &accountList{}, sink); err != nil {
+	if err := m.Register(ctx, &accountList{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(ctx, sink); err != nil {
 		t.Fatal(err)
 	}
 

@@ -31,7 +31,7 @@ func TestNewManager_RejectsInvalidConnectors(t *testing.T) {
 	}
 }
 
-func TestStart_RecordsAccountsBeforeRunning(t *testing.T) {
+func TestRegister_RecordsEveryInitialAccount(t *testing.T) {
 	t.Parallel()
 
 	m, err := connector.NewManager(&fakeConnector{id: "a"}, &fakeConnector{id: "b"})
@@ -40,17 +40,53 @@ func TestStart_RecordsAccountsBeforeRunning(t *testing.T) {
 	}
 
 	accounts := &accountList{}
-	ctx, cancel := context.WithCancel(t.Context())
-	if err := m.Start(ctx, accounts, &connectortest.Sink{}); err != nil {
+	if err := m.Register(t.Context(), accounts); err != nil {
 		t.Fatal(err)
 	}
-
-	cancel()
-	m.Wait()
 
 	if !slices.Equal(accounts.ids, []string{"a", "b"}) {
 		t.Errorf("recorded accounts = %v, want [a b]", accounts.ids)
 	}
+}
+
+// TestRegister_RunsBeforeStartLaunchesAnything confirms a caller can
+// register every initial account, such as before it starts serving
+// requests that list them, without that also launching the connectors:
+// main.go relies on this gap to keep the first accounts.list reply from
+// racing a connector that settles before Start is even called.
+func TestRegister_RunsBeforeStartLaunchesAnything(t *testing.T) {
+	t.Parallel()
+
+	started := make(chan struct{}, 1)
+	c := &fakeConnector{id: "a", run: func(ctx context.Context) error {
+		started <- struct{}{}
+		<-ctx.Done()
+		return nil
+	}}
+
+	m, err := connector.NewManager(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := m.Register(t.Context(), &accountList{}); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-started:
+		t.Fatal("Register launched a connector; want it to only record the account")
+	default:
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	if err := m.Start(ctx, &connectortest.Sink{}); err != nil {
+		t.Fatal(err)
+	}
+
+	<-started
+	cancel()
+	m.Wait()
 }
 
 // stopManager registers a cleanup that cancels ctx and waits for m to
@@ -65,7 +101,7 @@ func stopManager(t *testing.T, cancel context.CancelFunc, m *connector.Manager) 
 	})
 }
 
-func TestStart_FailsWhenAccountCannotBeRecorded(t *testing.T) {
+func TestRegister_FailsWhenAccountCannotBeRecorded(t *testing.T) {
 	t.Parallel()
 
 	m, err := connector.NewManager(&fakeConnector{id: "a"})
@@ -73,8 +109,8 @@ func TestStart_FailsWhenAccountCannotBeRecorded(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := m.Start(t.Context(), &accountList{err: errBroken}, &connectortest.Sink{}); !errors.Is(err, errBroken) {
-		t.Fatalf("Start = %v, want errBroken", err)
+	if err := m.Register(t.Context(), &accountList{err: errBroken}); !errors.Is(err, errBroken) {
+		t.Fatalf("Register = %v, want errBroken", err)
 	}
 }
 

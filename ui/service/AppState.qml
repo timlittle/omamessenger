@@ -72,11 +72,39 @@ QtObject {
     root.services = result.services || [];
   }
 
+  // _accountsLoaded is true once the helper's first accounts.list reply
+  // has landed. The server starts serving before the connectors start
+  // (see main.go), so an account.updated for one finishing first can
+  // arrive before that reply; applying it straight in would append the
+  // account in whatever order connectors happened to settle, rather than
+  // the order the first reply itself will establish.
+  property bool _accountsLoaded: false
+
+  // _queuedAccountUpdates holds every account.updated that arrived before
+  // _accountsLoaded, replayed in order once setInitialAccounts runs.
+  property var _queuedAccountUpdates: []
+
+  // setInitialAccounts records the helper's first accounts.list reply as
+  // the authoritative starting order, then replays any account.updated
+  // queued while it was outstanding, so none of them are lost.
+  function setInitialAccounts(accounts: var): void {
+    root.accounts = accounts;
+    root._accountsLoaded = true;
+
+    const queued = root._queuedAccountUpdates;
+    root._queuedAccountUpdates = [];
+    for (const account of queued) root.applyAccountUpdated(account);
+  }
+
   // applyAccountUpdated replaces one account in the list in place, or
   // appends it when it is new, never reordering the rest: a rename,
   // reconnect or any other detail change keeps the account where it
-  // was.
+  // was. Queued instead, until the first accounts.list reply lands, so
+  // its own order is never raced by a connector settling early (see
+  // _accountsLoaded).
   function applyAccountUpdated(account: var): void {
+    if (!root._accountsLoaded) { root._queuedAccountUpdates.push(account); return; }
+
     const index = root.accounts.findIndex((a) => a.id === account.id);
     const next = root.accounts.slice();
     if (index === -1) next.push(account);

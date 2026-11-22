@@ -129,7 +129,10 @@ func startManager(t *testing.T, r *accountRegistry) {
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(func() { cancel(); r.manager.Wait() })
 
-	if err := r.manager.Start(ctx, r.db, quietSink{}); err != nil {
+	if err := r.manager.Register(ctx, r.db); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.manager.Start(ctx, quietSink{}); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -206,7 +206,10 @@ func newTwoAccountFixture(t *testing.T) *twoAccountFixture {
 	commands, ingest := app.New(deps)
 
 	runCtx, cancel := context.WithCancel(ctx)
-	if err := manager.Start(runCtx, db, ingest); err != nil {
+	if err := manager.Register(runCtx, db); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Start(runCtx, ingest); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cancel(); manager.Wait() })

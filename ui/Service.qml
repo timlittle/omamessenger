@@ -267,7 +267,7 @@ Item {
       windowReopen.check();
       root.request("accounts.list", {}, function(listError, accounts) {
         if (listError) return;
-        appState.accounts = accounts;
+        appState.setInitialAccounts(accounts);
       });
     });
   }

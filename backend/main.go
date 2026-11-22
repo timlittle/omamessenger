@@ -207,27 +207,52 @@ func serve(ctx context.Context, cfg config, s streams, env func(string) string) 
 		return err
 	}
 
-	// Serve before the connectors start, so the UI sees their first events.
-	// On every return, stop the connectors and the reminder and retry
-	// schedulers and finish requests in progress before the database closes.
-	srv.Start(ctx, stdio{s.in, s.out}, commands)
+	// Register every initial account before serving a single request, so
+	// accounts.list never races a connector settling before Start
+	// launches it, seeing the store's own deterministic order instead of
+	// whatever order they happened to finish connecting in.
+	if err := manager.Register(ctx, db); err != nil {
+		return fmt.Errorf("register accounts: %w", err)
+	}
+
+	return runHelper(ctx, cancel, runHelperDeps{
+		srv: srv, manager: manager, s: s, commands: commands, ingest: ingest, caches: caches, logger: logger,
+	})
+}
+
+// runHelperDeps is runHelper's own dependencies, bundled so it stays
+// under the argument limit.
+type runHelperDeps struct {
+	srv      *server.Server
+	manager  *connector.Manager
+	s        streams
+	commands *app.Commands
+	ingest   *app.Ingest
+	caches   mediaCaches
+	logger   *log.Logger
+}
+
+// runHelper serves the UI, then starts the connectors so the UI sees
+// their first events, and waits until the server stops.
+func runHelper(ctx context.Context, cancel context.CancelFunc, d runHelperDeps) error {
+	d.srv.Start(ctx, stdio{d.s.in, d.s.out}, d.commands)
 
 	var background sync.WaitGroup
 	defer func() {
 		cancel()
-		srv.Wait()
-		manager.Wait()
+		d.srv.Wait()
+		d.manager.Wait()
 		background.Wait()
 	}()
 
-	runBackground(ctx, &background, backgroundDeps{commands: commands, ingest: ingest, outgoing: caches.outgoing, logger: logger})
+	runBackground(ctx, &background, backgroundDeps{commands: d.commands, ingest: d.ingest, outgoing: d.caches.outgoing, logger: d.logger})
 
-	if err := manager.Start(ctx, db, ingest); err != nil && ctx.Err() == nil {
+	if err := d.manager.Start(ctx, d.ingest); err != nil && ctx.Err() == nil {
 		return fmt.Errorf("start connectors: %w", err)
 	}
 
-	logger.Printf("OmaMessenger helper %s started", helperVersion)
-	srv.Wait()
+	d.logger.Printf("OmaMessenger helper %s started", helperVersion)
+	d.srv.Wait()
 
 	return nil
 }

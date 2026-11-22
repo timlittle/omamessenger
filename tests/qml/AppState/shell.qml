@@ -1,6 +1,10 @@
 // applyAccountUpdated must update an existing account in place, not
 // move it to the end of the list: a report found every account.updated
-// (a rename, a reconnect, a detail change) reordering the rail.
+// (a rename, a reconnect, a detail change) reordering the rail. It must
+// also queue instead of applying before the first accounts.list reply
+// (setInitialAccounts) lands: the server starts serving before the
+// connectors start (see main.go), so an account settling early can
+// otherwise jump the front of the list before that reply even arrives.
 import QtQuick
 import Quickshell
 import "ui/service" as Service
@@ -11,14 +15,29 @@ ShellRoot {
 
   Service.AppState {
     id: appState
-    accounts: [
-      { id: "a", service: "whatsapp", name: "A", status: "connected" },
-      { id: "b", service: "telegram", name: "B", status: "connected" },
-      { id: "c", service: "signal", name: "C", status: "connected" }
-    ]
   }
 
   function run(): void {
+    // An account.updated that arrives before the first accounts.list
+    // reply must not jump ahead of it.
+    appState.applyAccountUpdated({ id: "c", service: "signal", name: "C", status: "connected" });
+    if (appState.accounts.length !== 0)
+      return Check.fail("applyAccountUpdated applied before setInitialAccounts: " + JSON.stringify(appState.accounts));
+
+    appState.setInitialAccounts([
+      { id: "a", service: "whatsapp", name: "A", status: "connected" },
+      { id: "b", service: "telegram", name: "B", status: "connected" },
+      { id: "c", service: "signal", name: "C", status: "connecting" }
+    ]);
+
+    const loadedIds = appState.accounts.map((a) => a.id);
+    if (JSON.stringify(loadedIds) !== '["a","b","c"]')
+      return Check.fail("setInitialAccounts did not take the reply's own order: " + JSON.stringify(loadedIds));
+
+    const queuedApplied = appState.accounts.find((a) => a.id === "c");
+    if (!queuedApplied || queuedApplied.status !== "connected")
+      return Check.fail("setInitialAccounts did not replay the queued update: " + JSON.stringify(queuedApplied));
+
     appState.applyAccountUpdated({ id: "a", service: "whatsapp", name: "A renamed", status: "connected" });
 
     const ids = appState.accounts.map((a) => a.id);
