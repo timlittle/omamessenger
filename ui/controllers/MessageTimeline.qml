@@ -79,8 +79,11 @@ Item {
   function loadInitial(service: var, conversationId: string, guard: var, isGroup: bool): void {
     root.reset();
     service.request("messages.list", { conversationId: conversationId, limit: 50 }, function(error, result) {
-      if (error) { root.lastError = Rpc.errorText(error); return; }
+      // Checked first, the same as loadOlder's guard: a reply for a
+      // conversation switched away from must not raise an error banner
+      // over whichever conversation is open now.
       if (!guard()) return;
+      if (error) { root.lastError = Rpc.errorText(error); return; }
 
       root.lastError = "";
       root.hasMore = result.hasMore;

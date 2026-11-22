@@ -555,6 +555,29 @@ ShellRoot {
       return;
     }
 
+    root.checkLoadInitialDropsStaleError();
+  }
+
+  // checkLoadInitialDropsStaleError reproduces opening conversation "p",
+  // switching away to "q" before the first page answers, then that stale
+  // reply failing: the error must not reach lastError for the
+  // conversation actually open now, the same guard loadOlder already has.
+  function checkLoadInitialDropsStaleError(): void {
+    staleService.pending = []; // drop "y"'s still-pending loadOlder left over above
+    root.staleActiveId = "p";
+    staleTimeline.loadInitial(staleService, "p", () => "p" === root.staleActiveId, false);
+    const staleReply = staleService.pending.shift();
+
+    root.staleActiveId = "q";
+    staleTimeline.loadInitial(staleService, "q", () => "q" === root.staleActiveId, false);
+    staleService.pending.shift()(null, { hasMore: false, messages: [root.message("q1", 1)] });
+
+    staleReply({ code: -32000, message: "unexpected" }, null);
+    if (staleTimeline.lastError) {
+      Check.fail("a stale loadInitial reply's error reached lastError for the conversation actually open: " + staleTimeline.lastError);
+      return;
+    }
+
     console.log("PASS MessageTimeline");
     Qt.exit(0);
   }
