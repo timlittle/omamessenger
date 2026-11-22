@@ -152,6 +152,7 @@ func (c *Connector) ensureChat(ctx context.Context, sink connector.Sink, dev dev
 	c.reportConversation(ctx, sink, domain.Conversation{
 		AccountID: c.account.ID, RemoteID: remote, Kind: domain.KindDirect, Title: title,
 	})
+	c.flushBusinessLookups(ctx, sink, dev, media)
 }
 
 // handleReaction folds a live reaction change into its message's full

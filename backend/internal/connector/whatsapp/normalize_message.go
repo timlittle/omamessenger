@@ -258,11 +258,19 @@ func senderNameRanked(info types.MessageInfo) (string, nameRank) {
 // has none. WhatsApp shows this name as given, regardless of its
 // whatsmeow VerifiedLevel (see docs/decisions.md).
 func verifiedName(info types.MessageInfo) string {
-	if info.VerifiedName == nil || info.VerifiedName.Details == nil {
+	return businessNameOf(info.VerifiedName)
+}
+
+// businessNameOf is vn's own verified business name, or "" when vn is
+// nil or carries none: the shape whatsmeow's VerifiedName takes both on
+// a live message (verifiedName above) and on device.verifiedBusinessNames'
+// own bulk lookup.
+func businessNameOf(vn *types.VerifiedName) string {
+	if vn == nil || vn.Details == nil {
 		return ""
 	}
 
-	return info.VerifiedName.Details.GetVerifiedName()
+	return vn.Details.GetVerifiedName()
 }
 
 // contextInfo is the quoting and mention metadata carried by whichever

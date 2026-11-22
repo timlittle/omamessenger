@@ -120,6 +120,14 @@ func logPollVoteDecryptFailed() {
 	log.Print("whatsapp: poll vote decrypt failed")
 }
 
+// logBusinessLookupFailed reports that a batched verified-business-name
+// request failed or timed out, so size chats went unanswered this run
+// rather than being guessed at (see businesslookup.go). The error
+// itself is never logged: it may carry a JID or similar detail.
+func logBusinessLookupFailed(size int) {
+	log.Printf("whatsapp: verified business name lookup failed (batch=%d)", size)
+}
+
 // expiredDownloadErrs are the whatsmeow download errors WhatsApp's CDN
 // returns once a message's media link has aged out: the case retry.go
 // asks the primary phone to fix by re-uploading, rather than one this

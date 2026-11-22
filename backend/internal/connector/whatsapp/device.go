@@ -167,6 +167,15 @@ type device interface {
 	// The phone's answer arrives later, asynchronously, as an
 	// events.HistorySync of type ON_DEMAND.
 	requestOlderHistory(ctx context.Context, anchor *types.MessageInfo, count int) error
+
+	// verifiedBusinessNames asks WhatsApp directly for the verified
+	// business name of each of jids, every one already resolved to its
+	// phone-number form, for a direct chat nothing else has named yet
+	// (see queueBusinessLookup). It returns one name per jid WhatsApp
+	// actually has one for; a jid with none, or one this request fails
+	// to answer at all, is simply left out. Callers keep jids within
+	// businessNameBatchSize, WhatsApp's own limit for one such request.
+	verifiedBusinessNames(ctx context.Context, jids []types.JID) (map[types.JID]string, error)
 }
 
 // pairClientType and pairDisplayName name this companion to WhatsApp when
@@ -484,6 +493,37 @@ func (d *waDevice) requestOlderHistory(ctx context.Context, anchor *types.Messag
 	_, err := d.cli.SendPeerMessage(ctx, d.cli.BuildHistorySyncRequest(anchor, count))
 
 	return err
+}
+
+// verifiedBusinessNames asks WhatsApp for the verified business name of
+// each of jids, through the same bulk lookup WhatsApp's own apps use to
+// check who is on WhatsApp at all: unlike Client.GetUserInfo, it is the
+// one whatsmeow call that actually hands the verified name back to its
+// caller instead of only saving it locally (see docs/decisions.md).
+func (d *waDevice) verifiedBusinessNames(ctx context.Context, jids []types.JID) (map[types.JID]string, error) {
+	phones := make([]string, len(jids))
+	byPhone := make(map[string]types.JID, len(jids))
+	for i, jid := range jids {
+		phones[i] = jid.User
+		byPhone[jid.User] = jid
+	}
+
+	results, err := d.cli.IsOnWhatsApp(ctx, phones)
+	if err != nil {
+		return nil, fmt.Errorf("whatsapp: verified business names: %w", err)
+	}
+
+	names := make(map[types.JID]string, len(results))
+	for _, info := range results {
+		jid, ok := byPhone[info.Query]
+		name := businessNameOf(info.VerifiedName)
+		if !ok || name == "" {
+			continue
+		}
+		names[jid] = name
+	}
+
+	return names, nil
 }
 
 // Status values device reports through onStatus. statusStopped covers

@@ -64,6 +64,10 @@ func (c *Connector) handleHistorySync(ctx context.Context, sink connector.Sink, 
 			c.deliverOnDemandHistory(chatRemote, reported)
 		}
 	}
+
+	// Ask WhatsApp for every direct chat this sync just left unnamed, in
+	// one background pass rather than one per chat (see businesslookup.go).
+	c.flushBusinessLookups(ctx, sink, dev, media)
 }
 
 // syncPushnames reports a contact for every push name a sync carries,

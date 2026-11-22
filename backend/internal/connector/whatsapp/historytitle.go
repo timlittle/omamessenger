@@ -66,7 +66,10 @@ func syncedPushName(sc *waHistorySync.Conversation) string {
 // chat's canonical id, rather than whichever address form this report
 // uses, keeps a name learned under one address valid under another,
 // and stops a weaker fallback from overwriting a better cached name
-// (see rememberName).
+// (see rememberName). Reaching the fallback also queues jid for a
+// verified-business-name lookup (see queueBusinessLookup): nothing here
+// names it yet, and a chat's own history sync often carries neither a
+// business nor a push name for it at all on a freshly paired device.
 func (c *Connector) resolveDirectTitle(ctx context.Context, src syncSource, jid types.JID, pushName, businessName string) string {
 	remote := chatID(ctx, src.dev, src.media, jid)
 
@@ -89,7 +92,10 @@ func (c *Connector) resolveDirectTitle(ctx context.Context, src syncSource, jid 
 		return resolved
 	}
 
-	return titleFallback(phoneFormOf(ctx, src.dev, jid))
+	phone := phoneFormOf(ctx, src.dev, jid)
+	c.queueBusinessLookup(phone, remote)
+
+	return titleFallback(phone)
 }
 
 // resolveGroupName is a group's current name and member count: whichever

@@ -80,6 +80,22 @@ type Connector struct {
 	// arrives. Only one entry can exist per chat at a time: a second
 	// register for the same key is refused (see errHistoryRequestInProgress).
 	onDemandWaiters waiterTable[int]
+
+	// businessAsked marks every direct chat's remote id this connector
+	// has already queued a verified-business-name lookup for,
+	// successfully resolved or not, so queueBusinessLookup never asks
+	// WhatsApp about the same chat twice (see businesslookup.go).
+	businessAsked map[string]bool
+
+	// businessPending holds a verified-business-name lookup
+	// queueBusinessLookup has queued but flushBusinessLookups has not
+	// yet started a goroutine for.
+	businessPending []businessCandidate
+
+	// businessWG tracks every goroutine flushBusinessLookups has
+	// started, so Run waits for them to finish, each bounded by its own
+	// timeout, before closing the session they still read from.
+	businessWG sync.WaitGroup
 }
 
 // nameRank orders how much a resolved name can be trusted, so
@@ -169,6 +185,10 @@ func (c *Connector) Run(ctx context.Context, sink connector.Sink) error {
 		return fmt.Errorf("whatsapp: open session: %w", err)
 	}
 	defer func() { _ = dev.close() }() // the connection below is what matters; a close failure changes nothing
+	// A history sync or a live chat may have started a verified-business-name
+	// lookup on its own goroutine (see businesslookup.go); it is bounded by
+	// its own timeout and ctx, but must still finish before dev closes.
+	defer c.businessWG.Wait()
 
 	media, err := c.openMedia(ctx)
 	if err != nil {

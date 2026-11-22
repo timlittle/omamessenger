@@ -183,6 +183,18 @@ type fakeDevice struct {
 	// that file's own doc comment).
 	blockErr   error
 	blockCalls []blockCall
+
+	// businessNames scripts verifiedBusinessNames' answer, keyed by the
+	// string form of the phone JID asked about; businessErr scripts it
+	// failing outright, and businessBlocks makes it block on ctx instead,
+	// as a real request that never gets an answer does. businessCalls
+	// records each batch it was asked to resolve, in order, so
+	// businesslookup_test.go can check batching splits at
+	// businessNameBatchSize.
+	businessNames  map[string]string
+	businessErr    error
+	businessBlocks bool
+	businessCalls  [][]types.JID
 }
 
 // buildVoteCall records one call to buildPollVote.
