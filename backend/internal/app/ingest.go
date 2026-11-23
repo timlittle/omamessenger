@@ -91,6 +91,7 @@ var (
 	_ connector.PollUpdater               = (*Ingest)(nil)
 	_ connector.RemoteIDUpgrader          = (*Ingest)(nil)
 	_ connector.DisappearingTimerReporter = (*Ingest)(nil)
+	_ connector.BlockReporter             = (*Ingest)(nil)
 )
 
 // AccountStatus records and publishes an account's connection state. A

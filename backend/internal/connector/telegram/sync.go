@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"fmt"
+	"log"
 	"slices"
 	"strconv"
 	"strings"
@@ -48,7 +49,55 @@ func (c *Connector) sync(ctx context.Context, api *tg.Client, sink connector.Sin
 		}
 	}
 
+	// Best effort: a failure here must never cost the dialogs and
+	// history already synced above.
+	if err := c.syncBlocked(ctx, api, sink); err != nil {
+		log.Printf("telegram: %v", err)
+	}
+
 	return nil
+}
+
+// blockedPageLimit is contacts.getBlocked's page size.
+const blockedPageLimit = 100
+
+// syncBlocked reports the service's current blocked contacts, so a
+// block made before this run, or on another device, starts out agreed
+// here too. It skips a blocked peer this account has no direct
+// conversation for; nothing distinguishes that from one it simply has
+// not synced yet.
+func (c *Connector) syncBlocked(ctx context.Context, api *tg.Client, sink connector.Sink) error {
+	reporter, ok := sink.(connector.BlockReporter)
+	if !ok {
+		return nil
+	}
+
+	for offset := 0; ; {
+		result, err := api.ContactsGetBlocked(ctx, &tg.ContactsGetBlockedRequest{Offset: offset, Limit: blockedPageLimit})
+		if err != nil {
+			return fmt.Errorf("telegram: blocked contacts: %w", err)
+		}
+
+		blocked := result.GetBlocked()
+		for _, b := range blocked {
+			u, ok := b.PeerID.(*tg.PeerUser)
+			if !ok {
+				continue
+			}
+
+			remote, ok := c.lookup("user:" + strconv.FormatInt(u.UserID, 10))
+			if !ok {
+				continue
+			}
+
+			reporter.Blocked(ctx, c.account.ID, remote, true)
+		}
+
+		if len(blocked) < blockedPageLimit {
+			return nil
+		}
+		offset += len(blocked)
+	}
 }
 
 // listedDialog is a dialog already reported as a conversation.

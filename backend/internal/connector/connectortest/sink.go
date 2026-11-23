@@ -28,6 +28,7 @@ type Sink struct {
 	organized     map[string]organizedFlags
 	deleted       map[string]map[string]bool
 	polls         map[string]domain.Poll
+	blocked       map[string]bool
 }
 
 // organizedFlags is a conversation's last reported pinned and archived
@@ -47,6 +48,7 @@ var (
 	_ connector.Sink                      = (*Sink)(nil)
 	_ connector.PollUpdater               = (*Sink)(nil)
 	_ connector.DisappearingTimerReporter = (*Sink)(nil)
+	_ connector.BlockReporter             = (*Sink)(nil)
 )
 
 // record adds one line, without trailing spaces from empty fields.
@@ -318,6 +320,31 @@ func (s *Sink) Organized(_ context.Context, _, remote string, pinned, archived b
 // DisappearingTimer records a chat's disappearing-message period.
 func (s *Sink) DisappearingTimer(_ context.Context, _, remote string, seconds int64) {
 	s.record("timer %s %d", remote, seconds)
+}
+
+// Blocked records a direct conversation's contact being blocked or
+// unblocked with the service, and keeps it for BlockedFor.
+func (s *Sink) Blocked(_ context.Context, _, remote string, blocked bool) {
+	s.record("blocked %s %t", remote, blocked)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.blocked == nil {
+		s.blocked = map[string]bool{}
+	}
+	s.blocked[remote] = blocked
+}
+
+// BlockedFor returns the last blocked state reported for remote, and
+// whether one was reported at all.
+func (s *Sink) BlockedFor(remote string) (bool, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	blocked, ok := s.blocked[remote]
+
+	return blocked, ok
 }
 
 // AuthStep records a sign-in step and keeps it, so a test can inspect

@@ -361,6 +361,18 @@ type PollUpdater interface {
 	PollUpdated(ctx context.Context, accountID, conversationRemoteID, messageRemoteID string, poll domain.Poll)
 }
 
+// BlockReporter is a Sink that can also report a direct conversation's
+// contact being blocked or unblocked with the service, such as from
+// another device or client on the same account. Optional, like
+// PollUpdater: a connector that learns this type-asserts the Sink it
+// was given for this, and skips the report when it is not implemented,
+// such as by a test fake.
+type BlockReporter interface {
+	// Blocked reports whether conversationRemoteID's contact is blocked
+	// with the service, within account.
+	Blocked(ctx context.Context, accountID, conversationRemoteID string, blocked bool)
+}
+
 // DisappearingTimerReporter is a Sink that can also report a chat's
 // disappearing-message period changing: the ephemeral setting a
 // service reports for the whole chat, separately from any one

@@ -18,6 +18,7 @@ func (c *Connector) handleUpdates(d tg.UpdateDispatcher, sink connector.Sink) {
 	c.handleMessageUpdates(d, sink)
 	c.handleReceiptUpdates(d, sink)
 	c.handleOrganizeUpdates(d, sink)
+	c.handleBlockUpdates(d, sink)
 }
 
 // handleMessageUpdates reports messages arriving, edited or deleted.
@@ -343,6 +344,16 @@ func (c *Connector) handleOrganizeUpdates(d tg.UpdateDispatcher, sink connector.
 	})
 }
 
+// handleBlockUpdates reports the service's own blocked contacts, so
+// blocking or unblocking someone on another device or client reaches
+// this account too.
+func (c *Connector) handleBlockUpdates(d tg.UpdateDispatcher, sink connector.Sink) {
+	d.OnPeerBlocked(func(ctx context.Context, _ tg.Entities, u *tg.UpdatePeerBlocked) error {
+		c.peerBlocked(ctx, sink, u)
+		return nil
+	})
+}
+
 // folderPeersChanged reports a dialog moving in or out of Telegram's
 // archive folder, dropping any peer this connector has not learned about.
 func (c *Connector) folderPeersChanged(ctx context.Context, sink connector.Sink, u *tg.UpdateFolderPeers) {
@@ -394,6 +405,28 @@ func (c *Connector) pinnedDialogsChanged(ctx context.Context, sink connector.Sin
 	for _, remote := range c.pinnedInFolder(folderID == archiveFolderID) {
 		c.setPinned(ctx, sink, remote, pinned[remote])
 	}
+}
+
+// peerBlocked reports a direct contact blocked or unblocked with the
+// service, dropping an update for a group or channel (a block only
+// ever names a direct contact) or a peer this connector has not
+// learned about.
+func (c *Connector) peerBlocked(ctx context.Context, sink connector.Sink, u *tg.UpdatePeerBlocked) {
+	reporter, ok := sink.(connector.BlockReporter)
+	if !ok {
+		return
+	}
+
+	if _, ok := u.PeerID.(*tg.PeerUser); !ok {
+		return
+	}
+
+	remote, ok := c.lookup(shortKey(u.PeerID))
+	if !ok {
+		return
+	}
+
+	reporter.Blocked(ctx, c.account.ID, remote, u.Blocked)
 }
 
 // fromUpdate turns an update's entities into ours.

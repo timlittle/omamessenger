@@ -221,6 +221,27 @@ func (s *recordingSink) ConversationRemoteIDChanged(_ context.Context, accountID
 	s.remoteIDs = append(s.remoteIDs, remoteIDChangeCall{accountID, oldRemoteID, newRemoteID})
 }
 
+// plainSink implements connector.Sink and nothing else, for a test
+// that confirms a connector skips an optional capability (such as
+// connector.BlockReporter) rather than assuming every sink has it.
+type plainSink struct{}
+
+var _ connector.Sink = plainSink{}
+
+func (plainSink) AccountStatus(context.Context, string, string, string)              {}
+func (plainSink) Contact(context.Context, domain.Contact)                            {}
+func (plainSink) Conversation(context.Context, domain.Conversation)                  {}
+func (plainSink) Incoming(context.Context, string, string, domain.Message)           {}
+func (plainSink) History(context.Context, string, string, domain.Message)            {}
+func (plainSink) Edited(context.Context, string, string, domain.Message)             {}
+func (plainSink) Reacted(context.Context, string, string, string, []domain.Reaction) {}
+func (plainSink) Deleted(context.Context, string, []string, []string)                {}
+func (plainSink) OutgoingStatus(context.Context, string, string, string)             {}
+func (plainSink) Typing(context.Context, string, string, string, bool)               {}
+func (plainSink) Unread(context.Context, string, string, int)                        {}
+func (plainSink) Organized(context.Context, string, string, bool, bool)              {}
+func (plainSink) AuthStep(context.Context, string, connector.AuthStep)               {}
+
 // realIngest and its own fixtures, for a test that drives a real
 // app.Ingest over a real store instead of connectortest.Sink, live in
 // ingest_helpers_test.go, split out of this file to keep neither past
