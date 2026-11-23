@@ -90,7 +90,9 @@ func (c *Connector) listDialogs(ctx context.Context, sink connector.Sink, dialog
 			c.reportUpgrade(ctx, sink, placeholder, conv.RemoteID)
 		}
 		sink.Conversation(ctx, conv)
-		sink.Organized(ctx, c.account.ID, conv.RemoteID, dialog.Pinned, dialog.FolderID == archiveFolderID)
+		archived := dialog.FolderID == archiveFolderID
+		c.recordOrganized(conv.RemoteID, dialog.Pinned, archived)
+		sink.Organized(ctx, c.account.ID, conv.RemoteID, dialog.Pinned, archived)
 		c.reportDisappearingTimer(ctx, sink, conv.RemoteID, int64(dialog.TTLPeriod))
 		if msg, ok := top[shortKey(dialog.Peer)+"/"+strconv.Itoa(dialog.TopMessage)]; ok {
 			sink.History(ctx, c.account.ID, conv.RemoteID, c.resolvedMessage(msg, e, c.selfUserID()))
@@ -202,6 +204,65 @@ func (c *Connector) syncContacts(ctx context.Context, api *tg.Client, sink conne
 	}
 
 	return nil
+}
+
+// organizedFlags is a conversation's last known pinned and archived state,
+// cached so a live update that only names one flag changing (see
+// handleOrganizeUpdates) can report the other one unchanged rather than
+// clobbering it with a guessed default.
+type organizedFlags struct {
+	pinned, archived bool
+}
+
+// recordOrganized caches remote's pinned and archived state without
+// reporting it, for listDialogs, which reports it itself right after.
+func (c *Connector) recordOrganized(remote string, pinned, archived bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.organized[remote] = organizedFlags{pinned: pinned, archived: archived}
+}
+
+// setPinned caches remote as pinned or unpinned, keeping its archived
+// flag as last known, and reports the combined state.
+func (c *Connector) setPinned(ctx context.Context, sink connector.Sink, remote string, pinned bool) {
+	c.mu.Lock()
+	flags := c.organized[remote]
+	flags.pinned = pinned
+	c.organized[remote] = flags
+	c.mu.Unlock()
+
+	sink.Organized(ctx, c.account.ID, remote, flags.pinned, flags.archived)
+}
+
+// setArchived caches remote as archived or not, keeping its pinned flag
+// as last known, and reports the combined state.
+func (c *Connector) setArchived(ctx context.Context, sink connector.Sink, remote string, archived bool) {
+	c.mu.Lock()
+	flags := c.organized[remote]
+	flags.archived = archived
+	c.organized[remote] = flags
+	c.mu.Unlock()
+
+	sink.Organized(ctx, c.account.ID, remote, flags.pinned, flags.archived)
+}
+
+// pinnedInFolder lists every remote id this connector has cached as
+// pinned with archived matching folderID == archiveFolderID, for
+// applying a full updatePinnedDialogs order.
+func (c *Connector) pinnedInFolder(archived bool) []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	var remotes []string
+	for remote, flags := range c.organized {
+		if flags.archived == archived {
+			remotes = append(remotes, remote)
+		}
+	}
+	slices.Sort(remotes)
+
+	return remotes
 }
 
 // learn records a conversation's full remote id under its short peer

@@ -17,6 +17,7 @@ import (
 func (c *Connector) handleUpdates(d tg.UpdateDispatcher, sink connector.Sink) {
 	c.handleMessageUpdates(d, sink)
 	c.handleReceiptUpdates(d, sink)
+	c.handleOrganizeUpdates(d, sink)
 }
 
 // handleMessageUpdates reports messages arriving, edited or deleted.
@@ -320,6 +321,79 @@ func (c *Connector) typing(ctx context.Context, sink connector.Sink, u *tg.Updat
 
 	_, stopped := u.Action.(*tg.SendMessageCancelAction)
 	sink.Typing(ctx, c.account.ID, remote, "", !stopped)
+}
+
+// handleOrganizeUpdates reports archive and pin changes made on another
+// device or client, so they reach this account the same way a change
+// made here reaches Telegram.
+func (c *Connector) handleOrganizeUpdates(d tg.UpdateDispatcher, sink connector.Sink) {
+	d.OnFolderPeers(func(ctx context.Context, _ tg.Entities, u *tg.UpdateFolderPeers) error {
+		c.folderPeersChanged(ctx, sink, u)
+		return nil
+	})
+
+	d.OnDialogPinned(func(ctx context.Context, _ tg.Entities, u *tg.UpdateDialogPinned) error {
+		c.dialogPinnedChanged(ctx, sink, u)
+		return nil
+	})
+
+	d.OnPinnedDialogs(func(ctx context.Context, _ tg.Entities, u *tg.UpdatePinnedDialogs) error {
+		c.pinnedDialogsChanged(ctx, sink, u)
+		return nil
+	})
+}
+
+// folderPeersChanged reports a dialog moving in or out of Telegram's
+// archive folder, dropping any peer this connector has not learned about.
+func (c *Connector) folderPeersChanged(ctx context.Context, sink connector.Sink, u *tg.UpdateFolderPeers) {
+	for _, fp := range u.FolderPeers {
+		remote, ok := c.lookup(shortKey(fp.Peer))
+		if !ok {
+			continue
+		}
+
+		c.setArchived(ctx, sink, remote, fp.FolderID == archiveFolderID)
+	}
+}
+
+// dialogPinnedChanged reports a single dialog being pinned or unpinned,
+// dropping an update for a peer folder (not a chat) or one this
+// connector has not learned about.
+func (c *Connector) dialogPinnedChanged(ctx context.Context, sink connector.Sink, u *tg.UpdateDialogPinned) {
+	dp, ok := u.Peer.(*tg.DialogPeer)
+	if !ok {
+		return
+	}
+
+	remote, ok := c.lookup(shortKey(dp.Peer))
+	if !ok {
+		return
+	}
+
+	c.setPinned(ctx, sink, remote, u.Pinned)
+}
+
+// pinnedDialogsChanged reports Telegram's full replacement of a
+// folder's pinned order: every known dialog in that folder is pinned
+// when it appears in the new order, unpinned otherwise.
+func (c *Connector) pinnedDialogsChanged(ctx context.Context, sink connector.Sink, u *tg.UpdatePinnedDialogs) {
+	order, _ := u.GetOrder()
+	folderID, _ := u.GetFolderID()
+
+	pinned := map[string]bool{}
+	for _, o := range order {
+		dp, ok := o.(*tg.DialogPeer)
+		if !ok {
+			continue
+		}
+		if remote, ok := c.lookup(shortKey(dp.Peer)); ok {
+			pinned[remote] = true
+		}
+	}
+
+	for _, remote := range c.pinnedInFolder(folderID == archiveFolderID) {
+		c.setPinned(ctx, sink, remote, pinned[remote])
+	}
 }
 
 // fromUpdate turns an update's entities into ours.

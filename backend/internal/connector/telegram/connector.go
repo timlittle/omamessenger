@@ -40,15 +40,16 @@ type Connector struct {
 	// since New alone has no way to know it.
 	version string
 
-	mu      sync.Mutex
-	api     *tg.Client
-	sink    connector.Sink
-	waiting bool
-	self    int64             // this account's own user id, set once Run signs in
-	premium bool              // whether the signed-in account has Telegram Premium, set alongside self
-	remotes map[string]string // "user:42" to the full remote id with its access hash
-	sent    map[string]string // "<remote id>/<message id>" to our message id
-	names   map[string]string // a user's remote id to the best real name learned for them
+	mu        sync.Mutex
+	api       *tg.Client
+	sink      connector.Sink
+	waiting   bool
+	self      int64                     // this account's own user id, set once Run signs in
+	premium   bool                      // whether the signed-in account has Telegram Premium, set alongside self
+	remotes   map[string]string         // "user:42" to the full remote id with its access hash
+	sent      map[string]string         // "<remote id>/<message id>" to our message id
+	names     map[string]string         // a user's remote id to the best real name learned for them
+	organized map[string]organizedFlags // a conversation's remote id to its last known pinned and archived state
 
 	// resolving tracks resolvePlaceholderHash's background goroutines, so Run
 	// waits for them to finish before returning.
@@ -71,12 +72,13 @@ var (
 // are kept in dir.
 func New(account domain.Account, dir string) *Connector {
 	return &Connector{
-		account: account,
-		dir:     dir,
-		answers: make(chan answer, 1),
-		remotes: map[string]string{},
-		sent:    map[string]string{},
-		names:   map[string]string{},
+		account:   account,
+		dir:       dir,
+		answers:   make(chan answer, 1),
+		remotes:   map[string]string{},
+		sent:      map[string]string{},
+		names:     map[string]string{},
+		organized: map[string]organizedFlags{},
 	}
 }
 
