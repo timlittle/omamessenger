@@ -45,7 +45,8 @@ type businessCandidate struct {
 // or not, or phone carries no known phone number at all: a LID with no
 // mapping yet, which WhatsApp's own lookup cannot be asked about.
 func (c *Connector) queueBusinessLookup(phone types.JID, remote string) {
-	if phone.Server != types.DefaultUserServer {
+	// "0" is WhatsApp's own account, already titled "WhatsApp".
+	if phone.Server != types.DefaultUserServer || phone.User == "0" {
 		return
 	}
 

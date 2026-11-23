@@ -12,8 +12,10 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waHistorySync"
 	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
 
 	"github.com/timlittle/omamessenger/backend/internal/connector/connectortest"
 	"github.com/timlittle/omamessenger/backend/internal/domain"
@@ -206,4 +208,62 @@ func TestLookupBusinessNames_NeverBlocksTheCaller(t *testing.T) {
 			t.Errorf("title = %q, want the phone-number fallback left alone after a timed-out lookup", conv.Title)
 		}
 	})
+}
+
+// TestHandleMessage_LooksUpANewUnnamedDirectChatsVerifiedName checks the
+// live path asks about a new unnamed direct chat exactly once, however
+// many messages it gets.
+func TestHandleMessage_LooksUpANewUnnamedDirectChatsVerifiedName(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, dev, sink, media := handlerMediaFixture(t)
+		dev.businessNames = map[string]string{"15551234567@s.whatsapp.net": "Acme Shop"}
+
+		info := liveInfo()
+		info.IsFromMe, info.PushName = true, ""
+		c.handleMessage(t.Context(), sink, dev, media, &events.Message{Info: info, Message: &waE2E.Message{Conversation: strPtr("hi")}})
+		synctest.Wait()
+		c.handleMessage(t.Context(), sink, dev, media, &events.Message{Info: info, Message: &waE2E.Message{Conversation: strPtr("again")}})
+		synctest.Wait()
+
+		conv, ok := sink.ConversationFor("15551234567@s.whatsapp.net")
+		if !ok || conv.Title != "Acme Shop" {
+			t.Errorf("conversation = %+v, ok=%v, want it retitled with the verified business name", conv, ok)
+		}
+		if len(dev.businessCalls) != 1 {
+			t.Errorf("businessCalls = %d across two messages, want exactly one", len(dev.businessCalls))
+		}
+	})
+}
+
+// TestHandleHistorySync_NeverLooksUpAGroupTheSelfChatOrWhatsApp checks a
+// group, the account's own chat and WhatsApp's own account are never
+// asked about.
+func TestHandleHistorySync_NeverLooksUpAGroupTheSelfChatOrWhatsApp(t *testing.T) {
+	self := types.NewJID("15557778888", types.DefaultUserServer)
+	group := types.NewJID("12345-1600000000", types.GroupServer)
+
+	tests := []struct {
+		name string
+		conv *waHistorySync.Conversation
+	}{
+		{"a group", &waHistorySync.Conversation{ID: strPtr(group.String()), DisplayName: strPtr("Climbing Crew")}},
+		{"the account's own chat", unnamedDirectConversation(self.String())},
+		{"WhatsApp's own account", unnamedDirectConversation("0@s.whatsapp.net")},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c, dev, sink, media := handlerMediaFixture(t)
+				dev.selfJID = self
+
+				c.handleHistorySync(t.Context(), sink, dev, media, historySyncEvent(tt.conv))
+				synctest.Wait()
+
+				if len(dev.businessCalls) != 0 {
+					t.Errorf("businessCalls = %v, want none", dev.businessCalls)
+				}
+			})
+		})
+	}
 }
