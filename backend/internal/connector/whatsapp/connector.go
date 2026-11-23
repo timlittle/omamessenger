@@ -220,6 +220,8 @@ func (c *Connector) Run(ctx context.Context, sink connector.Sink) error {
 	c.connected(dev, sink, media)
 	defer c.disconnected()
 
+	c.syncBlocklist(ctx, dev, media, sink)
+
 	return c.waitForStop(ctx, dev, stopped)
 }
 

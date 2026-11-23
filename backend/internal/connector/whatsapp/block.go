@@ -12,7 +12,11 @@ package whatsapp
 import (
 	"context"
 	"fmt"
+	"log"
 	"time"
+
+	"go.mau.fi/whatsmeow/types"
+	"go.mau.fi/whatsmeow/types/events"
 
 	"github.com/timlittle/omamessenger/backend/internal/connector"
 	"github.com/timlittle/omamessenger/backend/internal/domain"
@@ -44,4 +48,79 @@ func (c *Connector) SetBlocked(ctx context.Context, conv domain.Conversation, bl
 	}
 
 	return nil
+}
+
+// syncBlocklist reports the service's current blocked contacts, so a
+// block made before this run, or on another device, starts out agreed
+// here too. Best effort: a failure here must never cost the
+// connection Run already has, and the sink given to this run may not
+// keep the report at all (see connector.BlockReporter).
+func (c *Connector) syncBlocklist(ctx context.Context, dev device, media *mediaStore, sink connector.Sink) {
+	reporter, ok := sink.(connector.BlockReporter)
+	if !ok {
+		return
+	}
+
+	blockCtx, cancel := context.WithTimeout(ctx, blockTimeout)
+	defer cancel()
+	list, err := dev.blocklist(blockCtx)
+	if err != nil || list == nil {
+		if err != nil {
+			logBlocklistSyncFailed(err)
+		}
+		return
+	}
+
+	for _, item := range list.Items {
+		if jid, ok := blockedJID(item); ok {
+			reporter.Blocked(ctx, c.account.ID, chatID(ctx, dev, media, jid), true)
+		}
+	}
+}
+
+// handleBlocklist reports every contact a live blocklist change leaves
+// blocked or unblocked. An "action" change lists exactly what changed;
+// any other shape (Telegram calls this "modify": refetch the whole
+// list) is handled by re-running syncBlocklist instead.
+func (c *Connector) handleBlocklist(ctx context.Context, sink connector.Sink, dev device, media *mediaStore, e *events.Blocklist) {
+	if e.Action != events.BlocklistActionDefault {
+		c.syncBlocklist(ctx, dev, media, sink)
+		return
+	}
+
+	reporter, ok := sink.(connector.BlockReporter)
+	if !ok {
+		return
+	}
+
+	for _, change := range e.Changes {
+		reporter.Blocked(ctx, c.account.ID, chatID(ctx, dev, media, change.JID), change.Action == events.BlocklistChangeActionBlock)
+	}
+}
+
+// blockedJID is the phone JID or, lacking one, the LID of an active
+// blocklist entry, or false for an inactive one or one with neither
+// form resolved yet.
+func blockedJID(item types.BlocklistItem) (types.JID, bool) {
+	if !item.Active {
+		return types.JID{}, false
+	}
+
+	if !item.PN.IsEmpty() {
+		return item.PN, true
+	}
+	if !item.LID.IsEmpty() {
+		return item.LID, true
+	}
+
+	return types.JID{}, false
+}
+
+// logBlocklistSyncFailed reports that fetching the service's blocked
+// contacts failed, so the block list syncs again on a later run or
+// live change rather than being guessed at. The error itself is never
+// logged: whatsmeow's own store errors are not guaranteed free of a
+// JID or similar detail (see logOrganizeReadFailed).
+func logBlocklistSyncFailed(_ error) {
+	log.Print("whatsapp: blocked contacts sync failed")
 }

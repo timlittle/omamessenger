@@ -165,11 +165,10 @@ type fakeDevice struct {
 	// buildVoteResp and buildVoteErr script buildPollVote, and
 	// buildVoteCalls records what it was asked to build; vote_test.go
 	// drives these.
-	decryptVoteResp *waE2E.PollVoteMessage
-	decryptVoteErr  error
-	buildVoteResp   *waE2E.Message
-	buildVoteErr    error
-	buildVoteCalls  []buildVoteCall
+	decryptVoteResp              *waE2E.PollVoteMessage
+	buildVoteResp                *waE2E.Message
+	decryptVoteErr, buildVoteErr error
+	buildVoteCalls               []buildVoteCall
 
 	// requestHistoryErr scripts requestOlderHistory, and
 	// requestHistoryCalls records what it was asked to request;
@@ -177,12 +176,11 @@ type fakeDevice struct {
 	requestHistoryErr   error
 	requestHistoryCalls []requestHistoryCall
 
-	// blockErr scripts updateBlocklist, and blockCalls records what it
-	// was asked to block or unblock; block_test.go drives these, and
-	// also defines blockCall and the updateBlocklist method itself (see
-	// that file's own doc comment).
-	blockErr   error
-	blockCalls []blockCall
+	// block_test.go scripts and drives updateBlocklist and blocklist
+	// with these, and defines blockCall and both methods.
+	blockErr, blocklistErr error
+	blockCalls             []blockCall
+	blocklistResult        *types.Blocklist
 
 	// businessNames scripts verifiedBusinessNames' answer, keyed by the
 	// string form of the phone JID asked about; businessErr scripts it

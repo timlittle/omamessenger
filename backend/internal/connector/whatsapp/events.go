@@ -5,9 +5,10 @@ package whatsapp
 // Run itself does not need to know about every event type whatsmeow can
 // report: receipts (delivery and read progress for messages this
 // account sent, see receipts.go), history sync and live messages (see
-// history.go and live.go), typing, the pin, archive, mute and mark-read
-// changes a phone makes to its own chat list, and a message deleted "for
-// me" on another linked device (see delete.go). Keeping every case a single call
+// history.go and live.go), typing, the pin, archive, mute, mark-read
+// and blocklist changes a phone makes to its own chat list, and a
+// message deleted "for me" on another linked device (see delete.go).
+// Keeping every case a single call
 // into another file is what keeps this switch easy to extend without
 // conflict: a new kind of event is a new case, never a change to how
 // Run wires this up.
@@ -67,6 +68,21 @@ func (c *Connector) handleChatListEvent(ctx context.Context, sink connector.Sink
 		c.handleArchive(ctx, sink, dev, media, e)
 	case *events.MarkChatAsRead:
 		c.handleMarkChatAsRead(ctx, sink, dev, media, e)
+	case *events.Blocklist:
+		c.handleBlocklist(ctx, sink, dev, media, e)
+	default:
+		c.handleNameOrSyncEvent(ctx, sink, dev, media, evt)
+	}
+}
+
+// handleNameOrSyncEvent dispatches the chat-list events that only
+// retitle an already-known chat, the primary phone's answer to a media
+// retry request, and the mute changes this connector deliberately does
+// not propagate: the second half of handleChatListEvent's own switch,
+// split out so neither function's complexity grows with every later
+// addition to either half.
+func (c *Connector) handleNameOrSyncEvent(ctx context.Context, sink connector.Sink, dev device, media *mediaStore, evt any) {
+	switch e := evt.(type) {
 	case *events.Contact:
 		c.handleContactUpdate(ctx, sink, dev, media, e)
 	case *events.PushName:

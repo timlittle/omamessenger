@@ -162,6 +162,9 @@ type device interface {
 	// account-wide block list.
 	updateBlocklist(ctx context.Context, jid types.JID, block bool) error
 
+	// blocklist is the account's current blocked contacts.
+	blocklist(ctx context.Context) (*types.Blocklist, error)
+
 	// requestOlderHistory asks WhatsApp's primary phone, through a peer
 	// message only this account's own other devices receive, for count
 	// messages older than anchor in its chat (see history_ondemand.go).
@@ -486,6 +489,11 @@ func (d *waDevice) updateBlocklist(ctx context.Context, jid types.JID, block boo
 	_, err := d.cli.UpdateBlocklist(ctx, jid, action, "")
 
 	return err
+}
+
+// blocklist asks WhatsApp for the account's current blocked contacts.
+func (d *waDevice) blocklist(ctx context.Context) (*types.Blocklist, error) {
+	return d.cli.GetBlocklist(ctx, "")
 }
 
 // requestOlderHistory sends the primary phone an on-demand history
