@@ -44,6 +44,9 @@ ShellRoot {
   property var copyRequested: []
   property var saveRequested: []
   property var openExternalRequested: []
+  // linksOpened records each {url, displayText, suspicious} a link or
+  // link-preview card asked to open.
+  property var linksOpened: []
   property real now: Date.now()
 
   // testRoot is this test's own directory, resolved from the running
@@ -112,6 +115,7 @@ ShellRoot {
       onMediaCopyRequested: id => root.copyRequested.push(id)
       onMediaSaveRequested: id => root.saveRequested.push(id)
       onMediaOpenExternalRequested: id => root.openExternalRequested.push(id)
+      onLinkOpenRequested: (url, displayText, suspicious) => root.linksOpened.push({ url: url, displayText: displayText, suspicious: suspicious })
     }
 
     // A stack of three delegates, stood up only to measure layout: it
@@ -507,14 +511,27 @@ ShellRoot {
   // its Loader is inactive, not merely hidden, so nothing is left behind
   // to decode the previous message's thumbnail off-screen.
   function checkLinkPreview(): bool {
-    const link = { kind: "link", url: "https://x.io", siteName: "X", title: "A page", description: "About it" };
-    delegate.message = { id: "m6", senderId: "s1", senderName: "Alex", text: "see https://x.io", outgoing: false, status: "received", created: root.now, media: JSON.stringify(link) };
+    // The site hands back the same page with its query reordered, a
+    // harmless rewrite; a click on the card must still open the
+    // message's own link, with no "does not match" question, rather
+    // than the card's own reordered url (see Links.previewTarget).
+    const ownLink = "https://newsfeeder.live/?id=h4jt557br9&f=hack";
+    const previewUrl = "https://newsfeeder.live/?f=hack&id=h4jt557br9";
+    const link = { kind: "link", url: previewUrl, siteName: "newsfeeder.live", title: "A page", description: "About it" };
+    delegate.message = { id: "m6", senderId: "s1", senderName: "Alex", text: "see " + ownLink, outgoing: false, status: "received", created: root.now, media: JSON.stringify(link) };
 
     const card = Check.find(delegate, "linkPreview");
     const bubble = Check.find(delegate, "bubble");
     if (!card || !card.visible) return Check.fail("link preview not shown");
     if (!Check.texts(card).some((item) => item.text === "A page")) return Check.fail("link preview does not show the page title");
     if (bubble.width < card.width) return Check.fail("bubble is narrower than its link preview");
+
+    root.linksOpened = [];
+    card.opened(previewUrl);
+    if (root.linksOpened.length !== 1) return Check.fail("clicking the card did not ask to open a link: " + JSON.stringify(root.linksOpened));
+    const opened = root.linksOpened[0];
+    if (opened.url !== ownLink) return Check.fail("clicking the card opened " + opened.url + ", want the message's own link " + ownLink);
+    if (opened.suspicious) return Check.fail("clicking the card flagged the message's own link suspicious");
 
     delegate.message = { id: "m7", senderId: "s1", senderName: "Alex", text: "plain", outgoing: false, status: "received", created: root.now, media: "" };
     if (Check.find(delegate, "linkPreview")) return Check.fail("link preview view still exists for a message without one");

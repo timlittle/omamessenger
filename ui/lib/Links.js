@@ -43,11 +43,14 @@ function trimTrailingSlashes(text) {
   return text.slice(0, end);
 }
 
-// normalizeTarget reduces text to "scheme|host|path" for sameTarget:
-// http, https and no scheme count as one, the scheme and host ignore
-// case and a leading "www.", and the path loses a trailing slash but
-// keeps its case, since short links and invite codes are case-sensitive.
-function normalizeTarget(text) {
+// targetParts splits text into {scheme, host, path}, with http, https
+// and no scheme folded into one "web" scheme, the scheme and host
+// case-folded and a leading "www." on the host dropped, and the path
+// stripped of a trailing slash but kept case-sensitive, since short
+// links and invite codes are case-sensitive. normalizeTarget and
+// previewTarget share this so a host or path comparison never drifts
+// from how the two whole targets are compared.
+function targetParts(text) {
   const trimmed = (text || '').trim();
   const match = /^([a-z][a-z0-9+.-]*):\/\//i.exec(trimmed);
   const scheme = match ? match[1].toLowerCase() : '';
@@ -57,7 +60,14 @@ function normalizeTarget(text) {
   const path = cut < 0 ? '' : rest.slice(cut);
   const web = scheme === '' || scheme === 'http' || scheme === 'https';
 
-  return `${web ? 'web' : scheme}|${host}|${trimTrailingSlashes(path)}`;
+  return { scheme: web ? 'web' : scheme, host, path: trimTrailingSlashes(path) };
+}
+
+// normalizeTarget reduces text to "scheme|host|path" for sameTarget
+// (see targetParts for what each part folds together).
+function normalizeTarget(text) {
+  const { scheme, host, path } = targetParts(text);
+  return `${scheme}|${host}|${path}`;
 }
 
 // sameTarget reports whether displayText and url name the same
@@ -162,4 +172,31 @@ function previewDisplayText(url, messageText, mentions, spans, title) {
   if (url && anchors.some((a) => a.displayText === url)) return url;
 
   return title || 'Link preview';
+}
+
+// previewTarget decides what Enter on a highlighted link-preview
+// message, and a click on its card, both actually open. A site often
+// hands back its own link reordered or otherwise rewritten (a query
+// string's fields in a different order, say) as previewUrl, even
+// though the message's own text already links to that same site: when
+// it does, that text anchor is what opens - the same one "o" would
+// open, its own suspicious flag carried along - preferring whichever
+// shares the preview's path, else the first. Only when the text names
+// no link to that host at all does the preview's own url still open,
+// through previewDisplayText and previewSuspicious as before.
+function previewTarget(previewUrl, messageText, mentions, spans, title) {
+  const previewParts = targetParts(previewUrl);
+  const anchors = Format.messageLinkAnchors(messageText || '', mentions, spans);
+  const sameHost = previewParts.host ? anchors.filter((a) => targetParts(a.url).host === previewParts.host) : [];
+
+  if (sameHost.length > 0) {
+    const matched = sameHost.find((a) => targetParts(a.url).path === previewParts.path) || sameHost[0];
+    return { url: matched.url, displayText: matched.displayText, suspicious: matched.suspicious === true };
+  }
+
+  return {
+    url: previewUrl,
+    displayText: previewDisplayText(previewUrl, messageText, mentions, spans, title),
+    suspicious: previewSuspicious(previewUrl, messageText, mentions, spans)
+  };
 }

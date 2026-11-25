@@ -40,11 +40,15 @@ ShellRoot {
   }
 
   // currentMessage is swapped between checks; messages.list above
-  // always answers with whatever it currently holds.
+  // always answers with whatever it currently holds. The preview's own
+  // url names the same page as the text's own link with its query
+  // reordered, the reported bug's exact shape: Enter must still open
+  // the text's own link (see Links.previewTarget), not the preview's.
   property var currentMessage: ({
-    id: "m1", conversationId: "c1", senderId: "s1", senderName: "Alex", text: "see this",
+    id: "m1", conversationId: "c1", senderId: "s1", senderName: "Alex",
+    text: "see https://example.com/page?a=1&b=2",
     outgoing: false, status: "received", created: 0,
-    media: { kind: "link", url: "https://example.com/page", title: "A page" }
+    media: { kind: "link", url: "https://example.com/page?b=2&a=1", title: "A page" }
   })
 
   ConversationController {
@@ -72,8 +76,10 @@ ShellRoot {
     if (conversationController.highlightedId !== "m1") return Check.fail("setup: m1 is not highlighted");
 
     conversationController.run("message.open");
-    if (JSON.stringify(root.openedLinks.map((u) => u.url)) !== '["https://example.com/page"]')
-      return Check.fail("message.open on a link preview did not open its own link: " + JSON.stringify(root.openedLinks));
+    if (JSON.stringify(root.openedLinks.map((u) => u.url)) !== '["https://example.com/page?a=1&b=2"]')
+      return Check.fail("message.open on a link preview did not open the message's own link: " + JSON.stringify(root.openedLinks));
+    if (root.openedLinks[0].suspicious)
+      return Check.fail("message.open flagged the message's own link suspicious: " + JSON.stringify(root.openedLinks));
     if (root.mediaFetchCalls.length !== 0)
       return Check.fail("message.open on a link preview called media.fetch: " + JSON.stringify(root.mediaFetchCalls));
 

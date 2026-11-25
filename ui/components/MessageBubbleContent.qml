@@ -159,11 +159,14 @@ Column {
         objectName: "linkPreview"
         width: Math.min(implicitWidth, root.maxTextWidth)
         preview: root.media ? root.media : ({})
-        // The sender sets a preview's URL apart from the text the
-        // bubble shows, so a card whose URL that text never shows
-        // asks first; one already flagged suspicious as an anchor
-        // asks too, even when its text does match.
-        onOpened: url => root.linkOpenRequested(url, Links.previewDisplayText(url, root.message ? root.message.text : "", root.mentions, root.formatting, root.media ? root.media.title : ""), Links.previewSuspicious(url, root.message ? root.message.text : "", root.mentions, root.formatting))
+        // A click opens the message's own link to the preview's site
+        // (see Links.previewTarget) when the text carries one, rather
+        // than the card's own url, which a site can hand back rewritten
+        // from what the sender actually linked to.
+        onOpened: url => {
+          const target = Links.previewTarget(url, root.message ? root.message.text : "", root.mentions, root.formatting, root.media ? root.media.title : "");
+          root.linkOpenRequested(target.url, target.displayText, target.suspicious);
+        }
       }
     }
   }

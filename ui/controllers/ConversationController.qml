@@ -642,10 +642,10 @@ Item {
     root.openMedia(id);
   }
 
-  // _openLinkPreview asks the caller to open id's own link preview url,
-  // exactly as a click on its card would (see Links.previewDisplayText
-  // and Links.previewSuspicious), through the same linksRequested path
-  // "o" already uses for a link found in a message's own text.
+  // _openLinkPreview asks the caller to open id's own link preview's
+  // real target, exactly as a click on its card would (see
+  // Links.previewTarget), through the same linksRequested path "o"
+  // already uses for a link found in a message's own text.
   function _openLinkPreview(id: string, media: var): void {
     const url = media.url || "";
     if (!url) return;
@@ -654,9 +654,7 @@ Item {
     const text = message.text || "";
     const mentions = TimelineJs.mentions(message);
     const formatting = TimelineJs.formatting(message);
-    const displayText = Links.previewDisplayText(url, text, mentions, formatting, media.title || "");
-    const suspicious = Links.previewSuspicious(url, text, mentions, formatting);
-    root.linksRequested([{ url: url, displayText: displayText, suspicious: suspicious }]);
+    root.linksRequested([Links.previewTarget(url, text, mentions, formatting, media.title || "")]);
   }
 
   // _retryHighlighted resends the highlighted message, only when it is

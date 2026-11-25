@@ -274,6 +274,52 @@ test('previewDisplayText matches a raw ampersand in the message text against a p
   assert.equal(Links.previewDisplayText(url, `see ${url}`, [], [], 'Example'), url);
 });
 
+test('previewTarget opens the message\'s own link to the preview\'s site when its query is merely reordered', () => {
+  // The exact bug report: WhatsApp's own link-preview card names the
+  // same page with its query parameters swapped, which a plain
+  // sameTarget/previewDisplayText check reads as a totally different
+  // link and asks to confirm, even though the sender's own text
+  // already links to that very page.
+  const text = 'https://newsfeeder.live/?id=h4jt557br9&f=hack*+OR+breach*+OR+shutdown*+OR+outage*+OR+cyber*+OR+virus';
+  const previewUrl = 'https://newsfeeder.live/?f=hack*+OR+breach*+OR+shutdown*+OR+outage*+OR+cyber*+OR+virus&id=h4jt557br9';
+  const target = Links.previewTarget(previewUrl, text, [], [], 'newsfeeder.live');
+
+  assert.deepEqual(target, { url: text, displayText: text, suspicious: false });
+  assert.strictEqual(Links.needsConfirmation(target.displayText, target.url, target.suspicious), false);
+});
+
+test('previewTarget keeps asking when the preview names a different host than any link in the text', () => {
+  const text = 'refund: https://www.paypal.com/refund';
+  const target = Links.previewTarget('https://evil.example/login', text, [], [], 'PayPal');
+
+  assert.deepEqual(target, { url: 'https://evil.example/login', displayText: 'PayPal', suspicious: false });
+  assert.ok(Links.needsConfirmation(target.displayText, target.url, target.suspicious));
+});
+
+test('previewTarget carries a text anchor\'s own suspicious flag through unchanged', () => {
+  const prefix = 'https://paypal-login.ru';
+  const text = prefix + '.paypal.com/login';
+  const spans = [{ kind: 'link', start: 0, end: prefix.length, url: prefix }];
+  const target = Links.previewTarget(prefix, text, [], spans, 'My Bank');
+
+  assert.deepEqual(target, { url: prefix, displayText: prefix, suspicious: true });
+  assert.ok(Links.needsConfirmation(target.displayText, target.url, target.suspicious));
+});
+
+test('previewTarget falls back to the preview url when the text carries no link at all', () => {
+  const target = Links.previewTarget('https://evil.example/login', 'just plain text', [], [], 'My Bank');
+
+  assert.deepEqual(target, { url: 'https://evil.example/login', displayText: 'My Bank', suspicious: false });
+  assert.ok(Links.needsConfirmation(target.displayText, target.url, target.suspicious));
+});
+
+test('previewTarget prefers the text anchor whose path matches the preview\'s own, among several links to the same host', () => {
+  const text = 'see https://example.com/a or https://example.com/b for details';
+  const target = Links.previewTarget('https://example.com/b', text, [], [], 'Example');
+
+  assert.deepEqual(target, { url: 'https://example.com/b', displayText: 'https://example.com/b', suspicious: false });
+});
+
 test('previewSuspicious is false when the url is not shown as any anchor at all', () => {
   assert.strictEqual(Links.previewSuspicious('https://evil.example/login', 'refund: https://www.paypal.com/refund', [], []), false);
 });
