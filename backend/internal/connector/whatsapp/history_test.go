@@ -416,6 +416,42 @@ func TestHandleHistorySync_DropsAReactionFromHistory(t *testing.T) {
 	}
 }
 
+// TestHandleHistorySync_DropsAPhotoOrVideosExtraHDCopy confirms the
+// extra HD copy WhatsApp sends alongside a photo or video's
+// normal-quality message is dropped from history too (see
+// isHDDualUploadChild), while an album child with no such association
+// still shows its photo, the same as live.go's handleMessage.
+func TestHandleHistorySync_DropsAPhotoOrVideosExtraHDCopy(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]waE2E.MessageAssociation_AssociationType{
+		"HD image child": waE2E.MessageAssociation_HD_IMAGE_DUAL_UPLOAD,
+		"HD video child": waE2E.MessageAssociation_HD_VIDEO_DUAL_UPLOAD,
+	}
+
+	for name, assoc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			c, dev, sink, media := handlerMediaFixture(t)
+			hm := &waHistorySync.HistorySyncMsg{Message: &waWeb.WebMessageInfo{
+				Key: &waCommon.MessageKey{ID: strPtr("H1")},
+				Message: &waE2E.Message{
+					AssociatedChildMessage: &waE2E.FutureProofMessage{Message: &waE2E.Message{ImageMessage: &waE2E.ImageMessage{}}},
+					MessageContextInfo:     &waE2E.MessageContextInfo{MessageAssociation: &waE2E.MessageAssociation{AssociationType: assoc.Enum()}},
+				},
+				MessageTimestamp: u64(1),
+			}}
+			conv := &waHistorySync.Conversation{ID: strPtr("15551234567@s.whatsapp.net"), Name: strPtr("Nadia"), Messages: []*waHistorySync.HistorySyncMsg{hm}}
+			c.handleHistorySync(t.Context(), sink, dev, media, historySyncEvent(conv))
+
+			if sink.Has("history 15551234567@s.whatsapp.net H1") {
+				t.Error("an HD dual-upload child was reported as history")
+			}
+		})
+	}
+}
+
 func TestHandleHistorySync_DropsAConversationWithAnUnparseableID(t *testing.T) {
 	t.Parallel()
 

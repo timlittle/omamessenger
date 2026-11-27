@@ -260,6 +260,37 @@ func TestHandleMessage_LogsWhenSkippingASystemChat(t *testing.T) {
 // modes whatsmeow's own events.DecryptFailShow and DecryptFailHide
 // name are logged by their category, matching the fixed set
 // decryptFailCategory recognises.
+// TestHandleMessage_DropsAPhotoOrVideosExtraHDCopy confirms the extra
+// HD copy WhatsApp sends alongside a photo or video's normal-quality
+// message is dropped with its own logged reason, never reported as a
+// second message (see live.go's handleMessage and isHDDualUploadChild).
+func TestHandleMessage_DropsAPhotoOrVideosExtraHDCopy(t *testing.T) {
+	cases := map[string]waE2E.MessageAssociation_AssociationType{
+		"HD image child": waE2E.MessageAssociation_HD_IMAGE_DUAL_UPLOAD,
+		"HD video child": waE2E.MessageAssociation_HD_VIDEO_DUAL_UPLOAD,
+	}
+
+	for name, assoc := range cases {
+		buf := captureLog(t)
+
+		c, dev, sink, media := handlerMediaFixture(t)
+		c.handleMessage(t.Context(), sink, dev, media, &events.Message{
+			Info: liveInfo(),
+			Message: &waE2E.Message{
+				AssociatedChildMessage: &waE2E.FutureProofMessage{Message: &waE2E.Message{ImageMessage: &waE2E.ImageMessage{}}},
+				MessageContextInfo:     &waE2E.MessageContextInfo{MessageAssociation: &waE2E.MessageAssociation{AssociationType: assoc.Enum()}},
+			},
+		})
+
+		if len(sink.Lines()) != 0 {
+			t.Errorf("%s: events = %q, want nothing reported for the HD dual-upload child", name, sink.Lines())
+		}
+		if got := buf.String(); !strings.Contains(got, "whatsapp: dropped message (reason=hd dual upload)") {
+			t.Errorf("%s: log = %q, want a dropped-message line naming the reason", name, got)
+		}
+	}
+}
+
 func TestLogUndecryptable_NamesTheKnownModesByCategory(t *testing.T) {
 	cases := map[string]events.DecryptFailMode{
 		"show": events.DecryptFailShow,

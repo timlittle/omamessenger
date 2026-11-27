@@ -55,6 +55,29 @@ func isEphemeralSetting(msg *waE2E.Message) bool {
 	return pm != nil && pm.GetType() == waE2E.ProtocolMessage_EPHEMERAL_SETTING
 }
 
+// hdDualUploadAssociations are the MessageAssociation kinds marking an
+// AssociatedChildMessage as the extra high-definition copy WhatsApp's
+// own apps upload alongside a photo or video's normal-quality message,
+// rather than an album child's own content (see isHDDualUploadChild).
+var hdDualUploadAssociations = map[waE2E.MessageAssociation_AssociationType]bool{
+	waE2E.MessageAssociation_HD_IMAGE_DUAL_UPLOAD: true,
+	waE2E.MessageAssociation_HD_VIDEO_DUAL_UPLOAD: true,
+}
+
+// isHDDualUploadChild reports whether msg is the extra HD copy of a
+// photo or video already shown through its own SD message, rather than
+// an album child's content, which also arrives wrapped in
+// AssociatedChildMessage but without this association. WhatsApp's own
+// apps never show this copy as a second message, so this connector
+// drops it the same way (see live.go's handleMessage and historyMessage).
+func isHDDualUploadChild(msg *waE2E.Message) bool {
+	if msg.GetAssociatedChildMessage() == nil {
+		return false
+	}
+
+	return hdDualUploadAssociations[msg.GetMessageContextInfo().GetMessageAssociation().GetAssociationType()]
+}
+
 // edit turns a message-edit protocol message into the message it
 // replaces, with its new text, media and reply: WhatsApp resends the
 // whole message rather than a diff, so Sink.Edited's "replace

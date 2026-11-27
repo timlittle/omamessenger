@@ -99,6 +99,64 @@ func TestIsContentless_RecognisesHousekeepingKinds(t *testing.T) {
 	}
 }
 
+func TestIsHDDualUploadChild_TellsAnHDCopyApartFromAnAlbumChild(t *testing.T) {
+	t.Parallel()
+
+	imageChild := &waE2E.Message{ImageMessage: &waE2E.ImageMessage{}}
+	tests := []struct {
+		name string
+		msg  *waE2E.Message
+		want bool
+	}{
+		{"plain text", &waE2E.Message{Conversation: strPtr("hi")}, false},
+		{
+			"album child carries no association",
+			&waE2E.Message{AssociatedChildMessage: &waE2E.FutureProofMessage{Message: imageChild}},
+			false,
+		},
+		{
+			"HD image child",
+			&waE2E.Message{
+				AssociatedChildMessage: &waE2E.FutureProofMessage{Message: imageChild},
+				MessageContextInfo: &waE2E.MessageContextInfo{
+					MessageAssociation: &waE2E.MessageAssociation{AssociationType: waE2E.MessageAssociation_HD_IMAGE_DUAL_UPLOAD.Enum()},
+				},
+			},
+			true,
+		},
+		{
+			"HD video child",
+			&waE2E.Message{
+				AssociatedChildMessage: &waE2E.FutureProofMessage{Message: &waE2E.Message{VideoMessage: &waE2E.VideoMessage{}}},
+				MessageContextInfo: &waE2E.MessageContextInfo{
+					MessageAssociation: &waE2E.MessageAssociation{AssociationType: waE2E.MessageAssociation_HD_VIDEO_DUAL_UPLOAD.Enum()},
+				},
+			},
+			true,
+		},
+		{
+			"an unrelated association on a child carries no HD copy",
+			&waE2E.Message{
+				AssociatedChildMessage: &waE2E.FutureProofMessage{Message: imageChild},
+				MessageContextInfo: &waE2E.MessageContextInfo{
+					MessageAssociation: &waE2E.MessageAssociation{AssociationType: waE2E.MessageAssociation_MEDIA_ALBUM.Enum()},
+				},
+			},
+			false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := isHDDualUploadChild(tt.msg); got != tt.want {
+				t.Errorf("isHDDualUploadChild(%s) = %v, want %v", tt.name, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestIsReaction_AndReaction_ReadTheTargetAndEmoji(t *testing.T) {
 	t.Parallel()
 

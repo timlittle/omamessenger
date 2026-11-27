@@ -144,15 +144,16 @@ func messageTextAndMentions(ctx context.Context, dev device, content *waE2E.Mess
 
 // historyMessage turns one message of a history sync conversation into
 // ours, through the same message normalizer a live one uses, or reports
-// false for a reaction, edit or revoke protocol message, or one of
-// WhatsApp's other protocol or system notices (see isContentless): none
-// of those carry content of their own to show as history, and the live
+// false for a reaction, edit or revoke protocol message, one of
+// WhatsApp's other protocol or system notices (see isContentless), or a
+// photo or video's extra HD copy (see isHDDualUploadChild): none of
+// those carry content of their own to show as history, and the live
 // events that cover a reaction, edit or revoke are never replayed from
 // a bulk sync.
 func historyMessage(ctx context.Context, dev device, chat types.JID, hm *waHistorySync.HistorySyncMsg) (domain.Message, bool) {
 	raw := hm.GetMessage()
 	content := raw.GetMessage()
-	if content == nil || isReaction(content) || isRevoke(content) || isEdit(content) || isContentless(content) {
+	if content == nil || isReaction(content) || isRevoke(content) || isEdit(content) || isContentless(content) || isHDDualUploadChild(content) {
 		return domain.Message{}, false
 	}
 

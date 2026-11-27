@@ -167,9 +167,10 @@ func (c *Connector) reportSyncedOrganize(ctx context.Context, sink connector.Sin
 
 // syncMessage reports one of a conversation's synced messages and
 // remembers its media reference for a later download. It drops a
-// message with no content to show (see isContentless), a reaction,
-// edit or revoke (already covered by live events), or one whose id
-// is reused by another sender (see saveIncomingKeyedData). It returns
+// message with no content to show (see isContentless), a photo or
+// video's extra HD copy (see isHDDualUploadChild), a reaction, edit or
+// revoke (already covered by live events), or one whose id is reused
+// by another sender (see saveIncomingKeyedData). It returns
 // whether hm was actually reported, so syncConversation can count how
 // many of a synced chat's messages were (see history_ondemand.go).
 func (c *Connector) syncMessage(ctx context.Context, sink connector.Sink, target syncTarget, hm *waHistorySync.HistorySyncMsg) bool {
@@ -182,8 +183,11 @@ func (c *Connector) syncMessage(ctx context.Context, sink connector.Sink, target
 
 	m, ok := historyMessage(ctx, target.dev, target.chat, hm)
 	if !ok {
-		if content != nil && isContentless(content) {
+		switch {
+		case content != nil && isContentless(content):
 			logContentlessDrop(target.chat, content)
+		case content != nil && isHDDualUploadChild(content):
+			logDropped(reasonHDDualUpload)
 		}
 
 		return false

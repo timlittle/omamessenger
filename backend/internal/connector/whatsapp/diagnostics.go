@@ -43,6 +43,11 @@ const reasonForgedRevoke = "forged revoke"
 // sender's id (see keys.go's putMessageKey).
 const reasonReusedMessageID = "message id reused by a different sender"
 
+// reasonHDDualUpload is logDropped's reason for a photo or video's
+// extra HD copy, kept only as the SD message already shown (see
+// isHDDualUploadChild).
+const reasonHDDualUpload = "hd dual upload"
+
 // reasonGroupEphemeralSetting is logDropped's reason for an
 // EPHEMERAL_SETTING protocol message carrying a group chat: a real
 // client never sends one for a group, whose own timer changes come

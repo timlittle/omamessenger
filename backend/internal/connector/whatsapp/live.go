@@ -33,6 +33,10 @@ func (c *Connector) handleMessage(ctx context.Context, sink connector.Sink, dev 
 		c.handlePollVote(ctx, sink, dev, media, e)
 	case isEphemeralSetting(e.Message):
 		c.handleEphemeralSetting(ctx, sink, dev, media, e)
+	case isHDDualUploadChild(e.Message):
+		// WhatsApp's own apps show only the SD copy already reported
+		// through its own message; see isHDDualUploadChild.
+		logDropped(reasonHDDualUpload)
 	case isContentless(e.Message):
 		// WhatsApp's own protocol and system notices carry nothing a
 		// person sent; see isContentless. Nothing is reported for one.
