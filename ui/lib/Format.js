@@ -206,6 +206,15 @@ function lineStartOffsets(text) {
   return offsets;
 }
 
+// cellCutContext builds linkify's cutContext for one table cell, from
+// the cell's own escaped text alone: a table cell's narrow-space check
+// must never cross a cell boundary (see Markdown.tableHtml), so fullText
+// here is only this cell's own raw text, never the whole message.
+function cellCutContext(escapedCell) {
+  const rawCell = unescapeHtml(escapedCell);
+  return { fullText: rawCell, continuesLookup: continuesURLTokenLookup(rawCell), fragmentRawStart: 0 };
+}
+
 // linkify turns http(s) URLs in escaped text into anchors, in color when
 // given, adding one {url, displayText, suspicious} entry to anchors for each
 // (see messageLinkAnchors). The href is the anchor's index (see linkHref);
@@ -215,15 +224,17 @@ function lineStartOffsets(text) {
 // given - it was cut short by a span, mention or table-free render
 // boundary, or a narrow space, with more of what reads as the same URL
 // right after it, or the mirror of that at its own start (see
-// docs/decisions.md). cutContext is null for a table cell (see
-// Markdown.tableHtml), which keeps the narrower, table-only rule: no cut
-// check across a cell boundary, own-text checks only. Otherwise it is
-// {fullText, continuesLookup, fragmentRawStart}: fullText is the whole raw
-// message (never just this escaped fragment, so a formatting boundary a
+// docs/decisions.md). cutContext is {fullText, continuesLookup,
+// fragmentRawStart}: fullText is the whole raw message for an ordinary
+// fragment (never just this escaped piece, so a formatting boundary a
 // sender places on or after a narrow space can no longer hide the other
-// half), continuesLookup is continuesURLTokenLookup(fullText) built once
-// per render, and fragmentRawStart is this fragment's own raw offset into
-// fullText. boundaryContinues and cutAtStart are the caller's own verdict,
+// half), or just the cell's own raw text for a table cell (see
+// cellCutContext and Markdown.tableHtml), which keeps the narrower,
+// table-only rule: no cut check across a cell boundary, own-text checks
+// only. continuesLookup is continuesURLTokenLookup(fullText), and
+// fragmentRawStart is this fragment's own raw offset into fullText (0
+// for a table cell, since fullText is already just that cell).
+// boundaryContinues and cutAtStart are the caller's own verdict,
 // using that same fullText and continuesLookup, on whether a URL-shaped
 // run genuinely continues past this fragment's own end or start - the
 // gate that keeps a URL ending on an ordinary delimiter such as '>' from
@@ -351,7 +362,7 @@ function renderMessage(text, linkColor, tableBorderColor, mentions, spans) {
         // then one row per body row - exactly how many lines of capped
         // this table part came from.
         lineIndex += 2 + part.table.rows.length;
-        return Markdown.tableHtml(part.table, escapeHtml, (cell) => linkify(cell, linkColor, anchors, hiddenCharAnywhere), borderColor);
+        return Markdown.tableHtml(part.table, escapeHtml, (cell) => linkify(cell, linkColor, anchors, hiddenCharAnywhere, cellCutContext(cell)), borderColor);
       }
 
       const start = lineStarts[lineIndex];

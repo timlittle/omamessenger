@@ -1050,6 +1050,18 @@ test('messageHtml linkifies a URL inside a table cell', () => {
   assert.deepStrictEqual(anchorsPlain(Format.messageLinkAnchors(text, [], [])), [{ url: 'https://x.io', displayText: 'https://x.io' }]);
 });
 
+// A security review found a narrow space inside a table cell cut a link
+// short with no confirmation, since linkify's narrow-space checks only
+// ran when given a cutContext, and table cells were given none.
+test('messageHtml flags a link cut short by a narrow space inside a table cell', () => {
+  const narrowSpace = String.fromCharCode(0x202f);
+  const text = '| Link |\n| --- |\n| https://evil.example' + narrowSpace + 'paypal.com/refund |';
+  const anchors = Format.messageLinkAnchors(text, [], []);
+  assert.strictEqual(anchors.length, 1);
+  assert.strictEqual(anchors[0].url, 'https://evil.example');
+  assert.strictEqual(anchors[0].suspicious, true);
+});
+
 test('messageHtml does not touch plain text that merely contains a pipe', () => {
   assert.equal(Format.messageHtml('cost | revenue grew'), 'cost | revenue grew');
 });
