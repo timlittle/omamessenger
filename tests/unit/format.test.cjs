@@ -280,6 +280,78 @@ test('messageLinkAnchors does not flag a span link suspicious for an ordinary la
   assert.strictEqual(anchors[0].suspicious, false);
 });
 
+// A span link's label and address come from the sender's own entity,
+// separately from each other, so both need the same right-to-left and
+// narrow-space checks a plain autolinked URL already gets (see linkify).
+test('messageLinkAnchors flags a span link suspicious when its label carries an RTL letter', () => {
+  const hebrewLetter = String.fromCodePoint(0x05D0);
+  const label = hebrewLetter + ' click here';
+  const spans = [{ kind: 'link', start: 0, end: label.length, url: 'https://example.com/a' }];
+  const anchors = Format.messageLinkAnchors(label, [], spans);
+  assert.strictEqual(anchors[0].suspicious, true);
+});
+
+test('messageLinkAnchors flags a span link suspicious when its address carries an RTL letter', () => {
+  const hebrewLetter = String.fromCodePoint(0x05D0);
+  const label = 'click here';
+  const spans = [{ kind: 'link', start: 0, end: label.length, url: 'https://example.com/' + hebrewLetter + '/a' }];
+  const anchors = Format.messageLinkAnchors(label, [], spans);
+  assert.strictEqual(anchors[0].suspicious, true);
+});
+
+test('messageLinkAnchors flags a span link suspicious when a narrow space right after it continues with more URL-shaped text', () => {
+  const narrowSpace = String.fromCharCode(0x202f);
+  const label = 'https://evil.example';
+  const text = label + narrowSpace + 'paypal.com/refund';
+  const spans = [{ kind: 'link', start: 0, end: label.length, url: 'https://evil.example' }];
+  const anchors = Format.messageLinkAnchors(text, [], spans);
+  assert.strictEqual(anchors[0].suspicious, true);
+});
+
+test('messageLinkAnchors does not flag an ordinary span link suspicious', () => {
+  const label = 'click here';
+  const spans = [{ kind: 'link', start: 0, end: label.length, url: 'https://example.com/a' }];
+  const anchors = Format.messageLinkAnchors(label, [], spans);
+  assert.strictEqual(anchors[0].suspicious, false);
+});
+
+// RTL_LETTER must cover every strong right-to-left script, not just the
+// ones in the Basic Multilingual Plane's main Hebrew/Arabic blocks.
+test('linkify flags a URL suspicious for a Samaritan letter, in the gap the BMP ranges used to skip', () => {
+  const samaritanLetter = String.fromCodePoint(0x0800);
+  const anchors = [];
+  Format.linkify('https://example.com/' + samaritanLetter + 'path', null, anchors);
+  assert.strictEqual(anchors[0].suspicious, true);
+});
+
+test('linkify flags a URL suspicious for a Mandaic letter', () => {
+  const mandaicLetter = String.fromCodePoint(0x0840);
+  const anchors = [];
+  Format.linkify('https://example.com/' + mandaicLetter + 'path', null, anchors);
+  assert.strictEqual(anchors[0].suspicious, true);
+});
+
+test('linkify flags a URL suspicious for a Syriac Supplement letter', () => {
+  const syriacSupplementLetter = String.fromCodePoint(0x0860);
+  const anchors = [];
+  Format.linkify('https://example.com/' + syriacSupplementLetter + 'path', null, anchors);
+  assert.strictEqual(anchors[0].suspicious, true);
+});
+
+test('linkify flags a URL suspicious for an Arabic Extended-B letter', () => {
+  const arabicExtendedBLetter = String.fromCodePoint(0x0870);
+  const anchors = [];
+  Format.linkify('https://example.com/' + arabicExtendedBLetter + 'path', null, anchors);
+  assert.strictEqual(anchors[0].suspicious, true);
+});
+
+test('linkify flags a URL suspicious for an Adlam letter outside the Basic Multilingual Plane', () => {
+  const adlamLetter = String.fromCodePoint(0x1E900);
+  const anchors = [];
+  Format.linkify('https://example.com/' + adlamLetter + 'path', null, anchors);
+  assert.strictEqual(anchors[0].suspicious, true);
+});
+
 test('linkify splits a long run of trailing punctuation in linear time, not quadratic', () => {
   // Mirrors tests/unit/highlight.test.cjs's own adversarial case: a
   // regex shaped like a lazy group followed by a greedy punctuation

@@ -131,15 +131,26 @@ function codeRange(from, to) {
   return String.fromCharCode(from) + '-' + String.fromCharCode(to);
 }
 
+// codePointRange is codeRange's counterpart for a character outside
+// the Basic Multilingual Plane (Adlam, say): a \u{...}-\u{...} escape,
+// valid only in a regex with the 'u' flag, since String.fromCharCode
+// cannot name a code point above 0xFFFF.
+function codePointRange(from, to) {
+  return '\\u{' + from.toString(16) + '}-\\u{' + to.toString(16) + '}';
+}
+
 // RTL_LETTER matches a real right-to-left script letter (Hebrew,
-// Arabic and its extensions) - never a bidi control character, which
+// Arabic and its extensions, Syriac, Thaana, NKo, Samaritan, Mandaic
+// and Adlam) - never a bidi control character, which
 // BIDI_OR_FORMAT_CHAR already catches - that can reorder how the rest
 // of a URL reads once mixed with its own left-to-right punctuation.
 var RTL_LETTER = new RegExp('[' +
   codeRange(0x0590, 0x05FF) + codeRange(0x0600, 0x06FF) + codeRange(0x0700, 0x074F) +
-  codeRange(0x0780, 0x07BF) + codeRange(0x07C0, 0x07FF) + codeRange(0x08A0, 0x08FF) +
+  codeRange(0x0780, 0x07BF) + codeRange(0x07C0, 0x07FF) + codeRange(0x0800, 0x089F) +
+  codeRange(0x08A0, 0x08FF) +
   codeRange(0xFB1D, 0xFB4F) + codeRange(0xFB50, 0xFDFF) + codeRange(0xFE70, 0xFEFF) +
-  ']');
+  codePointRange(0x1E900, 0x1E95F) +
+  ']', 'u');
 
 // NARROW_SPACE_CHAR matches a Unicode space outside the plain ASCII
 // one: it renders almost invisibly, so a URL cut short at one with
@@ -524,7 +535,12 @@ function styledSegment(text, start, end, linkColor, active, anchors = [], hidden
     // URL text running into either end means the span is part of a longer URL.
     const startsMidURL = link.start > 0 && URL_TOKEN_CHAR.test(text[link.start - 1]);
     const displayText = text.slice(link.start, link.end);
-    const suspicious = hiddenCharAnywhere || continues[link.end] || startsMidURL || HIDDEN_CHAR_IN_LABEL.test(displayText);
+    // Same checks a plain autolinked URL gets (see linkify): a span's
+    // label and address are set separately by the sender, so either
+    // one can carry an RTL letter or be cut short by a narrow space.
+    const narrowSpaceCut = cutByNarrowSpace(text, link.end, continues);
+    const suspicious = hiddenCharAnywhere || continues[link.end] || narrowSpaceCut || startsMidURL ||
+      HIDDEN_CHAR_IN_LABEL.test(displayText) || RTL_LETTER.test(displayText) || RTL_LETTER.test(link.url);
     anchors.push({ url: link.url, displayText, suspicious });
     html = `<a href="${href}"${style}>${html}</a>`;
   }
