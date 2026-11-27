@@ -190,17 +190,6 @@ function hostForDisplay(host) {
     .join('');
 }
 
-// previewSuspicious reports whether url matches one of the message's
-// own rendered anchors (see Format.messageLinkAnchors) that is itself
-// flagged suspicious: a preview card standing in for a cut-short or
-// bidi-hidden link must ask before opening exactly as a click on that
-// link's own text would have.
-function previewSuspicious(url, messageText, mentions, spans) {
-  const anchors = Format.messageLinkAnchors(messageText || '', mentions, spans);
-  const anchor = anchors.find((a) => a.displayText === url);
-  return anchor ? anchor.suspicious === true : false;
-}
-
 // previewDisplayText returns url itself only when it is the exact
 // visible text of one of the message's own rendered link anchors (see
 // Format.messageLinkAnchors) — never a mere href or substring match,
@@ -223,7 +212,8 @@ function previewDisplayText(url, messageText, mentions, spans, title) {
 // open, its own suspicious flag carried along - preferring whichever
 // shares the preview's path, else the first. Only when the text names
 // no link to that host at all does the preview's own url still open,
-// through previewDisplayText and previewSuspicious as before.
+// through previewDisplayText - and that always asks first, since
+// nothing in the message text can confirm a page's own claimed title.
 function previewTarget(previewUrl, messageText, mentions, spans, title) {
   const previewParts = targetParts(previewUrl);
   const anchors = Format.messageLinkAnchors(messageText || '', mentions, spans);
@@ -234,9 +224,15 @@ function previewTarget(previewUrl, messageText, mentions, spans, title) {
     return { url: matched.url, displayText: matched.displayText, suspicious: matched.suspicious === true };
   }
 
+  // Nothing in the message text names this host at all, so the card's
+  // title is the only thing claiming where it goes - and that title is
+  // the linked page's own choice (its og:title), not the sender's. A
+  // title set to the url's own text would otherwise pass sameTarget
+  // trivially, even though the card itself may show only a truncated,
+  // misleading prefix of it. Always ask here rather than trust it.
   return {
     url: previewUrl,
     displayText: previewDisplayText(previewUrl, messageText, mentions, spans, title),
-    suspicious: previewSuspicious(previewUrl, messageText, mentions, spans)
+    suspicious: true
   };
 }

@@ -328,7 +328,20 @@ test('previewTarget keeps asking when the preview names a different host than an
   const text = 'refund: https://www.paypal.com/refund';
   const target = Links.previewTarget('https://evil.example/login', text, [], [], 'PayPal');
 
-  assert.deepEqual(target, { url: 'https://evil.example/login', displayText: 'PayPal', suspicious: false });
+  assert.deepEqual(target, { url: 'https://evil.example/login', displayText: 'PayPal', suspicious: true });
+  assert.ok(Links.needsConfirmation(target.displayText, target.url, target.suspicious));
+});
+
+// A fallback preview card's title is sender-chosen (the linked page's
+// own og:title), so nothing in the message text can confirm it. A
+// title set to the url's own text would otherwise pass sameTarget
+// trivially, letting a card whose host is cut off on screen (the real
+// bug report) open with no question at all.
+test('previewTarget always asks in the fallback branch, even when the title matches the url\'s own text exactly', () => {
+  const url = 'https://accounts.google.com.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.evil.example/login';
+  const target = Links.previewTarget(url, 'just plain text', [], [], url);
+
+  assert.strictEqual(target.suspicious, true);
   assert.ok(Links.needsConfirmation(target.displayText, target.url, target.suspicious));
 });
 
@@ -345,7 +358,7 @@ test('previewTarget carries a text anchor\'s own suspicious flag through unchang
 test('previewTarget falls back to the preview url when the text carries no link at all', () => {
   const target = Links.previewTarget('https://evil.example/login', 'just plain text', [], [], 'My Bank');
 
-  assert.deepEqual(target, { url: 'https://evil.example/login', displayText: 'My Bank', suspicious: false });
+  assert.deepEqual(target, { url: 'https://evil.example/login', displayText: 'My Bank', suspicious: true });
   assert.ok(Links.needsConfirmation(target.displayText, target.url, target.suspicious));
 });
 
@@ -366,24 +379,6 @@ test('previewTarget prefers the text anchor whose path matches the preview\'s ow
   const target = Links.previewTarget('https://example.com/b', text, [], [], 'Example');
 
   assert.deepEqual(target, { url: 'https://example.com/b', displayText: 'https://example.com/b', suspicious: false });
-});
-
-test('previewSuspicious is false when the url is not shown as any anchor at all', () => {
-  assert.strictEqual(Links.previewSuspicious('https://evil.example/login', 'refund: https://www.paypal.com/refund', [], []), false);
-});
-
-test('previewSuspicious is false for a plain, honest anchor matching the preview\'s url', () => {
-  assert.strictEqual(Links.previewSuspicious('https://a.example/x', 'see https://a.example/x', [], []), false);
-});
-
-test('previewSuspicious is true when the preview\'s url matches an anchor cut short by a span boundary', () => {
-  // Same shape as Format.js's own "entity covering only a prefix"
-  // case: the card's url is exactly what a cut-short span rendered as
-  // its own visible text, so the card must ask too.
-  const prefix = 'https://paypal-login.ru';
-  const text = prefix + '.paypal.com/login';
-  const spans = [{ kind: 'link', start: 0, end: prefix.length, url: prefix }];
-  assert.strictEqual(Links.previewSuspicious(prefix, text, [], spans), true);
 });
 
 // sameTarget strips a trailing slash run in linear time, not quadratic.

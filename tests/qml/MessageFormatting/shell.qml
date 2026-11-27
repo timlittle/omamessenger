@@ -46,9 +46,9 @@ ShellRoot {
   property string capturedDisplayText: ""
 
   // previewCapturedSuspicious records the link preview card's own
-  // linkOpenRequested suspicious flag (see Links.previewSuspicious):
-  // the card's url is also an anchor in the message text, but one a
-  // span boundary already cut short, so the card must ask too.
+  // linkOpenRequested suspicious flag (see Links.previewTarget): the
+  // card's url is also an anchor in the message text, but one a span
+  // boundary already cut short, so the card must ask too.
   property var previewCapturedSuspicious: null
 
   // previewCutShortURL is the message's own cut-short anchor text,
