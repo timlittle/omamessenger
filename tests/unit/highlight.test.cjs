@@ -193,7 +193,7 @@ test('links agrees with the bubble when a formatting span starts at the exact ch
   // ("@evil.example/login") does immediately follow the link's own
   // end, even though it renders bold rather than seamlessly, so
   // Links.needsConfirmation always asks before opening it (see
-  // Format.continuesURLToken and docs/decisions.md).
+  // Format.continuesURLTokenLookup and docs/decisions.md).
   assert.deepEqual(Highlight.links(disguised), [{ url: 'https://bank.example', displayText: 'https://bank.example', suspicious: true }]);
 });
 

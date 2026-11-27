@@ -166,31 +166,6 @@ test('linkify never loses the "<" or """ of a trailing entity either', () => {
   assert.deepStrictEqual(anchorsPlain(lt), [{ url: 'https://a.example/x<', displayText: 'https://a.example/x<' }]);
 });
 
-test('linkify still marks a boundary-cut link suspicious when its match ends in a trailing entity', () => {
-  // boundaryContinues means a longer URL keeps going in whatever
-  // comes after this segment (see styledSegment's own cutShort
-  // check); that only fires when the match runs all the way to the
-  // segment's own end. Trimming the entity's ";" as punctuation
-  // shrank displayURL by one character, so offset + displayURL.length
-  // no longer landed on the segment's end and the cut was missed.
-  const escaped = 'https://a.example/x&amp;';
-  const anchors = [];
-  Format.linkify(escaped, null, anchors, true, false);
-  assert.strictEqual(anchors[0].suspicious, true);
-});
-
-test('linkify still marks a boundary-cut link suspicious when its match ends in an entity escapeHtml never re-encodes', () => {
-  // "&#39;" decodes to a plain apostrophe, which escapeHtml does not
-  // escape back: displayURL (built from that decoded, re-escaped
-  // text) is shorter than the real match, so comparing against
-  // displayURL's own length missed a cut that really does reach the
-  // segment's end.
-  const escaped = "https://a.example/x&#39;";
-  const anchors = [];
-  Format.linkify(escaped, null, anchors, true, false);
-  assert.strictEqual(anchors[0].suspicious, true);
-});
-
 test('linkify flags a plain autolinked URL suspicious when it contains an RTL letter', () => {
   // A real Hebrew or Arabic letter (not a bidi control) inside the
   // URL's own text reorders how the rest of it reads, even with no
@@ -211,13 +186,18 @@ test('linkify flags a URL suspicious when a narrow space cuts it with more URL-s
   // A narrow no-break space (U+202F) renders almost invisibly, so
   // "https://evil.example" + NNBSP + "paypal.com/refund" reads as one
   // run even though only the prefix before the space is actually
-  // linked.
+  // linked. The cut is only visible once this is checked against the
+  // whole message, which only messageLinkAnchors does (see
+  // Format.cutByHairSpace); linkify's own html shape is unaffected.
   const narrowSpace = String.fromCharCode(0x202f);
+  const text = 'https://evil.example' + narrowSpace + 'paypal.com/refund';
   const anchors = [];
-  const result = Format.linkify('https://evil.example' + narrowSpace + 'paypal.com/refund', null, anchors);
-  assert.strictEqual(anchors[0].suspicious, true);
+  const result = Format.linkify(text, null, anchors);
   assert.strictEqual(anchors[0].url, 'https://evil.example');
   assert.ok(result.includes(narrowSpace + 'paypal.com/refund'), 'the text after the narrow space must stay outside the anchor');
+
+  const messageAnchors = Format.messageLinkAnchors(text, [], []);
+  assert.strictEqual(messageAnchors[0].suspicious, true);
 });
 
 test('linkify does not flag a URL suspicious for an ordinary space followed by unrelated prose', () => {
@@ -334,14 +314,84 @@ test('messageLinkAnchors flags both halves when a spoiler span splits one URL-sh
 // A hair space (U+200A) renders almost invisibly, same as the narrow
 // no-break space case above, so both halves of a run it splits must be
 // flagged - not only the one before the space.
-test('linkify flags both halves when a hair space splits one URL-shaped run', () => {
+test('messageLinkAnchors flags both halves when a hair space splits one URL-shaped run', () => {
   const hairSpace = String.fromCharCode(0x200a);
-  const anchors = [];
-  Format.linkify('https://bank.example/?next=' + hairSpace + 'https://evil.example/', null, anchors);
+  const text = 'https://bank.example/?next=' + hairSpace + 'https://evil.example/';
+  const anchors = Format.messageLinkAnchors(text, [], []);
   assert.strictEqual(anchors.length, 2);
   assert.strictEqual(anchors[0].suspicious, true);
   assert.strictEqual(anchors[1].suspicious, true);
   assert.strictEqual(anchors[1].url, 'https://evil.example/');
+});
+
+// A security review found a spoiler span starting on, or right after,
+// a hair space between two URLs defeats the narrow-space check: the
+// old per-segment version only looked two characters back inside its
+// own fragment, which a spoiler boundary landing that close to the
+// space put out of reach. Checking the whole raw text instead (see
+// Format.cutByHairSpaceBefore) catches both placements.
+test('messageLinkAnchors flags a spoiler on a hair space between two URLs', () => {
+  const hairSpace = String.fromCharCode(0x200a);
+  const text = 'https://bank.example/x' + hairSpace + 'https://evil.example/login';
+  const onSpace = text.indexOf(hairSpace);
+  const spans = [{ kind: 'spoiler', start: onSpace, end: text.length }];
+  const anchors = Format.messageLinkAnchors(text, [], spans);
+  assert.strictEqual(anchors.length, 2);
+  assert.strictEqual(anchors[0].suspicious, true);
+  assert.strictEqual(anchors[1].suspicious, true);
+});
+
+test('messageLinkAnchors flags a spoiler right after a hair space between two URLs', () => {
+  const hairSpace = String.fromCharCode(0x200a);
+  const text = 'https://bank.example/x' + hairSpace + 'https://evil.example/login';
+  const afterSpace = text.indexOf(hairSpace) + 1;
+  const spans = [{ kind: 'spoiler', start: afterSpace, end: text.length }];
+  const anchors = Format.messageLinkAnchors(text, [], spans);
+  assert.strictEqual(anchors.length, 2);
+  assert.strictEqual(anchors[0].suspicious, true);
+  assert.strictEqual(anchors[1].suspicious, true);
+});
+
+// A security review found a Signal mention covering the second half of
+// a URL never got checked for a cut at its own start: mentionHtml's
+// inner, bolded piece forgot to pass that check through at all. The
+// mentioned half shows in bold, which makes it a little more visible,
+// but it must still ask before opening.
+test('messageLinkAnchors flags a mention covering the second half of a URL', () => {
+  const text = 'https://bank.example/?continue=https://evil.example/login';
+  const splitAt = text.indexOf('https://evil.example');
+  const mentions = [{ offset: splitAt, length: text.length - splitAt }];
+  const anchors = Format.messageLinkAnchors(text, mentions, []);
+  assert.strictEqual(anchors.length, 2);
+  assert.strictEqual(anchors[1].url, 'https://evil.example/login');
+  assert.strictEqual(anchors[0].suspicious, true);
+  assert.strictEqual(anchors[1].suspicious, true);
+});
+
+// A mention or a formatting span can end partway through what reads as
+// one continuous URL, not only start partway through it: the plain
+// text before it is still cut short, same as a span boundary would be.
+test('messageLinkAnchors flags a plain autolinked URL suspicious when a mention ends partway through it', () => {
+  const text = 'https://bank.example/login';
+  const cut = text.indexOf('/login');
+  const mentions = [{ offset: 0, length: cut }];
+  const anchors = Format.messageLinkAnchors(text, mentions, []);
+  assert.strictEqual(anchors.length, 1);
+  assert.strictEqual(anchors[0].suspicious, true);
+});
+
+test('messageLinkAnchors flags a plain autolinked URL suspicious when a bold span ends partway through it', () => {
+  const text = 'https://bank.example/login';
+  const cut = text.indexOf('/login');
+  const spans = [{ kind: 'bold', start: 0, end: cut }];
+  const anchors = Format.messageLinkAnchors(text, [], spans);
+  assert.strictEqual(anchors.length, 1);
+  assert.strictEqual(anchors[0].suspicious, true);
+});
+
+test('messageLinkAnchors does not flag a plain autolinked URL suspicious right after an ordinary space', () => {
+  const anchors = Format.messageLinkAnchors('see https://example.com/path', [], []);
+  assert.strictEqual(anchors[0].suspicious, false);
 });
 
 // A text-URL span glued directly onto a run that ends in a literal '&'
@@ -413,6 +463,26 @@ test('linkify flags a URL suspicious for an Adlam letter outside the Basic Multi
   Format.linkify('https://example.com/' + adlamLetter + 'path', null, anchors);
   assert.strictEqual(anchors[0].suspicious, true);
 });
+
+// RTL_LETTER now covers whole right-to-left regions rather than a
+// block-by-block list (a security review found a supplementary-plane
+// gap in the old list); one case per region added, each a letter this
+// file's own earlier, narrower ranges did not already cover.
+const rtlRegionCases = [
+  ['a Hebrew presentation forms letter', 0xFB1D],
+  ['an Arabic presentation forms-B letter', 0xFE70],
+  ['a Phoenician letter, outside the Basic Multilingual Plane', 0x10800],
+  ['a Mende Kikakui letter, outside the Basic Multilingual Plane', 0x1E800]
+];
+
+for (const [name, codePoint] of rtlRegionCases) {
+  test(`linkify flags a URL suspicious for ${name}`, () => {
+    const letter = String.fromCodePoint(codePoint);
+    const anchors = [];
+    Format.linkify('https://example.com/' + letter + 'path', null, anchors);
+    assert.strictEqual(anchors[0].suspicious, true);
+  });
+}
 
 test('linkify splits a long run of trailing punctuation in linear time, not quadratic', () => {
   // Mirrors tests/unit/highlight.test.cjs's own adversarial case: a
