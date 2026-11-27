@@ -85,6 +85,20 @@ test('annotate newer message in group shows sender when older is outgoing', () =
   assert.strictEqual(result[0].showSender, true);
 });
 
+test('annotate never groups two messages that both carry an empty sender id', () => {
+  // A connector bug could still send an empty sender id (see
+  // normalize.go on the Telegram side); two such messages must never
+  // read as the same author, or one sender's message could merge into
+  // another's bubble group and lose its own header.
+  const msgs = [
+    msg('m2', new Date(2026, 9, 6, 10, 0).getTime(), '', false),
+    msg('m1', new Date(2026, 9, 6, 9, 57).getTime(), '', false)
+  ];
+  const result = Timeline.annotate(msgs, true, nowMs);
+  assert.strictEqual(result[0].groupedWithOlder, false);
+  assert.strictEqual(result[0].showSender, true);
+});
+
 test('annotate messages grouped when same sender within 5 minutes', () => {
   const msgs = [
     msg('m2', new Date(2026, 9, 6, 10, 0).getTime(), 'alice', false),

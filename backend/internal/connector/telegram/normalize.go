@@ -192,12 +192,27 @@ func message(m *tg.Message, e entities, selfID int64) domain.Message {
 		sender = m.PeerID
 	}
 
-	if u, ok := sender.(*tg.PeerUser); ok {
-		out.SenderID = strconv.FormatInt(u.UserID, 10)
-		out.SenderName = userName(e.users[u.UserID])
-	}
-
+	out.SenderID, out.SenderName = messageSender(sender, e)
 	return out
+}
+
+// messageSender names who sent a message: a user by id and name, or,
+// when a supergroup message is posted under a channel's identity (a
+// member posting as their own channel, an anonymous admin, or the
+// linked channel's auto-forwards), that channel by its own stable id
+// and title, so it never collapses into an empty sender id that groups
+// it with whoever posted next (a security review found this let one
+// sender's message look like another's). Any other peer shape, which
+// Telegram does not currently send here, leaves both empty.
+func messageSender(sender tg.PeerClass, e entities) (id, name string) {
+	switch s := sender.(type) {
+	case *tg.PeerUser:
+		return strconv.FormatInt(s.UserID, 10), userName(e.users[s.UserID])
+	case *tg.PeerChannel:
+		return "channel:" + strconv.FormatInt(s.ChannelID, 10), channelName(e.channels[s.ChannelID])
+	default:
+		return "", ""
+	}
 }
 
 // messageTextAndMentions is message's own text and @-mentions, or the
@@ -320,6 +335,20 @@ func reactions(mr tg.MessageReactions) []domain.Reaction {
 // so this is reached only when nothing has taught the connector that
 // sender's name yet.
 const unknownUserName = "Telegram user"
+
+// unknownChannelName is channelName's fallback when the update carried
+// no entity for the channel the message was posted under.
+const unknownChannelName = "Telegram channel"
+
+// channelName names a channel sender by its title, or the generic
+// fallback when c is nil (an update we have no matching entity for).
+func channelName(c *tg.Channel) string {
+	if c == nil || c.Title == "" {
+		return unknownChannelName
+	}
+
+	return c.Title
+}
 
 // userName names a user the way Telegram's chat list does: the chat
 // with yourself is your saved messages, a fixed label; otherwise see

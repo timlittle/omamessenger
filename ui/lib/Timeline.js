@@ -75,7 +75,7 @@ function annotateForPair(msg, older, isGroup, nowMs) {
   return {
     showDay,
     dayLabel: showDay ? Format.dayLabel(msg.created, nowMs) : '',
-    showSender: isGroup && !msg.outgoing && (showDay || older.outgoing || older.senderId !== msg.senderId),
+    showSender: isGroup && !msg.outgoing && (showDay || older.outgoing || !sameAuthor(msg, older)),
     groupedWithOlder: !showDay && sameAuthor(msg, older) && msg.created - older.created < GROUP_WINDOW_MS
   };
 }
@@ -197,9 +197,12 @@ function sameDay(msA, msB) {
   return new Date(msA).toDateString() === new Date(msB).toDateString();
 }
 
-// sameAuthor reports whether two messages come from the same side and sender.
+// sameAuthor reports whether two messages come from the same side and
+// sender. An empty senderId (a connector bug; every sender should set
+// one) never counts as matching, even against itself, so such a
+// message is never merged into another's bubble group.
 function sameAuthor(a, b) {
-  return a.outgoing === b.outgoing && a.senderId === b.senderId;
+  return a.outgoing === b.outgoing && a.senderId !== '' && a.senderId === b.senderId;
 }
 
 // insertIndex is where message belongs in a newest-first list: before the

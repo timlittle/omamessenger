@@ -111,6 +111,21 @@ func TestMessage_FromIncomingOutgoingAndMedia(t *testing.T) {
 			&tg.Message{ID: 13, Date: 3, Media: &tg.MessageMediaPhoto{}, PeerID: &tg.PeerUser{UserID: 42}},
 			domain.Message{RemoteID: "13", SenderID: "42", SenderName: "Nadia Rahman", Text: "[Photo]", Status: domain.StatusReceived, Created: 3000},
 		},
+		{
+			// A supergroup message posted under a channel's own identity
+			// (a member posting as their channel, an anonymous admin, or
+			// a linked channel's auto-forward) must keep a stable,
+			// non-empty sender id: an empty one would group it with
+			// whoever posts next (see Timeline.sameAuthor).
+			"posted under a channel's own identity",
+			&tg.Message{ID: 14, Date: 4, Message: "we moved", PeerID: &tg.PeerChannel{ChannelID: 5}, FromID: &tg.PeerChannel{ChannelID: 5}},
+			domain.Message{RemoteID: "14", SenderID: "channel:5", SenderName: "Omarchy Users", Text: "we moved", Status: domain.StatusReceived, Created: 4000},
+		},
+		{
+			"posted under a channel with no matching entity",
+			&tg.Message{ID: 15, Date: 5, Message: "hi", PeerID: &tg.PeerChannel{ChannelID: 5}, FromID: &tg.PeerChannel{ChannelID: 999}},
+			domain.Message{RemoteID: "15", SenderID: "channel:999", SenderName: unknownChannelName, Text: "hi", Status: domain.StatusReceived, Created: 5000},
+		},
 	}
 
 	for _, tt := range tests {
