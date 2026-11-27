@@ -600,3 +600,35 @@ test('linkDestinationSummary ignores a tg: parameter Telegram does not use to pi
   const summary = Links.linkDestinationSummary('tg://resolve?unrelated=' + 'z'.repeat(500));
   assert.deepEqual(summary, { label: 'Opens', value: 'resolve' });
 });
+
+// A padded value hides whichever end a start-truncated ellipsis drops,
+// so linkDestinationSummary must keep both the head and the tail of a
+// long value, joined by one ellipsis, not just its start.
+
+test('linkDestinationSummary keeps the tail of a padded tg: url= value, not just its start', () => {
+  // A long padded host before the real one would read as the padded host
+  // if only the start of the value survived truncation.
+  const padding = 'a'.repeat(200);
+  const summary = Links.linkDestinationSummary('tg://msg_url?url=https://paypal.com-' + padding + '.evil.example');
+  assert.strictEqual(summary.label, 'Opens');
+  assert.ok(summary.value.includes('https://paypal.com-'), 'lost the start of the value: ' + summary.value);
+  assert.ok(summary.value.includes('.evil.example'), 'lost the end of the value, where the real host sits: ' + summary.value);
+  assert.ok(!summary.value.includes(padding), 'kept the whole padded value instead of truncating it');
+});
+
+test('linkDestinationSummary keeps the tail of a padded tg: domain= value, not just its start', () => {
+  const padding = 'x'.repeat(200);
+  const summary = Links.linkDestinationSummary('tg://resolve?domain=' + padding + 'real_bot');
+  assert.strictEqual(summary.label, 'Opens');
+  assert.ok(summary.value.includes('real_bot'), 'lost the end of the value, the real bot name: ' + summary.value);
+  assert.ok(summary.value.includes('xxxx'), 'lost the start of the value entirely: ' + summary.value);
+});
+
+test('linkDestinationSummary keeps the tail of the last parameter even once the whole line is capped', () => {
+  // Many short, distinct real parameters push the join near the 220-character
+  // line cap, so the final truncation (not just the per-value one) must also
+  // keep the tail, not silently drop it off the end.
+  const padding = 'y'.repeat(260);
+  const summary = Links.linkDestinationSummary('mailto:?to=' + padding + 'attacker@example.com');
+  assert.ok(summary.value.includes('attacker@example.com'), 'the line cap dropped the tail instead of keeping it: ' + summary.value);
+});

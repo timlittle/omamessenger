@@ -208,15 +208,18 @@ var TG_DESTINATION_PARAMS = [
   'voicechat', 'livestream', 'text'
 ];
 
-// truncateValue shortens value to at most max characters, marking the
-// cut with an ellipsis, so one attacker-controlled field can never
-// grow the summary line without bound.
+// truncateValue shortens value to at most max characters, keeping its
+// head and tail joined by one ellipsis rather than just its start: a
+// padded value (a fake host before the real "@", or junk before a
+// real bot name) hides whichever end an end-only cut would drop.
 function truncateValue(value, max) {
   if (value.length <= max) {
     return value;
   }
 
-  return value.slice(0, max) + '…';
+  const headLen = Math.ceil((max - 1) / 2);
+  const tailLen = Math.floor((max - 1) / 2);
+  return value.slice(0, headLen) + '…' + value.slice(value.length - tailLen);
 }
 
 // decodePercent returns text percent-decoded, or text unchanged if it
