@@ -392,3 +392,35 @@ func TestSetDisappearingTimer_SetsOrReportsNoChange(t *testing.T) {
 		t.Errorf("SetDisappearingTimer(missing) = %v, want ErrNotFound", err)
 	}
 }
+
+// TestConversation_TreatsAnOutOfRangeStoredDisappearingTimerAsZero
+// confirms a value already sitting in disappearing_timer outside
+// domain.ValidDisappearingTimer's range - as a pre-upgrade build could
+// store, with no check at all - reads back as 0 rather than that
+// value, since every other write path validates it and a row can only
+// hold one by having slipped in before that existed.
+func TestConversation_TreatsAnOutOfRangeStoredDisappearingTimerAsZero(t *testing.T) {
+	t.Parallel()
+
+	s := openStore(t)
+	ctx := t.Context()
+	addAccount(t, s, "wa")
+
+	conv, _, err := s.EnsureConversation(ctx, domain.Conversation{AccountID: "wa", RemoteID: "r", Title: "Chat"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// SetDisappearingTimer itself applies no range check: that only
+	// ever happened at app.Ingest, the one caller a connector report
+	// reaches it through, which is exactly how a pre-upgrade build let
+	// an out-of-range value in.
+	if _, err := s.SetDisappearingTimer(ctx, conv.ID, domain.MaxDisappearingTimerSeconds+1); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.Conversation(ctx, conv.ID)
+	if err != nil || got.DisappearingTimer != 0 {
+		t.Fatalf("Conversation with an out-of-range stored timer = %+v, %v; want 0", got, err)
+	}
+}

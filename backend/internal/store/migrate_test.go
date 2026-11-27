@@ -80,17 +80,18 @@ func TestMigrate_ReclassifiesAStoredGIFDocumentAsAnimatedVideo(t *testing.T) {
 	t.Parallel()
 
 	db := openRaw(t, filepath.Join(t.TempDir(), "gif.db"))
-	// The GIF migration is sixteenth-from-last, before the audio
+	// The GIF migration is seventeenth-from-last, before the audio
 	// migration, the pin_order column, the scheduled_messages table,
 	// the notification_sound column, the window-open column, the
 	// pin_order backfill, the before-archive pin columns, the legacy
 	// thumbnail repair, the reply sender id backfill, the sender/title
 	// verified columns, the conversation phone column, the
 	// verified-by-default reset, the contact verified and phone columns,
-	// the preview-sender-verified column and the disappearing timer
-	// column, all appended after it; stop short of all sixteen so
-	// inserting the pre-fix rows below still finds them unreclassified.
-	if err := migrate(t.Context(), db, migrations[:len(migrations)-17]); err != nil {
+	// the preview-sender-verified column, the disappearing timer column
+	// and the forged group timer reset, all appended after it; stop
+	// short of all seventeen so inserting the pre-fix rows below still
+	// finds them unreclassified.
+	if err := migrate(t.Context(), db, migrations[:len(migrations)-18]); err != nil {
 		t.Fatal(err)
 	}
 
@@ -123,7 +124,7 @@ func TestMigrate_ReclassifiesAStoredGIFDocumentAsAnimatedVideo(t *testing.T) {
 	// database through migrate's own version gate, but the UPDATE
 	// itself is idempotent too, since its WHERE clause no longer
 	// matches a row it already turned into a video.
-	if _, err := db.ExecContext(t.Context(), migrations[len(migrations)-17].sql); err != nil {
+	if _, err := db.ExecContext(t.Context(), migrations[len(migrations)-18].sql); err != nil {
 		t.Fatal(err)
 	}
 
@@ -146,16 +147,16 @@ func TestMigrate_ReclassifiesAStoredWhatsAppAudioFileAsAudio(t *testing.T) {
 	t.Parallel()
 
 	db := openRaw(t, filepath.Join(t.TempDir(), "audio.db"))
-	// The audio migration is fifteenth-from-last, before the pin_order
+	// The audio migration is sixteenth-from-last, before the pin_order
 	// column, the scheduled_messages table, the notification_sound
 	// column, the window-open column, the pin_order backfill, the
 	// before-archive pin columns, the legacy thumbnail repair, the
 	// reply sender id backfill, the sender/title verified columns, the
 	// conversation phone column, the verified-by-default reset, the
 	// contact verified and phone columns, the preview-sender-verified
-	// column and the disappearing timer column, all appended after it;
-	// stop short of all fifteen.
-	if err := migrate(t.Context(), db, migrations[:len(migrations)-16]); err != nil {
+	// column, the disappearing timer column and the forged group timer
+	// reset, all appended after it; stop short of all sixteen.
+	if err := migrate(t.Context(), db, migrations[:len(migrations)-17]); err != nil {
 		t.Fatal(err)
 	}
 
@@ -188,7 +189,7 @@ func TestMigrate_ReclassifiesAStoredWhatsAppAudioFileAsAudio(t *testing.T) {
 	// database through migrate's own version gate, but the UPDATE
 	// itself is idempotent too, since its WHERE clause no longer
 	// matches a row it already turned into audio.
-	if _, err := db.ExecContext(t.Context(), migrations[len(migrations)-16].sql); err != nil {
+	if _, err := db.ExecContext(t.Context(), migrations[len(migrations)-17].sql); err != nil {
 		t.Fatal(err)
 	}
 
@@ -210,16 +211,16 @@ func TestMigrate_BackfillsDistinctPinOrderForConversationsPinnedBeforeOrdering(t
 	t.Parallel()
 
 	db := openRaw(t, filepath.Join(t.TempDir(), "pin-backfill.db"))
-	// Stop ten short of the full set: the backfill is
-	// tenth-from-last, appended after pin_order's own column, scheduled
+	// Stop eleven short of the full set: the backfill is
+	// eleventh-from-last, appended after pin_order's own column, scheduled
 	// messages, the notification sound column and the window-open
 	// column, and ahead of the before-archive pin columns, the legacy
 	// thumbnail repair, the reply sender id backfill, the sender/title
 	// verified columns, the conversation phone column, the
 	// verified-by-default reset, the contact verified and phone columns,
-	// the preview-sender-verified column and the disappearing timer
-	// column, all appended after it.
-	if err := migrate(t.Context(), db, migrations[:len(migrations)-11]); err != nil {
+	// the preview-sender-verified column, the disappearing timer column
+	// and the forged group timer reset, all appended after it.
+	if err := migrate(t.Context(), db, migrations[:len(migrations)-12]); err != nil {
 		t.Fatal(err)
 	}
 
@@ -250,7 +251,7 @@ func TestMigrate_BackfillsDistinctPinOrderForConversationsPinnedBeforeOrdering(t
 	// order: it is idempotent, like the GIF and audio reclassifications
 	// above, since recomputing the same recency ranking over rows whose
 	// relative order has not changed yields the same ranks.
-	if _, err := db.ExecContext(t.Context(), migrations[len(migrations)-11].sql); err != nil {
+	if _, err := db.ExecContext(t.Context(), migrations[len(migrations)-12].sql); err != nil {
 		t.Fatal(err)
 	}
 
@@ -275,13 +276,13 @@ func TestMigrate_SanitizesLegacyThumbnails(t *testing.T) {
 	t.Parallel()
 
 	db := openRaw(t, filepath.Join(t.TempDir(), "legacy-thumbs.db"))
-	// The thumbnail repair is eighth-from-last, appended after the
+	// The thumbnail repair is ninth-from-last, appended after the
 	// pin_order backfill above and before the reply sender id backfill,
 	// the sender/title verified columns, the conversation phone column,
 	// the verified-by-default reset, the contact verified and phone
-	// columns, the preview-sender-verified column and the disappearing
-	// timer column below.
-	if err := migrate(t.Context(), db, migrations[:len(migrations)-9]); err != nil {
+	// columns, the preview-sender-verified column, the disappearing
+	// timer column and the forged group timer reset below.
+	if err := migrate(t.Context(), db, migrations[:len(migrations)-10]); err != nil {
 		t.Fatal(err)
 	}
 
@@ -359,12 +360,13 @@ func TestMigrate_BackfillsReplySenderID(t *testing.T) {
 	t.Parallel()
 
 	db := openRaw(t, filepath.Join(t.TempDir(), "legacy-replies.db"))
-	// The reply sender id backfill is seventh-from-last, appended after
+	// The reply sender id backfill is eighth-from-last, appended after
 	// the thumbnail repair above and before the sender/title verified
 	// columns, the conversation phone column, the verified-by-default
 	// reset, the contact verified and phone columns, the
-	// preview-sender-verified column and the disappearing timer column.
-	if err := migrate(t.Context(), db, migrations[:len(migrations)-8]); err != nil {
+	// preview-sender-verified column, the disappearing timer column and
+	// the forged group timer reset.
+	if err := migrate(t.Context(), db, migrations[:len(migrations)-9]); err != nil {
 		t.Fatal(err)
 	}
 
@@ -548,13 +550,22 @@ func requireDecodesTo(t *testing.T, thumb string, width, height int) {
 	}
 }
 
-// insertRawAccount inserts a minimal account row, bypassing the store's
-// own API, which this package's migration tests run before a full
-// migration they are testing has even applied.
+// insertRawAccount inserts a minimal account row on the whatsapp
+// service, bypassing the store's own API, which this package's
+// migration tests run before a full migration they are testing has
+// even applied.
 func insertRawAccount(t *testing.T, db *sql.DB, id string) {
 	t.Helper()
 
-	if _, err := db.ExecContext(t.Context(), `INSERT INTO accounts(id,service,name) VALUES(?,'whatsapp',?)`, id, id); err != nil {
+	insertRawAccountService(t, db, id, "whatsapp")
+}
+
+// insertRawAccountService inserts a minimal account row on the given
+// service, bypassing the store's own API.
+func insertRawAccountService(t *testing.T, db *sql.DB, id, service string) {
+	t.Helper()
+
+	if _, err := db.ExecContext(t.Context(), `INSERT INTO accounts(id,service,name) VALUES(?,?,?)`, id, service, id); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -565,18 +576,28 @@ func insertRawAccount(t *testing.T, db *sql.DB, id string) {
 // column default, so there is no field for it here at all.
 type rawConversation struct {
 	id, accountID string
+	kind          string
 	pinned        bool
 	lastActivity  int
 }
 
-// insertRawConversation inserts a minimal conversation row from c.
+// insertRawConversation inserts a minimal conversation row from c. An
+// empty kind defaults to "direct", matching the older callers written
+// before kind mattered to this file's tests. It never touches
+// disappearing_timer, since some tests run before that column exists;
+// setRawDisappearingTimer sets it afterwards, once it does.
 func insertRawConversation(t *testing.T, db *sql.DB, c rawConversation) {
 	t.Helper()
 
+	kind := c.kind
+	if kind == "" {
+		kind = "direct"
+	}
+
 	_, err := db.ExecContext(t.Context(),
 		`INSERT INTO conversations(id,account_id,remote_id,kind,title,pinned,pin_order,last_activity)
-			VALUES(?,?,?,'direct',?,?,0,?)`,
-		c.id, c.accountID, c.id, c.id, c.pinned, c.lastActivity)
+			VALUES(?,?,?,?,?,?,0,?)`,
+		c.id, c.accountID, c.id, kind, c.id, c.pinned, c.lastActivity)
 	if err != nil {
 		t.Fatal(err)
 	}

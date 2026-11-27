@@ -222,6 +222,14 @@ var migrations = []migrationStep{
 	// separately from the general conversation sync so a connector that
 	// does not know the current setting never resets one already stored.
 	{sql: `ALTER TABLE conversations ADD COLUMN disappearing_timer INTEGER NOT NULL DEFAULT 0;`},
+	// Before app.Ingest.DisappearingTimer validated an incoming report
+	// (see domain.ValidDisappearingTimer), a WhatsApp or Signal group's
+	// disappearing_timer could already hold a value forged by a
+	// non-admin member. Telegram group members have no such forgery
+	// path, so only WhatsApp and Signal groups are reset here.
+	{sql: `UPDATE conversations SET disappearing_timer = 0
+		WHERE kind = 'group'
+			AND account_id IN (SELECT id FROM accounts WHERE service IN ('whatsapp', 'signal'));`},
 }
 
 // ErrSchemaTooNew reports a database written by a newer helper. Opening it

@@ -431,5 +431,12 @@ func scanConversationWith(row scanner, extra ...any) (domain.Conversation, error
 	c.PreviewSender = domain.CapDisplayName(c.PreviewSender)
 	c.Preview = domain.CapPreview(c.Preview)
 
+	// A row written before every path into this column validated it
+	// (see docs/decisions.md) can still hold an out-of-range value;
+	// treat it as unset rather than trust it.
+	if !domain.ValidDisappearingTimer(c.DisappearingTimer) {
+		c.DisappearingTimer = 0
+	}
+
 	return c, nil
 }
