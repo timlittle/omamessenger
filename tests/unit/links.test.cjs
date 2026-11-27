@@ -83,8 +83,20 @@ test('needsConfirmation is false when the visible text already is the url', () =
   assert.strictEqual(Links.needsConfirmation('https://example.com/page', 'https://example.com/page'), false);
 });
 
-test('needsConfirmation ignores a scheme difference between http and https', () => {
-  assert.strictEqual(Links.needsConfirmation('http://example.com/page', 'https://example.com/page'), false);
+test('needsConfirmation asks when the label says https but the address is plain http', () => {
+  assert.strictEqual(Links.needsConfirmation('https://example.com/page', 'http://example.com/page'), true);
+});
+
+test('needsConfirmation asks when the label says http but the address is https', () => {
+  assert.strictEqual(Links.needsConfirmation('http://example.com/page', 'https://example.com/page'), true);
+});
+
+test('needsConfirmation ignores a missing scheme on the label even when the address is http', () => {
+  assert.strictEqual(Links.needsConfirmation('example.com/page', 'http://example.com/page'), false);
+});
+
+test('needsConfirmation stays false when both label and address explicitly say https', () => {
+  assert.strictEqual(Links.needsConfirmation('https://example.com/page', 'https://example.com/page'), false);
 });
 
 test('needsConfirmation ignores a leading "www." on either side', () => {

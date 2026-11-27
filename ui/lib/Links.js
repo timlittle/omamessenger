@@ -76,6 +76,26 @@ function sameTarget(displayText, url) {
   return normalizeTarget(displayText) === normalizeTarget(url);
 }
 
+// explicitScheme returns the lowercase http/https scheme text starts
+// with, or '' when it has none - unlike targetParts, which folds http,
+// https and no scheme into one "web" bucket for the host/path compare.
+function explicitScheme(text) {
+  const match = /^(https?):\/\//i.exec((text || '').trim());
+  return match ? match[1].toLowerCase() : '';
+}
+
+// schemeDowngrade reports whether displayText and url both name an
+// explicit http(s) scheme and those schemes differ: a label that says
+// "https://" but really opens "http://" reads as encrypted while
+// opening in the clear, where anyone on the network path can serve
+// their own page under that same host name. A label with no scheme
+// still matches either, as sameTarget already allows.
+function schemeDowngrade(displayText, url) {
+  const shown = explicitScheme(displayText);
+  const real = explicitScheme(url);
+  return shown !== '' && real !== '' && shown !== real;
+}
+
 // isQueryMailto reports whether url is a mailto: link carrying a query
 // string, which can silently prefill a recipient, subject or body.
 function isQueryMailto(url) {
@@ -112,10 +132,12 @@ function hasNonASCIIHost(url) {
 // isQueryMailto), a suspicious anchor flagged by Format.js (a bidi
 // character, or a span cut short of a full URL), a host with a
 // non-ASCII character (see hasNonASCIIHost), a userinfo part that
-// hides the real host (see hasUserinfo), or a textual mismatch (see
-// sameTarget).
+// hides the real host (see hasUserinfo), a label whose own explicit
+// scheme differs from the address's (see schemeDowngrade), or a
+// textual mismatch (see sameTarget).
 function needsConfirmation(displayText, url, suspicious = false) {
-  return suspicious || isQueryMailto(url) || hasNonASCIIHost(url) || hasUserinfo(url) || !sameTarget(displayText, url);
+  return suspicious || isQueryMailto(url) || hasNonASCIIHost(url) || hasUserinfo(url) ||
+    schemeDowngrade(displayText, url) || !sameTarget(displayText, url);
 }
 
 // resolveClickedLink turns href, from Qt's onLinkActivated, into
