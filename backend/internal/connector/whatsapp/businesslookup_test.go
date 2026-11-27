@@ -212,10 +212,23 @@ func TestLookupBusinessNames_NeverBlocksTheCaller(t *testing.T) {
 
 // TestHandleMessage_LooksUpANewUnnamedDirectChatsVerifiedName checks the
 // live path asks about a new unnamed direct chat exactly once, however
-// many messages it gets.
+// many messages it gets. The lookup's retitle runs on its own goroutine
+// (see flushBusinessLookups), tracked by synctest.Wait only through
+// sync primitives it recognises - never through a disk file's own
+// locking - so this test needs the in-memory media store, not
+// handlerMediaFixture's on-disk one, or the retitle can still be
+// mid-flight when Wait returns and the assertion below reads a stale
+// title.
 func TestHandleMessage_LooksUpANewUnnamedDirectChatsVerifiedName(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		c, dev, sink, media := handlerMediaFixture(t)
+		c := New(domain.Account{ID: "wa"}, t.TempDir())
+		dev := newFakeDevice()
+		media, err := newInMemoryMediaStore(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = media.close() })
+		sink := &connectortest.Sink{}
 		dev.businessNames = map[string]string{"15551234567@s.whatsapp.net": "Acme Shop"}
 
 		info := liveInfo()
