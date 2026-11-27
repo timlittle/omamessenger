@@ -41,7 +41,7 @@ func TestRewriteMentions_StripsBidiAndControlCharactersFromTheResolvedName(t *te
 
 	alice := types.NewJID("15550001111", types.DefaultUserServer)
 	dev := newFakeDevice()
-	dev.contactNames = map[string]string{alice.String(): "Ali‮ce\n"}
+	dev.contactNames = map[string]string{alice.String(): "Ali\u202Ece\n"}
 
 	text, mentions, _ := rewriteMentions(t.Context(), dev, "hi @15550001111 how are you", []string{alice.String()})
 
