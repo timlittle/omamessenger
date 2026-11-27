@@ -278,7 +278,8 @@ function linkify(escaped, color, anchors = [], hiddenCharAnywhere = false, cutCo
       // boundaryContinues verdict (did the run keep going past that
       // point, in the whole message) apply; offset === 0 is the same
       // gate for the match's own start.
-      const cutAfter = (boundaryContinues && matchEnd === escaped.length) || cutByHairSpace(fullText, rawEnd, continuesLookup);
+      const cutAfter = (boundaryContinues && matchEnd === escaped.length) ||
+        cutByHairSpace(fullText, rawEnd, continuesLookup) || cutByHairSpace(fullText, consumedRaw, continuesLookup);
       const cutBefore = (cutAtStart && offset === 0) || cutByHairSpaceBefore(fullText, rawStart);
       suspicious = suspicious || cutAfter || cutBefore;
     }

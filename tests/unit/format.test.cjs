@@ -233,6 +233,23 @@ test('linkify flags a URL suspicious when a narrow space cuts it with more URL-s
   assert.strictEqual(messageAnchors[0].suspicious, true);
 });
 
+// The narrow space can sit right after the address's own trailing
+// punctuation, which linkify strips from the link and leaves outside
+// it (see splitTrailingPunctuation): the cut must still be caught at
+// the match's real end, after that punctuation, not only at the
+// address's own end.
+test('linkify flags a URL suspicious when a narrow space cuts it right after its trailing punctuation', () => {
+  const narrowSpace = String.fromCharCode(0x202f);
+  const text = 'https://evil.example.' + narrowSpace + 'paypal.com/refund';
+  const anchors = [];
+  const result = Format.linkify(text, null, anchors);
+  assert.strictEqual(anchors[0].url, 'https://evil.example');
+  assert.ok(result.includes(narrowSpace + 'paypal.com/refund'), 'the text after the narrow space must stay outside the anchor');
+
+  const messageAnchors = Format.messageLinkAnchors(text, [], []);
+  assert.strictEqual(messageAnchors[0].suspicious, true);
+});
+
 test('linkify does not flag a URL suspicious for an ordinary space followed by unrelated prose', () => {
   const anchors = [];
   Format.linkify('https://example.com/path and then some words', null, anchors);
@@ -1089,6 +1106,17 @@ test('messageHtml linkifies a URL inside a table cell', () => {
 test('messageHtml flags a link cut short by a narrow space inside a table cell', () => {
   const narrowSpace = String.fromCharCode(0x202f);
   const text = '| Link |\n| --- |\n| https://evil.example' + narrowSpace + 'paypal.com/refund |';
+  const anchors = Format.messageLinkAnchors(text, [], []);
+  assert.strictEqual(anchors.length, 1);
+  assert.strictEqual(anchors[0].url, 'https://evil.example');
+  assert.strictEqual(anchors[0].suspicious, true);
+});
+
+// Same mistake, same fix, inside a table cell: the narrow space can
+// sit right after the address's own trailing punctuation.
+test('messageHtml flags a link cut short by a narrow space right after its trailing punctuation inside a table cell', () => {
+  const narrowSpace = String.fromCharCode(0x202f);
+  const text = '| Link |\n| --- |\n| https://evil.example.' + narrowSpace + 'paypal.com/refund |';
   const anchors = Format.messageLinkAnchors(text, [], []);
   assert.strictEqual(anchors.length, 1);
   assert.strictEqual(anchors[0].url, 'https://evil.example');
