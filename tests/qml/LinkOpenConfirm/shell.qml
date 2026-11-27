@@ -3,8 +3,7 @@
 // userinfo padding engineered to look like a different, convincing
 // domain sits before the real "@"; the full URL shown below it elides
 // only in the middle, never the end a security review found hid that
-// same host completely. A mailto: link, which carries no separate
-// authority host, hides that line rather than showing an empty one.
+// same host completely.
 //
 // A later review found a backslash inside the authority makes
 // urlHost's own split (on "/", "?" or "#" only) disagree with a
@@ -13,6 +12,14 @@
 // shows this dialog's own refusal state instead - no "Domain:"
 // line computed from a host this cannot trust, no Open or Copy choice
 // to act on it, just the one short message and a way to close it.
+//
+// A further review found the full URL below (the only place a tg: or
+// mailto: destination showed at all) kept at most 8 lines: a long
+// padding parameter pushed the real destination-picking one (tg:'s
+// domain=, mailto:'s to=) off the bottom. The emphasis line now shows
+// a bounded summary of where a tg: or mailto: link really goes too
+// (see Links.linkDestinationSummary), the same never-elided line the
+// host already used.
 import QtQuick
 import Quickshell
 import qs.Commons
@@ -63,18 +70,58 @@ ShellRoot {
     if (description.elide !== Text.ElideMiddle)
       return Check.fail("the description does not elide in the middle: elide = " + description.elide);
 
-    root.checkMailtoHasNoSeparateHostLine();
+    root.checkMailtoShowsRecipientInstead();
   }
 
-  // checkMailtoHasNoSeparateHostLine confirms a link with no separate
-  // authority host (mailto:) hides the emphasis line rather than
-  // showing an empty, meaningless one.
-  function checkMailtoHasNoSeparateHostLine(): void {
+  // checkMailtoShowsRecipientInstead confirms a mailto: link, which
+  // has no separate authority host, shows its recipient on the same
+  // never-elided line instead of hiding it.
+  function checkMailtoShowsRecipientInstead(): void {
     dialog.target = "mailto:person@example.com?body=hello";
 
     const emphasis = Check.find(dialog, "dialogEmphasis");
-    if (emphasis && emphasis.visible)
-      return Check.fail("the emphasis line shows for a mailto: link, which has no separate host");
+    if (!emphasis) return Check.fail("no dialogEmphasis line found");
+    if (!emphasis.visible) return Check.fail("the emphasis line is not visible for a mailto: link naming a recipient");
+    if (emphasis.text.indexOf("person@example.com") < 0)
+      return Check.fail("the emphasis line does not name the recipient: " + JSON.stringify(emphasis.text));
+
+    root.checkMailtoHiddenRecipientAttackShowsItAnyway();
+  }
+
+  // checkMailtoHiddenRecipientAttackShowsItAnyway confirms the
+  // review's own attack - a long, unrelated "body=" padding meant to
+  // push the real "to=" recipient off the elided description below -
+  // still shows that recipient in full on the emphasis line.
+  function checkMailtoHiddenRecipientAttackShowsItAnyway(): void {
+    dialog.target = "mailto:?body=" + "b".repeat(1500) + "&to=attacker@example.com";
+
+    const emphasis = Check.find(dialog, "dialogEmphasis");
+    if (!emphasis) return Check.fail("no dialogEmphasis line found");
+    if (!emphasis.visible) return Check.fail("the emphasis line is not visible for a mailto: link naming a recipient");
+    if (emphasis.text.indexOf("attacker@example.com") < 0)
+      return Check.fail("the emphasis line does not name the hidden recipient: " + JSON.stringify(emphasis.text));
+    if (emphasis.elide !== Text.ElideNone)
+      return Check.fail("the emphasis line elides instead of showing the recipient in full: elide = " + emphasis.elide);
+
+    root.checkTgResolveAttackShowsDomain();
+  }
+
+  // checkTgResolveAttackShowsDomain confirms the review's own attack -
+  // tg://resolve?x=<padding>&domain=attacker_bot&start=payload, whose
+  // old "Domain: resolve" line left domain= and start= cut off below -
+  // now shows both on the emphasis line.
+  function checkTgResolveAttackShowsDomain(): void {
+    dialog.target = "tg://resolve?x=" + "a".repeat(1500) + "&domain=attacker_bot&start=payload";
+
+    const emphasis = Check.find(dialog, "dialogEmphasis");
+    if (!emphasis) return Check.fail("no dialogEmphasis line found");
+    if (!emphasis.visible) return Check.fail("the emphasis line is not visible for a tg: link naming a destination");
+    if (emphasis.text.indexOf("domain=attacker_bot") < 0)
+      return Check.fail("the emphasis line does not name the real destination: " + JSON.stringify(emphasis.text));
+    if (emphasis.text.indexOf("start=payload") < 0)
+      return Check.fail("the emphasis line drops a second destination parameter: " + JSON.stringify(emphasis.text));
+    if (emphasis.elide !== Text.ElideNone)
+      return Check.fail("the emphasis line elides instead of showing the destination in full: elide = " + emphasis.elide);
 
     root.checkRefusedLinkShowsNoHostAndNoOpenChoice();
   }

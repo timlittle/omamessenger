@@ -518,3 +518,85 @@ test('hostForDisplay spells out a lookalike host\'s non-ASCII characters as thei
   assert.strictEqual(Links.hostForDisplay(lookalike), 'p\\u{430}ypal.com');
   assert.strictEqual(Links.hostForDisplay('paypal.com'), 'paypal.com');
 });
+
+// linkDestinationSummary backs the dialog line that is never elided
+// (see LinkOpenConfirm.qml): it must always stay short even when the
+// URL itself is sender-controlled and arbitrarily long.
+
+test('linkDestinationSummary shows the host for a normal http(s) link', () => {
+  assert.deepEqual(Links.linkDestinationSummary('https://example.com/a/b?c=d'), { label: 'Domain', value: 'example.com' });
+  assert.deepEqual(Links.linkDestinationSummary('http://example.com'), { label: 'Domain', value: 'example.com' });
+});
+
+test('linkDestinationSummary returns null for an http(s) link with no authority host', () => {
+  assert.strictEqual(Links.linkDestinationSummary('https:example.com'), null);
+});
+
+test('linkDestinationSummary shows a tg: link\'s path and destination-picking parameters, the review\'s own resolve attack', () => {
+  // The review's attack: tg://resolve?x=<1500 a's>&domain=attacker_bot&start=payload.
+  // The old "Domain: resolve" line left domain= cut off by the description's 8-line elide.
+  const padding = 'a'.repeat(1500);
+  const summary = Links.linkDestinationSummary('tg://resolve?x=' + padding + '&domain=attacker_bot&start=payload');
+  assert.strictEqual(summary.label, 'Opens');
+  assert.ok(summary.value.includes('resolve'), 'value does not name the path: ' + summary.value);
+  assert.ok(summary.value.includes('domain=attacker_bot'), 'value drops domain=: ' + summary.value);
+  assert.ok(summary.value.includes('start=payload'), 'value drops start=: ' + summary.value);
+  assert.ok(!summary.value.includes(padding), 'value still carries the unrelated padding');
+  assert.ok(summary.value.length < 300, 'value is not bounded: ' + summary.value.length);
+});
+
+test('linkDestinationSummary shows a mailto: link\'s recipients, the review\'s own hidden-to attack', () => {
+  // The review's attack: mailto:?body=<pad>&to=attacker@example.com, which hid
+  // the recipient entirely behind the description's elide.
+  const padding = 'b'.repeat(1500);
+  const summary = Links.linkDestinationSummary('mailto:?body=' + padding + '&to=attacker@example.com');
+  assert.deepEqual(summary, { label: 'To', value: 'attacker@example.com' });
+});
+
+test('linkDestinationSummary shows a mailto: link\'s own path address plus any to/cc/bcc', () => {
+  assert.deepEqual(Links.linkDestinationSummary('mailto:person@example.com'), { label: 'To', value: 'person@example.com' });
+  assert.deepEqual(
+    Links.linkDestinationSummary('mailto:person@example.com?cc=other@example.com&bcc=third@example.com&subject=hi'),
+    { label: 'To', value: 'person@example.com, other@example.com, third@example.com' }
+  );
+});
+
+test('linkDestinationSummary returns null for a mailto: link with no recipient at all', () => {
+  assert.strictEqual(Links.linkDestinationSummary('mailto:?subject=hi'), null);
+});
+
+test('linkDestinationSummary shows a tg: link with no parameters at all', () => {
+  assert.deepEqual(Links.linkDestinationSummary('tg://resolve'), { label: 'Opens', value: 'resolve' });
+});
+
+test('linkDestinationSummary truncates a single destination parameter\'s value instead of dropping the whole line', () => {
+  const summary = Links.linkDestinationSummary('tg://resolve?domain=' + 'c'.repeat(500));
+  assert.strictEqual(summary.label, 'Opens');
+  assert.ok(summary.value.startsWith('resolve, domain=ccccc'));
+  assert.ok(summary.value.length < 200, 'truncated value is still unbounded: ' + summary.value.length);
+});
+
+test('linkDestinationSummary stays bounded even with many repeated or duplicated destination parameters', () => {
+  const many = Array.from({ length: 50 }, (_, i) => 'domain=bot' + i).join('&');
+  const summary = Links.linkDestinationSummary('tg://resolve?' + many);
+  assert.strictEqual(summary.label, 'Opens');
+  assert.ok(summary.value.length < 300, 'value is not bounded against many duplicate params: ' + summary.value.length);
+});
+
+test('linkDestinationSummary drops an exact duplicate key=value pair rather than repeating it', () => {
+  const summary = Links.linkDestinationSummary('tg://resolve?domain=attacker_bot&domain=attacker_bot');
+  const occurrences = summary.value.split('domain=attacker_bot').length - 1;
+  assert.strictEqual(occurrences, 1);
+});
+
+test('linkDestinationSummary decodes a percent-encoded parameter name before matching it, since Telegram still reads it', () => {
+  // "%64omain" decodes to "domain".
+  const summary = Links.linkDestinationSummary('tg://resolve?%64omain=attacker_bot');
+  assert.strictEqual(summary.label, 'Opens');
+  assert.ok(summary.value.includes('domain=attacker_bot'), 'did not match the percent-encoded param name: ' + summary.value);
+});
+
+test('linkDestinationSummary ignores a tg: parameter Telegram does not use to pick a destination', () => {
+  const summary = Links.linkDestinationSummary('tg://resolve?unrelated=' + 'z'.repeat(500));
+  assert.deepEqual(summary, { label: 'Opens', value: 'resolve' });
+});

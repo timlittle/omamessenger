@@ -18,8 +18,10 @@ ChoiceDialog {
   // _allowed is false when Links.isAllowed refuses target outright.
   readonly property bool _allowed: Links.isAllowed(root.target)
 
-  // _host is target's authority host, or "" if there is none to show.
-  readonly property string _host: root._allowed ? Links.urlHost(root.target) : ""
+  // _summary is where target really goes, bounded and never elided
+  // (see Links.linkDestinationSummary), or null if there is nothing
+  // meaningful to show.
+  readonly property var _summary: root._allowed ? Links.linkDestinationSummary(root.target) : null
 
   // confirmedOpen opens target anyway.
   signal confirmedOpen()
@@ -33,7 +35,7 @@ ChoiceDialog {
   title: root._allowed ? "This link's text does not match where it goes" : "This link was not opened"
   // Guarantees the real host stays visible even if the description
   // below gets elided (see docs/decisions.md).
-  emphasisText: root._host !== "" ? "Domain: " + Links.hostForDisplay(root._host) : ""
+  emphasisText: root._summary !== null ? root._summary.label + ": " + root._summary.value : ""
   description: root._allowed ? "It will open:\n" + root.target : Links.REFUSED_LINK_MESSAGE
   descriptionElide: Text.ElideMiddle
   choices: root._allowed ? [

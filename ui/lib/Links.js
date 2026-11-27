@@ -190,6 +190,161 @@ function hostForDisplay(host) {
     .join('');
 }
 
+// MAX_PARAM_VALUE is how long a single parameter's value can show
+// before linkDestinationSummary truncates it, so one padded field
+// cannot push every other one off the line.
+var MAX_PARAM_VALUE = 60;
+
+// MAX_SUMMARY_VALUE bounds the whole summary line, so many duplicate
+// or repeated parameters cannot add up past it even after each one is
+// already truncated on its own.
+var MAX_SUMMARY_VALUE = 220;
+
+// TG_DESTINATION_PARAMS are the tg: query parameters Telegram Desktop
+// reads to pick which chat, bot or link a tg:// URI actually opens.
+var TG_DESTINATION_PARAMS = [
+  'domain', 'phone', 'invite', 'slug', 'url', 'start', 'startgroup',
+  'startchannel', 'startapp', 'game', 'post', 'comment', 'thread',
+  'voicechat', 'livestream', 'text'
+];
+
+// truncateValue shortens value to at most max characters, marking the
+// cut with an ellipsis, so one attacker-controlled field can never
+// grow the summary line without bound.
+function truncateValue(value, max) {
+  if (value.length <= max) {
+    return value;
+  }
+
+  return value.slice(0, max) + '…';
+}
+
+// decodePercent returns text percent-decoded, or text unchanged if it
+// is not valid percent-encoding: a malformed sequence should not throw,
+// just show as written.
+function decodePercent(text) {
+  try {
+    return decodeURIComponent(text);
+  } catch (e) {
+    return text;
+  }
+}
+
+// splitPathAndQuery cuts rest (everything after a URI's scheme) into
+// its path and query string, dropping any fragment: shared by the
+// tg: and mailto: summaries, which both need the two apart.
+function splitPathAndQuery(rest) {
+  const hash = rest.indexOf('#');
+  const noFragment = hash < 0 ? rest : rest.slice(0, hash);
+  const mark = noFragment.indexOf('?');
+  if (mark < 0) {
+    return { path: noFragment, query: '' };
+  }
+
+  return { path: noFragment.slice(0, mark), query: noFragment.slice(mark + 1) };
+}
+
+// queryParams parses a query string into {key, value} pairs, with
+// each key percent-decoded before the caller matches it: a param name
+// can itself be percent-encoded and still be read by the real app.
+function queryParams(query) {
+  if (!query) {
+    return [];
+  }
+
+  return query.split('&').filter((part) => part !== '').map((part) => {
+    const eq = part.indexOf('=');
+    const rawKey = eq < 0 ? part : part.slice(0, eq);
+    const rawValue = eq < 0 ? '' : part.slice(eq + 1);
+    return { key: decodePercent(rawKey).toLowerCase(), value: decodePercent(rawValue) };
+  });
+}
+
+// tgDestinationSummary summarises a tg: URI as its path plus whichever
+// query parameters Telegram actually uses to pick a destination (see
+// TG_DESTINATION_PARAMS), each truncated so a padded, unrelated
+// parameter (the review's own "x=" + 1500 characters) cannot push a
+// real one like domain= out of view.
+function tgDestinationSummary(rest) {
+  const withoutAuthority = rest.replace(/^\/\//, '');
+  const { path, query } = splitPathAndQuery(withoutAuthority);
+  const parts = [];
+  if (path) {
+    parts.push(truncateValue(decodePercent(path), MAX_PARAM_VALUE));
+  }
+
+  const seen = new Set();
+  for (const param of queryParams(query)) {
+    if (TG_DESTINATION_PARAMS.indexOf(param.key) < 0) {
+      continue;
+    }
+
+    const value = truncateValue(param.value, MAX_PARAM_VALUE);
+    const pair = param.key + '=' + value;
+    if (seen.has(pair)) {
+      continue;
+    }
+
+    seen.add(pair);
+    parts.push(pair);
+  }
+
+  if (parts.length === 0) {
+    return null;
+  }
+
+  return { label: 'Opens', value: truncateValue(parts.join(', '), MAX_SUMMARY_VALUE) };
+}
+
+// mailtoDestinationSummary summarises a mailto: URI as its recipients:
+// the address in the path, if any, plus every to/cc/bcc parameter
+// (the review's own attack hides the real recipient entirely behind a
+// padded, unrelated "body=" field). Returns null when the link names
+// no recipient at all.
+function mailtoDestinationSummary(rest) {
+  const { path, query } = splitPathAndQuery(rest);
+  const recipients = [];
+  if (path) {
+    recipients.push(truncateValue(decodePercent(path), MAX_PARAM_VALUE));
+  }
+
+  for (const param of queryParams(query)) {
+    if (param.key === 'to' || param.key === 'cc' || param.key === 'bcc') {
+      recipients.push(truncateValue(param.value, MAX_PARAM_VALUE));
+    }
+  }
+
+  if (recipients.length === 0) {
+    return null;
+  }
+
+  return { label: 'To', value: truncateValue(recipients.join(', '), MAX_SUMMARY_VALUE) };
+}
+
+// linkDestinationSummary gives a short, bounded summary of where url
+// really goes, for the dialog line that is never elided: the host for
+// http(s), the path and destination-picking parameters for tg:, and
+// the recipients for mailto:. Returns null when there is nothing
+// meaningful to show (an http(s) link with no authority, or a
+// mailto: with no recipient at all).
+function linkDestinationSummary(url) {
+  const text = (url || '').trim();
+  const match = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(text);
+  const scheme = match ? match[1].toLowerCase() : '';
+  const rest = match ? text.slice(match[0].length) : text;
+
+  if (scheme === 'tg') {
+    return tgDestinationSummary(rest);
+  }
+
+  if (scheme === 'mailto') {
+    return mailtoDestinationSummary(rest);
+  }
+
+  const host = urlHost(text);
+  return host ? { label: 'Domain', value: hostForDisplay(host) } : null;
+}
+
 // previewDisplayText returns url itself only when it is the exact
 // visible text of one of the message's own rendered link anchors (see
 // Format.messageLinkAnchors) — never a mere href or substring match,
