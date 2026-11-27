@@ -143,6 +143,11 @@ func TestAllowedLinkURL_RefusesHiddenOrUnusualCharacters(t *testing.T) {
 	variationSelector := string(rune(0xFE0F))
 	tagCharacter := string(rune(0xE0020))
 	variationSelectorSupplement := string(rune(0xE0100))
+	hangulChoseongFiller := string(rune(0x115F))
+	hangulJungseongFiller := string(rune(0x1160))
+	braillePatternBlank := string(rune(0x2800))
+	hangulFiller := string(rune(0x3164))
+	halfwidthHangulFiller := string(rune(0xFFA0))
 
 	tests := map[string]string{
 		"a space":                         "https://evil.example/ login",
@@ -160,6 +165,11 @@ func TestAllowedLinkURL_RefusesHiddenOrUnusualCharacters(t *testing.T) {
 		"a variation selector":            "https://evil.example/" + variationSelector + "login",
 		"a tag character":                 "https://evil.example/" + tagCharacter + "login",
 		"a variation selector supplement": "https://evil.example/" + variationSelectorSupplement + "login",
+		"a Hangul choseong filler":        "https://evil.example/" + hangulChoseongFiller + "login",
+		"a Hangul jungseong filler":       "https://evil.example/" + hangulJungseongFiller + "login",
+		"a braille pattern blank":         "https://evil.example/" + braillePatternBlank + "login",
+		"a Hangul filler":                 "https://evil.example/" + hangulFiller + "login",
+		"a halfwidth Hangul filler":       "https://evil.example/" + halfwidthHangulFiller + "login",
 	}
 
 	for name, url := range tests {
@@ -168,6 +178,34 @@ func TestAllowedLinkURL_RefusesHiddenOrUnusualCharacters(t *testing.T) {
 
 			if domain.AllowedLinkURL(url) {
 				t.Errorf("AllowedLinkURL(%q) = true, want false", url)
+			}
+		})
+	}
+}
+
+// TestAllowedLinkURL_AllowsOrdinaryHangulAndBrailleText confirms a real
+// Hangul syllable or jamo, and a real braille pattern, are never
+// mistaken for the filler/blank code points
+// TestAllowedLinkURL_RefusesHiddenOrUnusualCharacters guards against.
+func TestAllowedLinkURL_AllowsOrdinaryHangulAndBrailleText(t *testing.T) {
+	t.Parallel()
+
+	precomposedSyllable := string(rune(0xAC00))
+	ordinaryJamo := string(rune(0x1100))
+	ordinaryBraillePattern := string(rune(0x2801))
+
+	tests := map[string]string{
+		"a precomposed Hangul syllable": "https://example.com/" + precomposedSyllable + "login",
+		"an ordinary Hangul jamo":       "https://example.com/" + ordinaryJamo + "login",
+		"an ordinary braille pattern":   "https://example.com/" + ordinaryBraillePattern + "login",
+	}
+
+	for name, url := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			if !domain.AllowedLinkURL(url) {
+				t.Errorf("AllowedLinkURL(%q) = false, want true", url)
 			}
 		})
 	}

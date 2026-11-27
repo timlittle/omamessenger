@@ -380,9 +380,20 @@ function renderMessage(text, linkColor, tableBorderColor, mentions, spans) {
 // link.
 var LINK_SCHEMES = ['http:', 'https:', 'mailto:', 'tg:'];
 
+// BLANK_GLYPH_CHARS is the fragment every hidden-character class below
+// shares: letters that draw as empty space in common fonts rather than
+// being real Unicode whitespace, so URL_PATTERN keeps them inside a
+// link and \s never catches them. U+115F HANGUL CHOSEONG FILLER,
+// U+1160 HANGUL JUNGSEONG FILLER, U+2800 BRAILLE PATTERN BLANK, U+3164
+// HANGUL FILLER and U+FFA0 HALFWIDTH HANGUL FILLER are all filler or
+// placeholder code points, never an ordinary Hangul syllable or a real
+// Braille pattern, so plain Korean or Braille text is never flagged.
+var BLANK_GLYPH_CHARS = '\u115F\u1160\u2800\u3164\uFFA0';
+
 // HIDDEN_OR_UNUSUAL_CHAR matches what never belongs in a link: a backslash
 // (browsers treat it as '/'), whitespace, control and invisible format
-// characters. \uDB40[\uDC00-\uDC7F] is the UTF-16 surrogate pair range for
+// characters, and blank-glyph letters (see BLANK_GLYPH_CHARS).
+// \uDB40[\uDC00-\uDC7F] is the UTF-16 surrogate pair range for
 // the tag characters (U+E0000-U+E007F); \uDB40[\uDD00-\uDDEF] is the
 // variation selectors supplement (U+E0100-U+E01EF). Both share plane 14's
 // one high surrogate, \uDB40. Variation selectors and tag characters are
@@ -390,24 +401,28 @@ var LINK_SCHEMES = ['http:', 'https:', 'mailto:', 'tg:'];
 // flag's tag sequence), so they are kept here only because this regex
 // checks a URL's own text, where one is still unusual, never the message
 // text around it (see BIDI_OR_FORMAT_CHAR).
-var HIDDEN_OR_UNUSUAL_CHAR = /[\\\s\x00-\x1f\x7f\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFE00-\uFE0F\uFEFF]|\uDB40[\uDC00-\uDC7F\uDD00-\uDDEF]/;
+var HIDDEN_OR_UNUSUAL_CHAR = new RegExp('[\\\\\\s\\x00-\\x1f\\x7f\\u00AD\\u061C\\u180E\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u2064\\u2066-\\u2069\\uFE00-\\uFE0F\\uFEFF' + BLANK_GLYPH_CHARS + ']|\\uDB40[\\uDC00-\\uDC7F\\uDD00-\\uDDEF]');
 
-// HIDDEN_CHAR_IN_LABEL matches the same invisible, bidi, control and
-// emoji-variation characters HIDDEN_OR_UNUSUAL_CHAR flags, minus the
-// backslash and whitespace: a span link's own label (its Telegram
-// text-URL entity text, say) is ordinary prose, where a space or a
-// backslash is just a visible character, never something hiding
-// another one behind it the way it would inside a URL's own text.
-var HIDDEN_CHAR_IN_LABEL = /[\x00-\x1f\x7f\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFE00-\uFE0F\uFEFF]|\uDB40[\uDC00-\uDC7F\uDD00-\uDDEF]/;
+// HIDDEN_CHAR_IN_LABEL matches the same invisible, bidi, control,
+// blank-glyph and emoji-variation characters HIDDEN_OR_UNUSUAL_CHAR
+// flags, minus the backslash and whitespace: a span link's own label
+// (its Telegram text-URL entity text, say) is ordinary prose, where a
+// space or a backslash is just a visible character, never something
+// hiding another one behind it the way it would inside a URL's own
+// text.
+var HIDDEN_CHAR_IN_LABEL = new RegExp('[\\x00-\\x1f\\x7f\\u00AD\\u061C\\u180E\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u2064\\u2066-\\u2069\\uFE00-\\uFE0F\\uFEFF' + BLANK_GLYPH_CHARS + ']|\\uDB40[\\uDC00-\\uDC7F\\uDD00-\\uDDEF]');
 
 // BIDI_OR_FORMAT_CHAR matches invisible format characters, such as a bidi
-// override that can reverse how a nearby link reads. Variation selectors
-// and tag characters are deliberately absent: both are legitimate parts of
-// real emoji, not hidden or disguising text, so a message carrying one must
+// override that can reverse how a nearby link reads, and blank-glyph
+// letters (see BLANK_GLYPH_CHARS), which can make a link or the message
+// around it look shorter, or entirely blank, than the text it really
+// carries. Variation selectors and tag characters are deliberately
+// absent: both are legitimate parts of real emoji, not hidden or
+// disguising text, so a message carrying one must
 // not mark every link in it suspicious (a URL carrying one inside its own
 // text still is, via HIDDEN_OR_UNUSUAL_CHAR, and so is a span link's own
 // label, via HIDDEN_CHAR_IN_LABEL - see linkify and styledSegment).
-var BIDI_OR_FORMAT_CHAR = /[\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/;
+var BIDI_OR_FORMAT_CHAR = new RegExp('[\\u00AD\\u061C\\u180E\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u2064\\u2066-\\u2069\\uFEFF' + BLANK_GLYPH_CHARS + ']');
 
 // URL_TOKEN_CHAR matches a character URL_PATTERN's body would consume;
 // keep the two in sync. escapeHtml always turns a raw '<', '"' or '&'

@@ -43,7 +43,27 @@ func AllowedLinkURL(url string) bool {
 // matters because a browser's WHATWG URL parser ends an http(s)
 // authority at one, the same as a forward slash.
 func hasHiddenOrUnusualRune(r rune) bool {
-	return r == '\\' || unicode.IsSpace(r) || unicode.IsControl(r) || isHiddenFormatRune(r)
+	return r == '\\' || unicode.IsSpace(r) || unicode.IsControl(r) || isHiddenFormatRune(r) || isBlankGlyphRune(r)
+}
+
+// blankGlyphRunes draws as empty space in common fonts but is a
+// letter, not Unicode whitespace: U+115F HANGUL CHOSEONG FILLER,
+// U+1160 HANGUL JUNGSEONG FILLER, U+2800 BRAILLE PATTERN BLANK,
+// U+3164 HANGUL FILLER, U+FFA0 HALFWIDTH HANGUL FILLER. None of these
+// is an ordinary Hangul syllable or jamo, or a real braille pattern,
+// so plain Korean or braille text is never flagged (mirrors
+// ui/lib/Format.js's BLANK_GLYPH_CHARS, docs/decisions.md).
+var blankGlyphRunes = map[rune]bool{
+	0x115F: true,
+	0x1160: true,
+	0x2800: true,
+	0x3164: true,
+	0xFFA0: true,
+}
+
+// isBlankGlyphRune reports whether r is one of blankGlyphRunes.
+func isBlankGlyphRune(r rune) bool {
+	return blankGlyphRunes[r]
 }
 
 // hiddenFormatRuneRanges are the inclusive [low, high] Unicode "format"

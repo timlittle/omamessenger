@@ -182,6 +182,39 @@ test('linkify does not flag an ordinary ASCII-only URL suspicious', () => {
   assert.strictEqual(anchors[0].suspicious, false);
 });
 
+// A security review found that U+3164 HANGUL FILLER, U+FFA0 HALFWIDTH
+// HANGUL FILLER, U+115F/U+1160 HANGUL CHOSEONG/JUNGSEONG FILLER and
+// U+2800 BRAILLE PATTERN BLANK draw as empty space in common fonts but
+// are letters, not Unicode whitespace, so URL_PATTERN kept them inside
+// a link with nothing to flag it suspicious.
+test('linkify flags a plain autolinked URL suspicious when it carries a blank-glyph filler character', () => {
+  for (const blank of ['ㅤ', 'ﾠ', 'ᅟ', 'ᅠ', '⠀']) {
+    const anchors = [];
+    Format.linkify('https://example.com/' + blank + 'path', null, anchors);
+    assert.strictEqual(anchors[0].suspicious, true, `U+${blank.codePointAt(0).toString(16)} should be flagged`);
+  }
+});
+
+test('messageLinkAnchors flags a padded link that opens a different destination than the one shown', () => {
+  // The exact shape a security review traced to a sink: a run of
+  // blank-glyph fillers joins what reads as one link into a second,
+  // real-looking one, with no confirmation before either opens.
+  const filler = 'ㅤ'.repeat(20);
+  const text = 'https://evil.example/' + filler + 'https://accounts.google.com/login';
+  const anchors = Format.messageLinkAnchors(text, [], []);
+  assert.strictEqual(anchors.length, 1);
+  assert.strictEqual(anchors[0].url, 'https://evil.example/' + filler + 'https://accounts.google.com/login');
+  assert.strictEqual(anchors[0].suspicious, true);
+});
+
+test('linkify does not flag an ordinary Korean or Braille message suspicious', () => {
+  // Real Hangul syllables and jamo, and a real Braille pattern, must
+  // never be mistaken for the filler/blank code points above.
+  const anchors = [];
+  Format.linkify('https://example.com/가ᄀ⠁path', null, anchors);
+  assert.strictEqual(anchors[0].suspicious, false);
+});
+
 test('linkify flags a URL suspicious when a narrow space cuts it with more URL-shaped text right after', () => {
   // A narrow no-break space (U+202F) renders almost invisibly, so
   // "https://evil.example" + NNBSP + "paypal.com/refund" reads as one
