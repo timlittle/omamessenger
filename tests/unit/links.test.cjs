@@ -143,6 +143,30 @@ test('needsConfirmation is false for a plain mailto: link with no query string',
   assert.strictEqual(Links.needsConfirmation(url, url), false);
 });
 
+test('needsConfirmation is true for a plain "@" userinfo even when the visible text is the url itself', () => {
+  // sameTarget(url, url) is trivially true and the real host
+  // (evil.example) is plain ASCII, so without this check the browser's
+  // own userinfo ("everything before the last @ is a username") would
+  // open silently with no confirmation at all.
+  const url = 'https://accounts.google.com@evil.example/login';
+  assert.strictEqual(Links.needsConfirmation(url, url), true);
+});
+
+test('needsConfirmation is true for a userinfo hidden behind a slash lookalike, even when the visible text is the url itself', () => {
+  // U+2215 (division slash) reads like "/" but is not one, so the
+  // userinfo it appears to start inside the path is still, to a
+  // browser's own parser, part of the authority before the real "@".
+  const url = 'https://accounts.google.com∕signin@evil.example/login';
+  assert.strictEqual(Links.needsConfirmation(url, url), true);
+});
+
+test('needsConfirmation does not treat an "@" in the path or query as userinfo', () => {
+  const url = 'https://example.com/u/@name';
+  assert.strictEqual(Links.needsConfirmation(url, url), false);
+  const query = 'https://example.com/search?q=@name';
+  assert.strictEqual(Links.needsConfirmation(query, query), false);
+});
+
 test('resolveClickedLink returns a span\'s own visible text and url for its own anchor', () => {
   const text = 'see click here for more';
   const spans = [{ kind: 'link', start: 4, end: 14, url: 'https://evil.example.com' }];
@@ -310,6 +334,18 @@ test('previewTarget falls back to the preview url when the text carries no link 
   const target = Links.previewTarget('https://evil.example/login', 'just plain text', [], [], 'My Bank');
 
   assert.deepEqual(target, { url: 'https://evil.example/login', displayText: 'My Bank', suspicious: false });
+  assert.ok(Links.needsConfirmation(target.displayText, target.url, target.suspicious));
+});
+
+test('previewTarget still needs confirming for a preview card standing in for a userinfo anchor', () => {
+  // Links.previewTarget prefers the message's own matching anchor over
+  // the preview's url, since a site can reorder its own query string;
+  // that preference must not also swallow the userinfo check needsConfirmation
+  // otherwise applies to a plain click on the same anchor.
+  const text = 'https://accounts.google.com@evil.example/login';
+  const target = Links.previewTarget(text, text, [], [], 'Google');
+
+  assert.deepEqual(target, { url: text, displayText: text, suspicious: false });
   assert.ok(Links.needsConfirmation(target.displayText, target.url, target.suspicious));
 });
 

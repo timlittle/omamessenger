@@ -82,6 +82,23 @@ function isQueryMailto(url) {
   return /^mailto:/i.test(url || '') && url.includes('?');
 }
 
+// hasUserinfo reports whether an http(s) url's authority carries a
+// userinfo part (anything before an "@"): a browser treats everything
+// up to the last "@" as a username and opens whatever comes after it,
+// so "https://accounts.google.com@evil.example/login" reads as the
+// first host but really opens the second. Checked on the raw authority
+// text, before any lookalike character (a slash look-alike such as
+// U+2215) could be mistaken for a path boundary that hides it.
+function hasUserinfo(url) {
+  const match = /^https?:\/\//i.exec(url || '');
+  if (!match) {
+    return false;
+  }
+
+  const authority = url.slice(match[0].length).split(/[/?#]/, 1)[0];
+  return authority.includes('@');
+}
+
 // hasNonASCIIHost reports whether url's own authority host carries any
 // non-ASCII character: a lookalike domain (Cyrillic "а" for Latin
 // "a") reads identical to the real one even once its text matches its
@@ -94,10 +111,11 @@ function hasNonASCIIHost(url) {
 // mislead about where it actually goes: a query-string mailto (see
 // isQueryMailto), a suspicious anchor flagged by Format.js (a bidi
 // character, or a span cut short of a full URL), a host with a
-// non-ASCII character (see hasNonASCIIHost), or a textual mismatch
-// (see sameTarget).
+// non-ASCII character (see hasNonASCIIHost), a userinfo part that
+// hides the real host (see hasUserinfo), or a textual mismatch (see
+// sameTarget).
 function needsConfirmation(displayText, url, suspicious = false) {
-  return suspicious || isQueryMailto(url) || hasNonASCIIHost(url) || !sameTarget(displayText, url);
+  return suspicious || isQueryMailto(url) || hasNonASCIIHost(url) || hasUserinfo(url) || !sameTarget(displayText, url);
 }
 
 // resolveClickedLink turns href, from Qt's onLinkActivated, into
