@@ -130,6 +130,23 @@ func ValidConversation(c Conversation) bool {
 // units.
 const MaxPreviewLength = 300
 
+// MaxDisappearingTimerSeconds bounds a chat's disappearing-message
+// period: one year. WhatsApp, Signal and Telegram each offer their own
+// fixed set of standard durations (off, 24 hours, 7 days, 90 days and
+// similar), but none goes anywhere near this long, so this is a generous
+// outer bound against a corrupt or hostile report rather than an
+// allow-list of exact values.
+const MaxDisappearingTimerSeconds = 365 * 24 * 3600
+
+// ValidDisappearingTimer reports whether seconds is a disappearing-
+// message period Ingest should ever store: zero (off) or a positive
+// value no longer than MaxDisappearingTimerSeconds. A negative value
+// or one far beyond any real service's own timer options is a corrupt
+// or hostile report, never a real setting.
+func ValidDisappearingTimer(seconds int64) bool {
+	return seconds >= 0 && seconds <= MaxDisappearingTimerSeconds
+}
+
 // capRange is a [start, end) range over Text in UTF-16 code units, the
 // shape a formatting span's and a mention's own position share.
 type capRange struct {

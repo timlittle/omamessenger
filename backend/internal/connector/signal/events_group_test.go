@@ -73,6 +73,35 @@ func TestHandleEvent_GroupMessage(t *testing.T) {
 	}
 }
 
+// TestHandleEvent_GroupMessage_IgnoresAMemberSExpireTimer checks a
+// security review's finding stays fixed: a group's own disappearing
+// timer is group state with its own edit permissions, so a plain
+// member's DataMessage.expireTimer must never change what this app
+// applies to the user's own sends in that group - only the group's
+// own info, fetched above, does.
+func TestHandleEvent_GroupMessage_IgnoresAMemberSExpireTimer(t *testing.T) {
+	t.Parallel()
+
+	sender := uuid.New()
+	dev := newFakeDevice(uuid.New())
+	dev.groupTitle = "Book Club"
+	dev.groupMembers = []signalmeow.GroupMember{{ACI: sender}, {ACI: uuid.New()}}
+	dev.groupSeconds = 604800
+	c, sink := connectedTestConnector(dev)
+
+	info := events.MessageInfo{Sender: sender, ChatID: groupChatID}
+	msg := &signalpb.DataMessage{Body: proto.String("hi all"), Timestamp: proto.Uint64(1), ExpireTimer: proto.Uint32(1)}
+
+	c.handleEvent(t.Context(), sink, &events.ChatEvent{Info: info, Event: msg})
+
+	if sink.Has("timer " + groupChatID + " 1") {
+		t.Errorf("a group member's own expireTimer must never be reported as the group's timer: %v", sink.Lines())
+	}
+	if !sink.Has("timer " + groupChatID + " 604800") {
+		t.Errorf("the group's own timer from its info must still be reported: %v", sink.Lines())
+	}
+}
+
 // TestHandleEvent_GroupMessage_NotConnected checks that a group
 // message with no run connected does not panic, and reports nothing.
 func TestHandleEvent_GroupMessage_NotConnected(t *testing.T) {

@@ -43,6 +43,12 @@ const reasonForgedRevoke = "forged revoke"
 // sender's id (see keys.go's putMessageKey).
 const reasonReusedMessageID = "message id reused by a different sender"
 
+// reasonGroupEphemeralSetting is logDropped's reason for an
+// EPHEMERAL_SETTING protocol message carrying a group chat: a real
+// client never sends one for a group, whose own timer changes come
+// through events.GroupInfo instead (see handleEphemeralSetting).
+const reasonGroupEphemeralSetting = "ephemeral setting for a group"
+
 // logDropped reports a message this connector deliberately did not
 // store, and why, so a report of "messages missing" can be checked
 // against what was dropped on purpose.

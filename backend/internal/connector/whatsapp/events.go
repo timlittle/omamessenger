@@ -93,6 +93,8 @@ func (c *Connector) handleNameOrSyncEvent(ctx context.Context, sink connector.Si
 		c.handleAppStateSyncComplete(ctx, sink, dev, media, e)
 	case *events.MediaRetry:
 		c.deliverRetry(e)
+	case *events.GroupInfo:
+		c.handleGroupInfo(ctx, sink, e)
 	case *events.Mute:
 		// Deliberately not propagated: see the decision on WhatsApp's
 		// mute sync in docs/decisions.md. Listed here so this switch

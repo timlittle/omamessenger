@@ -66,7 +66,9 @@ func (c *Connector) handleDataMessage(ctx context.Context, sink connector.Sink, 
 }
 
 // handleMessage reports an ordinary incoming or synced-outgoing
-// message, and the chat's disappearing timer when msg carries one.
+// message, and a direct chat's disappearing timer when msg carries
+// one (a group's own timer is never taken from a member's message,
+// see the check below).
 func (c *Connector) handleMessage(ctx context.Context, sink connector.Sink, info events.MessageInfo, msg *signalpb.DataMessage, outgoing bool) {
 	name := c.resolveSenderName(ctx, info.Sender)
 	m, ptr := normalizeDataMessage(info.Sender, name, msg.GetTimestamp(), msg, outgoing)
@@ -80,7 +82,12 @@ func (c *Connector) handleMessage(ctx context.Context, sink connector.Sink, info
 		c.rememberMessageMeta(ctx, info.ChatID, m.RemoteID, info.ServerGUID, info.ReportingToken)
 	}
 
-	if seconds := msg.GetExpireTimer(); seconds > 0 {
+	// A group's own disappearing timer is group state with its own edit
+	// permissions, never a plain member's to set: only reportGroup's
+	// own fetch of the group's real info changes it (see
+	// ensureConversation). A direct chat has no such state of its own,
+	// so the other party's message is still the real source there.
+	if seconds := msg.GetExpireTimer(); seconds > 0 && !isGroupChat(info.ChatID) {
 		reportDisappearingTimer(ctx, sink, c.account.ID, info.ChatID, int64(seconds))
 	}
 

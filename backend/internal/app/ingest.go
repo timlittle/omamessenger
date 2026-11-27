@@ -161,6 +161,19 @@ func (in *Ingest) logDroppedUnknownConversation(accountID string) {
 	in.logger.Printf("ingest: dropped message (account=%s, reason=conversation unknown)", accountID)
 }
 
+// logDroppedDisappearingTimer logs that a disappearing-timer report
+// outside domain.ValidDisappearingTimer's range was dropped, named
+// only by the account it belongs to (see privacy.md): never the
+// period itself, which a hostile report could have picked to encode
+// something else.
+func (in *Ingest) logDroppedDisappearingTimer(accountID string) {
+	if in.logger == nil || !in.drops.allow("disappearing timer:"+accountID) {
+		return
+	}
+
+	in.logger.Printf("ingest: dropped disappearing timer (account=%s, reason=out of range)", accountID)
+}
+
 // Incoming records a live message, counting it towards the conversation's
 // unread total. If the user is looking at its conversation it is read at
 // once, locally and, debounced, with the service, so a message read
@@ -379,8 +392,16 @@ func (in *Ingest) Organized(ctx context.Context, accountID, conversationRemoteID
 
 // DisappearingTimer records a chat's disappearing-message period,
 // publishing it only when it changed, so a later Send can read it off
-// the stored conversation.
+// the stored conversation. A period no real service's own timer
+// options go anywhere near - negative, or absurdly large - is a
+// corrupt or hostile report and is dropped rather than stored (see
+// domain.ValidDisappearingTimer).
 func (in *Ingest) DisappearingTimer(ctx context.Context, accountID, conversationRemoteID string, seconds int64) {
+	if !domain.ValidDisappearingTimer(seconds) {
+		in.logDroppedDisappearingTimer(accountID)
+		return
+	}
+
 	conv, err := in.store.ConversationByRemote(ctx, accountID, conversationRemoteID)
 	if err != nil {
 		return

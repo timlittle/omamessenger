@@ -207,15 +207,38 @@ func (c *Connector) handleEdit(ctx context.Context, sink connector.Sink, dev dev
 	sink.Edited(ctx, c.account.ID, remote, m)
 }
 
-// handleEphemeralSetting reports a chat's disappearing-message timer
-// changing live, read-only: it never calls ensureChat, since an
+// handleEphemeralSetting reports a direct chat's disappearing-message
+// timer changing live, read-only: it never calls ensureChat, since an
 // ephemeral setting about a chat this run has not seen yet is not a
 // real scenario for a signed-in account's own history, and chatID's
-// lookup for an unknown chat simply resolves to nothing useful.
+// lookup for an unknown chat simply resolves to nothing useful. A
+// group's EPHEMERAL_SETTING is dropped: whatsmeow's own send.go says
+// groups never use this message, so any member could otherwise send
+// one to set the timer this app applies to the user's own sends in
+// that group. A group's real timer comes only from events.GroupInfo
+// (see handleGroupInfo).
 func (c *Connector) handleEphemeralSetting(ctx context.Context, sink connector.Sink, dev device, media *mediaStore, e *events.Message) {
+	if e.Info.IsGroup {
+		logDropped(reasonGroupEphemeralSetting)
+		return
+	}
+
 	pm := e.Message.GetProtocolMessage()
 	remote := chatID(ctx, dev, media, e.Info.Chat)
 	c.reportDisappearingTimer(ctx, sink, remote, int64(pm.GetEphemeralExpiration()))
+}
+
+// handleGroupInfo reports a group's own disappearing-message timer
+// changing, the one real source for it now that handleEphemeralSetting
+// drops a group's EPHEMERAL_SETTING (see its own comment): WhatsApp's
+// server emits this event whenever a group's real settings change,
+// Ephemeral set only when that change was the disappearing timer.
+func (c *Connector) handleGroupInfo(ctx context.Context, sink connector.Sink, e *events.GroupInfo) {
+	if e.Ephemeral == nil {
+		return
+	}
+
+	c.reportDisappearingTimer(ctx, sink, remoteID(e.JID), int64(e.Ephemeral.DisappearingTimer))
 }
 
 // reportDisappearingTimer reports a chat's disappearing-message period,

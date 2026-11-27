@@ -113,8 +113,8 @@ func (c *Connector) resolveDirectTitle(ctx context.Context, src syncSource, jid 
 // current disappearing timer is reported through src's sink too: this
 // is the only WhatsApp API call this connector makes for a group's
 // info, so a group whose name and member count are already cached
-// never asks, and its timer still reaches this connector live instead
-// (see live.go's handleEphemeralSetting).
+// never asks here, but still gets its timer live from WhatsApp's own
+// server, through events.GroupInfo (see live.go's handleGroupInfo).
 func (c *Connector) resolveGroupName(ctx context.Context, src syncSource, jid types.JID, syncedTitle string, syncedMembers int) (string, int) {
 	remote := remoteID(jid)
 	members, membersKnown := c.cachedGroupMembers(remote, syncedMembers)
