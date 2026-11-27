@@ -31,6 +31,28 @@ func TestRewriteMentions_ReplacesTheTokenWithTheResolvedName(t *testing.T) {
 	}
 }
 
+// A mentioned member's own contact or push name is their own choice,
+// not the sender's, so a bidi override or control character in it must
+// be stripped exactly as any other display name is (see
+// domain.CapDisplayName), or it reorders or hides text in someone
+// else's message that the mentioned member never wrote.
+func TestRewriteMentions_StripsBidiAndControlCharactersFromTheResolvedName(t *testing.T) {
+	t.Parallel()
+
+	alice := types.NewJID("15550001111", types.DefaultUserServer)
+	dev := newFakeDevice()
+	dev.contactNames = map[string]string{alice.String(): "Ali‮ce\n"}
+
+	text, mentions, _ := rewriteMentions(t.Context(), dev, "hi @15550001111 how are you", []string{alice.String()})
+
+	if text != "hi @Alice how are you" {
+		t.Errorf("text = %q, want %q", text, "hi @Alice how are you")
+	}
+	if mentions[0].Name != "Alice" {
+		t.Errorf("mentions[0].Name = %q, want %q", mentions[0].Name, "Alice")
+	}
+}
+
 func TestRewriteMentions_FlagsASelfMention(t *testing.T) {
 	t.Parallel()
 

@@ -112,10 +112,13 @@ func (w *mentionWriter) write(ctx context.Context, dev device, text string, m []
 
 // mentionDisplayName is the name a mention of jid renders with: their
 // resolved contact or push name, or the generic label when nothing is
-// known locally.
+// known locally. It is the mentioned member's own choice, written
+// into someone else's message text, so it goes through the same cap
+// and strip every other display name gets (see domain.CapDisplayName)
+// before either the text or the Mention sees it.
 func mentionDisplayName(ctx context.Context, dev device, jid types.JID) string {
 	if name, _ := dev.contactName(ctx, jid); name != "" {
-		return name
+		return domain.CapDisplayName(name)
 	}
 
 	return genericSenderName
