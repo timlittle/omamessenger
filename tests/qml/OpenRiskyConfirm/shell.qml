@@ -1,12 +1,14 @@
 // Checks OpenRiskyConfirm names the file it is actually about to open:
-// a security review found the dialog's text was fixed, so a download
-// that finished for a different file while the question was open could
-// swap what Open anyway opens with nothing on screen to show it had
-// changed (see MediaController._askBeforeOpening, fixed separately).
-// This only checks the dialog's own rendering: the name shows in full
-// for a short one, as plain text (never rich text, since it is
-// sender-controlled), and a very long one elides rather than growing
-// the card or overflowing it.
+// a security review found a sender's long, multi-word file name (up to
+// 255 bytes; spaces survive the helper's own cap) could fill every one
+// of the description's 8 visible lines, pushing the real type and the
+// warning sentence off the bottom - Qt elides wrapped text only with
+// ElideRight, so ElideMiddle just drops the lines past the eighth. The
+// fix mirrors LinkOpenConfirm: the real type now shows in
+// emphasisText, the line that is never elided, while target (the
+// sender's own claimed name) is bounded in ui/lib before it ever
+// reaches the dialog, so it can never grow large enough to matter
+// either way.
 import QtQuick
 import Quickshell
 import qs.Commons
@@ -25,37 +27,47 @@ ShellRoot {
     OpenRiskyConfirm {
       id: dialog
       open: true
-      target: "Sent as: invoice.pdf\nOpens as: a web page (.html)"
+      // The review's own shape: about nine words of roughly 27
+      // characters each, 255 bytes in total, engineered to fill the
+      // card's 8 visible lines on its own.
+      target: "Sent as: invoice_2026_Q3_final signed copy from the accounting department for review archive bundle complete final version two.pdf"
+      opensAs: "Opens as: a web page (.html)"
     }
   }
 
   Timer {
     running: true
     interval: 0
-    onTriggered: root.checkFileNameShows()
+    onTriggered: root.checkTypeLineStaysVisible()
   }
 
-  // checkFileNameShows confirms the description shows both the sender's
-  // name and the real type, as plain text.
-  function checkFileNameShows(): void {
+  // checkTypeLineStaysVisible confirms the real type shows in full, in
+  // the emphasis line, even with a file name long enough to fill every
+  // visible line of the description below it.
+  function checkTypeLineStaysVisible(): void {
+    const emphasis = Check.find(dialog, "dialogEmphasis");
+    if (!emphasis) return Check.fail("no dialogEmphasis line found");
+    if (!emphasis.visible) return Check.fail("the emphasis line is not visible");
+    if (emphasis.text.indexOf("Opens as: a web page (.html)") < 0)
+      return Check.fail("the emphasis line does not name the real type: " + JSON.stringify(emphasis.text));
+    if (emphasis.elide !== Text.ElideNone)
+      return Check.fail("the emphasis line elides instead of showing the type in full: elide = " + emphasis.elide);
+
+    root.checkNameShowsAndElides();
+  }
+
+  // checkNameShowsAndElides confirms the sender's claimed name still
+  // shows in the description, and that a very long one elides rather
+  // than growing the card or overflowing it.
+  function checkNameShowsAndElides(): void {
     const description = Check.find(dialog, "dialogDescription");
     if (!description) return Check.fail("no dialogDescription line found");
     if (description.textFormat !== Text.PlainText)
       return Check.fail("the file name is not shown as plain text: textFormat = " + description.textFormat);
-    if (description.text.indexOf("Sent as: invoice.pdf") < 0 || description.text.indexOf("Opens as: a web page (.html)") < 0)
-      return Check.fail("the description does not show the claimed name and real type: " + JSON.stringify(description.text));
+    if (description.text.indexOf("Sent as: invoice") < 0)
+      return Check.fail("the description does not show the claimed name: " + JSON.stringify(description.text));
 
-    root.checkLongNameElides();
-  }
-
-  // checkLongNameElides confirms a very long file name elides instead
-  // of growing the card or overflowing it, the same as a long URL does
-  // in LinkOpenConfirm.
-  function checkLongNameElides(): void {
-    dialog.target = "Sent as: " + "a".repeat(2000) + ".pdf\nOpens as: a web page (.html)";
-
-    const description = Check.find(dialog, "dialogDescription");
-    if (!description) return Check.fail("no dialogDescription line found");
+    dialog.target = "Sent as: " + "a".repeat(2000) + ".pdf";
     if (description.elide !== Text.ElideMiddle)
       return Check.fail("a long file name does not elide: elide = " + description.elide);
 

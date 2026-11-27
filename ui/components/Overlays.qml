@@ -217,6 +217,7 @@ Item {
   OpenRiskyConfirm {
     open: root.conversationController?.riskyOpenConfirmOpen ?? false
     target: root.conversationController?.riskyOpenTarget ?? ""
+    opensAs: root.conversationController?.riskyOpenType ?? ""
     routeKey: root.routeKey
     onConfirmedOpen: root.conversationController.confirmRiskyOpen()
     onSavedToDownloads: root.conversationController.saveRiskyToDownloads()

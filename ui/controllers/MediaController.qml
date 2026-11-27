@@ -86,9 +86,14 @@ QtObject {
   // user answers it; an empty id means none is open.
   property var _pendingRisky: ({ timeline: null, id: "", path: "", fileName: "" })
 
-  // riskyTarget says what riskyConfirmOpen's question will really open:
-  // the sender's name and the type found in the file's content.
-  readonly property string riskyTarget: root._pendingRisky.id ? MediaOpen.riskyTarget(root._pendingRisky.fileName, root._pendingRisky.path) : ""
+  // riskySentAs is the sender's own claimed file name, bounded so it
+  // can never crowd out riskyOpensAs or the warning sentence (see
+  // MediaOpen.riskySentAs).
+  readonly property string riskySentAs: root._pendingRisky.id ? MediaOpen.riskySentAs(root._pendingRisky.fileName) : ""
+
+  // riskyOpensAs is the type riskyConfirmOpen's question will really
+  // open, found in the file's own content (see MediaOpen.riskyOpensAs).
+  readonly property string riskyOpensAs: root._pendingRisky.id ? MediaOpen.riskyOpensAs(root._pendingRisky.path) : ""
 
   // fetchMedia downloads a message's photo, sticker or voice note and
   // shows it once it is here: the fetch a row's own visibility asks

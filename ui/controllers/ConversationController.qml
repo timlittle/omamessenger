@@ -115,8 +115,13 @@ Item {
   // MediaController.riskyConfirmOpen).
   readonly property alias riskyOpenConfirmOpen: media.riskyConfirmOpen
 
-  // riskyOpenTarget says what riskyOpenConfirmOpen will really open.
-  readonly property alias riskyOpenTarget: media.riskyTarget
+  // riskyOpenTarget is the sender's own claimed file name for
+  // riskyOpenConfirmOpen's question (see MediaController.riskySentAs).
+  readonly property alias riskyOpenTarget: media.riskySentAs
+
+  // riskyOpenType is the real type riskyOpenConfirmOpen's question
+  // will really open (see MediaController.riskyOpensAs).
+  readonly property alias riskyOpenType: media.riskyOpensAs
 
   // typing is true while the other side is composing a reply.
   property bool typing: false

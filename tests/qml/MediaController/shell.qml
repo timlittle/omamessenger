@@ -444,13 +444,14 @@ ShellRoot {
 
     root.answerFetchSuccessRisky("race2", "/tmp/race2.html");
     // race2 claims to be a PDF; the question must name its real type.
-    const want = "Sent as: race2.pdf\nOpens as: a web page (.html)";
-    if (!controller.riskyOpenConfirmOpen || controller.riskyOpenTarget !== want)
-      return Check.fail("the risky question did not name race2's real type: target = " + JSON.stringify(controller.riskyOpenTarget));
+    const wantSentAs = "Sent as: race2.pdf";
+    const wantOpensAs = "Opens as: a web page (.html)";
+    if (!controller.riskyOpenConfirmOpen || controller.riskyOpenTarget !== wantSentAs || controller.riskyOpenType !== wantOpensAs)
+      return Check.fail("the risky question did not name race2's real type: " + JSON.stringify([controller.riskyOpenTarget, controller.riskyOpenType]));
 
     root.answerFetchSuccessRisky("race1", "/tmp/race1.html");
-    if (!controller.riskyOpenConfirmOpen || controller.riskyOpenTarget !== want)
-      return Check.fail("race1's late answer changed the open question: target = " + JSON.stringify(controller.riskyOpenTarget));
+    if (!controller.riskyOpenConfirmOpen || controller.riskyOpenTarget !== wantSentAs || controller.riskyOpenType !== wantOpensAs)
+      return Check.fail("race1's late answer changed the open question: " + JSON.stringify([controller.riskyOpenTarget, controller.riskyOpenType]));
 
     controller.confirmRiskyOpen();
     if (root.openCalls.length !== 1 || root.openCalls[0] !== "/tmp/race2.html")
