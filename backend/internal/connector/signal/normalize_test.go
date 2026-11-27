@@ -244,6 +244,29 @@ func TestNormalizeDataMessage_LinkPreview(t *testing.T) {
 	}
 }
 
+// TestNormalizeDataMessage_LinkPreviewKind checks a safe link preview
+// maps to MediaLink, the same kind WhatsApp and Telegram use, so the
+// UI shows it as a link card and CapMedia's title/description caps
+// apply to it.
+func TestNormalizeDataMessage_LinkPreviewKind(t *testing.T) {
+	t.Parallel()
+
+	msg := &signalpb.DataMessage{
+		Preview: []*signalpb.Preview{{
+			Url: proto.String("https://example.com/a"), Title: proto.String("A page"), Description: proto.String("about a thing"),
+		}},
+	}
+
+	got, _ := normalizeDataMessage(aci, "Alice", 1700000000008, msg, false)
+
+	if got.Media == nil || got.Media.Kind != domain.MediaLink {
+		t.Fatalf("Media = %+v, want Kind %q", got.Media, domain.MediaLink)
+	}
+	if got.Media.URL != "https://example.com/a" || got.Media.Title != "A page" || got.Media.Description != "about a thing" {
+		t.Errorf("Media = %+v", got.Media)
+	}
+}
+
 // TestBodyRanges_Formatting checks every style range maps to the
 // matching span kind, and a mention range is dropped from formatting
 // (see TestMentions).

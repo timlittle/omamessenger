@@ -141,10 +141,10 @@ func TestApplyBackupMedia_LinkPreviewWhenNoAttachment(t *testing.T) {
 	if att != nil {
 		t.Error("applyBackupMedia() returned an attachment for a link preview")
 	}
-	if m.Media == nil || m.Media.URL != "https://example.com/a" || m.Media.Title != "A page" {
+	if m.Media == nil || m.Media.Kind != domain.MediaLink || m.Media.URL != "https://example.com/a" || m.Media.Title != "A page" {
 		t.Errorf("Media = %+v", m.Media)
 	}
-	if want := domain.MediaPlaceholder(domain.MediaFile); m.Text != want {
+	if want := domain.MediaPlaceholder(domain.MediaLink); m.Text != want {
 		t.Errorf("Text = %q, want the placeholder %q with no body text", m.Text, want)
 	}
 }

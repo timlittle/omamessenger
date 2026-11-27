@@ -178,7 +178,7 @@ func previewMedia(p *signalpb.Preview) *domain.Media {
 	}
 
 	return &domain.Media{
-		Kind:        domain.MediaFile,
+		Kind:        domain.MediaLink,
 		URL:         url,
 		Title:       p.GetTitle(),
 		Description: p.GetDescription(),

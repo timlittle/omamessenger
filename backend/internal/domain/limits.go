@@ -350,13 +350,16 @@ func CapMedia(media *Media) *Media {
 		media.Thumb = ""
 	}
 
+	// Title and Description are capped for every kind, not only
+	// MediaLink: a connector that tags a link preview with the wrong
+	// kind must not be able to smuggle an unbounded field past this.
+	media.SiteName = capText(media.SiteName, MaxLinkPreviewFieldLength)
+	media.Title = capText(media.Title, MaxLinkPreviewFieldLength)
+	media.Description = capText(media.Description, MaxLinkPreviewDescriptionLength)
+
 	switch media.Kind {
 	case MediaPoll:
 		capPoll(media.Poll)
-	case MediaLink:
-		media.SiteName = capText(media.SiteName, MaxLinkPreviewFieldLength)
-		media.Title = capText(media.Title, MaxLinkPreviewFieldLength)
-		media.Description = capText(media.Description, MaxLinkPreviewDescriptionLength)
 	case MediaSticker:
 		if UTF16Len(media.Emoji) > MaxStickerEmojiLength {
 			media.Emoji = ""

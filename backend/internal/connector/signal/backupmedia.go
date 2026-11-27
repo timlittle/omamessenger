@@ -84,7 +84,7 @@ func backupPreviewMedia(p *backuppb.LinkPreview) *domain.Media {
 	}
 
 	return &domain.Media{
-		Kind:        domain.MediaFile,
+		Kind:        domain.MediaLink,
 		URL:         url,
 		Title:       p.GetTitle(),
 		Description: p.GetDescription(),
