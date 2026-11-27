@@ -30,15 +30,19 @@ func (c *Connector) handleEvent(ctx context.Context, sink connector.Sink, evt ev
 }
 
 // handleChatEvent dispatches a chat event's own content: a text
-// message, a typing indicator or an edit.
+// message, a typing indicator or an edit. Signal syncs a message sent
+// from the user's own other device as a chat event whose Sender is
+// the signed-in account itself; that must be reported as outgoing,
+// never as if the chat's other party had sent it.
 func (c *Connector) handleChatEvent(ctx context.Context, sink connector.Sink, e *events.ChatEvent) {
+	outgoing := e.Info.Sender == c.selfID()
 	switch content := e.Event.(type) {
 	case *signalpb.DataMessage:
-		c.handleDataMessage(ctx, sink, e.Info, content, false)
+		c.handleDataMessage(ctx, sink, e.Info, content, outgoing)
 	case *signalpb.TypingMessage:
 		c.handleTyping(ctx, sink, e.Info, content)
 	case *signalpb.EditMessage:
-		c.handleEdit(ctx, sink, e.Info, content)
+		c.handleEdit(ctx, sink, e.Info, content, outgoing)
 	}
 }
 
@@ -168,15 +172,16 @@ func (c *Connector) handleTyping(ctx context.Context, sink connector.Sink, info 
 }
 
 // handleEdit reports a message's text, formatting and media changing
-// after it was sent.
-func (c *Connector) handleEdit(ctx context.Context, sink connector.Sink, info events.MessageInfo, edit *signalpb.EditMessage) {
+// after it was sent. outgoing is true for an edit Signal synced from
+// the user's own other device (see handleChatEvent).
+func (c *Connector) handleEdit(ctx context.Context, sink connector.Sink, info events.MessageInfo, edit *signalpb.EditMessage, outgoing bool) {
 	data := edit.GetDataMessage()
 	if data == nil {
 		return
 	}
 
 	name := c.resolveSenderName(ctx, info.Sender)
-	m, ptr := normalizeDataMessage(info.Sender, name, edit.GetTargetSentTimestamp(), data, false)
+	m, ptr := normalizeDataMessage(info.Sender, name, edit.GetTargetSentTimestamp(), data, outgoing)
 	m.Edited = true
 	m.MentionsMe = mentionsSelf(m.Mentions, c.selfID())
 	resolveMentionNames(m.Mentions, c.nameFor)

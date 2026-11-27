@@ -75,6 +75,32 @@ func TestHandleEvent_TextMessage(t *testing.T) {
 	}
 }
 
+// TestHandleEvent_SyncedOutgoingMessage checks that a message Signal
+// syncs from the user's own other device - its own Sender is the
+// signed-in account's own ACI - is reported through History as
+// outgoing, never through Incoming as if the other party had sent it.
+func TestHandleEvent_SyncedOutgoingMessage(t *testing.T) {
+	t.Parallel()
+
+	self := uuid.New()
+	recipient := uuid.New()
+	dev := newFakeDevice(self)
+	c, sink := connectedTestConnector(dev)
+
+	info := events.MessageInfo{Sender: self, ChatID: recipient.String()}
+	msg := &signalpb.DataMessage{Body: proto.String("sent from my phone"), Timestamp: proto.Uint64(1)}
+
+	c.handleEvent(t.Context(), sink, &events.ChatEvent{Info: info, Event: msg})
+
+	history := sink.Messages()[recipient.String()]
+	if len(history) != 1 || !history[0].Outgoing {
+		t.Errorf("history = %+v, want one outgoing message", history)
+	}
+	if live := sink.LiveMessages()[recipient.String()]; len(live) != 0 {
+		t.Errorf("live messages = %+v, want none: a synced own message is not incoming", live)
+	}
+}
+
 // TestHandleEvent_Delete checks that a live delete reports the
 // message gone, targeting the deleting sender's own earlier message.
 func TestHandleEvent_Delete(t *testing.T) {
@@ -264,7 +290,7 @@ func TestHandleEdit_NoDataMessage(t *testing.T) {
 	c, sink := connectedTestConnector(dev)
 
 	info := events.MessageInfo{Sender: uuid.New(), ChatID: "x"}
-	c.handleEdit(t.Context(), sink, info, &signalpb.EditMessage{TargetSentTimestamp: proto.Uint64(1)})
+	c.handleEdit(t.Context(), sink, info, &signalpb.EditMessage{TargetSentTimestamp: proto.Uint64(1)}, false)
 
 	if len(sink.Lines()) != 0 {
 		t.Errorf("edit reported with no data message: %v", sink.Lines())
