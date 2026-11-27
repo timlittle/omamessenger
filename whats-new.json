@@ -1,6 +1,20 @@
 {
   "releases": [
     {
+      "version": "0.3.8",
+      "date": "2026-11-27",
+      "changes": [
+        "See the date while scrolling back through a chat",
+        "Press / in the chat list to search it",
+        "Archives, pins and blocks made on your phone or in another app now show up here",
+        "WhatsApp Business chats show the business name, even right after linking",
+        "WhatsApp senders are named by your saved contact name everywhere",
+        "Opening a link preview opens the message's own link, without a needless warning",
+        "More disguised and hidden-character links ask before opening",
+        "Many smaller fixes to drafts, scheduled messages, sounds and account setup"
+      ]
+    },
+    {
       "version": "0.3.7",
       "date": "2026-11-16",
       "changes": [
