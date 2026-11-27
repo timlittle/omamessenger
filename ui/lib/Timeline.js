@@ -198,11 +198,16 @@ function sameDay(msA, msB) {
 }
 
 // sameAuthor reports whether two messages come from the same side and
-// sender. An empty senderId (a connector bug; every sender should set
-// one) never counts as matching, even against itself, so such a
-// message is never merged into another's bubble group.
+// sender. Two outgoing messages are always this device's own user, so
+// they match even with no senderId (Commands.Send stores one with
+// none). For incoming messages, an empty senderId (a connector bug;
+// every sender should set one) never counts as matching, even against
+// itself, so such a message is never merged into another's group.
 function sameAuthor(a, b) {
-  return a.outgoing === b.outgoing && a.senderId !== '' && a.senderId === b.senderId;
+  if (a.outgoing !== b.outgoing) return false;
+  if (a.outgoing) return true;
+
+  return a.senderId !== '' && a.senderId === b.senderId;
 }
 
 // insertIndex is where message belongs in a newest-first list: before the

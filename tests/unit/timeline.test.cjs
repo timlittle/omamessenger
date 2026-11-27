@@ -99,6 +99,19 @@ test('annotate never groups two messages that both carry an empty sender id', ()
   assert.strictEqual(result[0].showSender, true);
 });
 
+test('annotate groups two of the user\'s own consecutive outgoing messages even with an empty sender id', () => {
+  // Commands.Send stores an outgoing message with no SenderID (see
+  // backend/internal/app/messages.go), so the empty-id rule above must
+  // not apply to the user's own messages: two of them are always the
+  // same author.
+  const msgs = [
+    msg('m2', new Date(2026, 9, 6, 10, 0).getTime(), '', true),
+    msg('m1', new Date(2026, 9, 6, 9, 57).getTime(), '', true)
+  ];
+  const result = Timeline.annotate(msgs, true, nowMs);
+  assert.strictEqual(result[0].groupedWithOlder, true);
+});
+
 test('annotate messages grouped when same sender within 5 minutes', () => {
   const msgs = [
     msg('m2', new Date(2026, 9, 6, 10, 0).getTime(), 'alice', false),
