@@ -5,52 +5,96 @@
 
 // planSync returns an array of operations to transform oldIds to newIds.
 // Each op is {op:"remove",index} or {op:"insert",index,id} or {op:"move",from,to}.
-// Applying them in order to oldIds must yield newIds.
+// Applying them in order to oldIds must yield newIds. Runs in O(n log n):
+// removes and inserts, then moves, each tracked with a Fenwick tree instead
+// of indexOf, so an unchanged list costs the same whether n is 10 or 10000.
 function planSync(oldIds, newIds) {
-  const result = [];
-  const current = oldIds.slice();
-  const oldSet = new Set(oldIds);
   const newSet = new Set(newIds);
+  const oldSet = new Set(oldIds);
 
-  // First pass: remove ids that are not in newIds.
-  for (let i = current.length - 1; i >= 0; i--) {
-    if (!newSet.has(current[i])) {
-      result.push({ op: 'remove', index: i });
-      current.splice(i, 1);
+  const removeOps = [];
+  for (let i = oldIds.length - 1; i >= 0; i--) {
+    if (!newSet.has(oldIds[i])) removeOps.push({ op: 'remove', index: i });
+  }
+  const keep = oldIds.filter((id) => newSet.has(id));
+
+  const { insertOps, current } = _planInserts(keep, newIds, oldSet);
+  const moveOps = _planMoves(current, newIds);
+
+  return removeOps.concat(insertOps, moveOps);
+}
+
+// _fenwickAdd adds delta at 0-indexed position i of a 1-indexed Fenwick tree.
+function _fenwickAdd(tree, i, delta) {
+  for (let x = i + 1; x < tree.length; x += x & -x) tree[x] += delta;
+}
+
+// _fenwickSum returns the inclusive prefix sum through 0-indexed position i.
+function _fenwickSum(tree, i) {
+  let sum = 0;
+  for (let x = i + 1; x > 0; x -= x & -x) sum += tree[x];
+  return sum;
+}
+
+// _planInserts returns the insert ops for ids in newIds that keep (the
+// surviving old ids, in their old relative order) does not have yet, plus
+// the resulting array (current) that _planMoves then reorders. Each new id
+// is anchored to the keep id it follows in newIds; a Fenwick tree keyed by
+// that anchor tracks how many earlier inserts land at or before it, which is
+// what an indexOf against a live array would otherwise have to rescan for.
+function _planInserts(keep, newIds, oldSet) {
+  const gapCount = keep.length + 1;
+  const anchorTree = new Array(gapCount + 1).fill(0);
+  const buckets = Array.from({ length: gapCount }, () => []);
+  const insertOps = [];
+
+  const keepPos = new Map();
+  keep.forEach((id, i) => keepPos.set(id, i));
+
+  let currentGap = 0;
+  for (const id of newIds) {
+    if (oldSet.has(id)) {
+      currentGap = keepPos.get(id) + 1;
+      continue;
     }
+
+    const index = currentGap + _fenwickSum(anchorTree, currentGap);
+    insertOps.push({ op: 'insert', index, id });
+    buckets[currentGap].push(id);
+    _fenwickAdd(anchorTree, currentGap, 1);
   }
 
-  // Second pass: insert ids that are in newIds but not yet in current.
-  // Process newIds from left to right, inserting into current at the right
-  // position as we encounter each new id.
-  let currentPos = 0;
+  const current = [];
+  for (let g = 0; g < keep.length; g++) {
+    current.push(...buckets[g], keep[g]);
+  }
+  current.push(...buckets[keep.length]);
+
+  return { insertOps, current };
+}
+
+// _planMoves returns the move ops that reorder current into newIds, in the
+// same "place newPos 0, 1, 2, ..." order the old indexOf-based pass used. A
+// Fenwick tree over current's original positions, flagging ids not yet
+// placed, gives each id's live index among the untouched remainder in
+// O(log n) instead of rescanning the array.
+function _planMoves(current, newIds) {
+  const origPos = new Map();
+  current.forEach((id, i) => origPos.set(id, i));
+
+  const remainingTree = new Array(current.length + 2).fill(0);
+  for (let i = 0; i < current.length; i++) _fenwickAdd(remainingTree, i, 1);
+
+  const moveOps = [];
   for (let newPos = 0; newPos < newIds.length; newPos++) {
-    const id = newIds[newPos];
+    const pos = origPos.get(newIds[newPos]);
+    const oldPos = newPos + _fenwickSum(remainingTree, pos) - 1;
 
-    if (!oldSet.has(id)) {
-      // This is a new id; insert it at currentPos.
-      result.push({ op: 'insert', index: currentPos, id });
-      current.splice(currentPos, 0, id);
-      currentPos++;
-    } else {
-      // This id is already in current; advance currentPos to its position.
-      currentPos = current.indexOf(id) + 1;
-    }
+    if (oldPos !== newPos) moveOps.push({ op: 'move', from: oldPos, to: newPos });
+    _fenwickAdd(remainingTree, pos, -1);
   }
 
-  // Third pass: move any ids that are out of order.
-  for (let newPos = 0; newPos < newIds.length; newPos++) {
-    const id = newIds[newPos];
-    const oldPos = current.indexOf(id);
-
-    if (oldPos !== newPos) {
-      result.push({ op: 'move', from: oldPos, to: newPos });
-      current.splice(oldPos, 1);
-      current.splice(newPos, 0, id);
-    }
-  }
-
-  return result;
+  return moveOps;
 }
 
 // apply returns a new array after applying ops to ids.

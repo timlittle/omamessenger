@@ -195,3 +195,36 @@ test('property test: planSync with 500 random pairs', () => {
     );
   }
 });
+
+test('planSync with 5000 ids and one moved stays linear and minimal', () => {
+  const size = 5000;
+  const oldIds = [];
+  for (let i = 0; i < size; i++) oldIds.push('id_' + i);
+
+  // Move the last id to the front; everything else keeps its relative order.
+  const newIds = [oldIds[size - 1], ...oldIds.slice(0, size - 1)];
+
+  const start = Date.now();
+  const ops = ListSync.planSync(oldIds, newIds);
+  const elapsed = Date.now() - start;
+
+  // A generous bound: an accidental O(n^2) rescan over 5000 ids would take
+  // far longer than this on any machine running the test suite.
+  assert.ok(elapsed < 2000, `planSync took ${elapsed}ms for ${size} ids`);
+
+  assert.deepEqual(ops, [{ op: 'move', from: size - 1, to: 0 }]);
+  assert.deepEqual(ListSync.apply(oldIds, ops), newIds);
+});
+
+test('planSync with 5000 unchanged ids produces no operations', () => {
+  const size = 5000;
+  const ids = [];
+  for (let i = 0; i < size; i++) ids.push('id_' + i);
+
+  const start = Date.now();
+  const ops = ListSync.planSync(ids, ids.slice());
+  const elapsed = Date.now() - start;
+
+  assert.ok(elapsed < 2000, `planSync took ${elapsed}ms for ${size} unchanged ids`);
+  assert.deepEqual(ops, []);
+});
