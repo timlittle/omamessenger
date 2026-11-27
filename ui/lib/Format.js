@@ -171,15 +171,28 @@ function cutByNarrowSpace(text, end, continuesLookup) {
   return NARROW_SPACE_CHAR.test(text[end] || '') && continuesLookup[end + 1];
 }
 
+// cutByNarrowSpaceBefore is cutByNarrowSpace's mirror for a match's own
+// start: true when the character right before start is a narrow space
+// that itself follows more URL-shaped text, so the match is really the
+// second half of one run a narrow space only looks like it broke.
+function cutByNarrowSpaceBefore(text, start) {
+  return start > 1 && NARROW_SPACE_CHAR.test(text[start - 1]) && URL_TOKEN_CHAR.test(text[start - 2]);
+}
+
 // linkify turns http(s) URLs in escaped text into anchors, in color when
 // given, adding one {url, displayText, suspicious} entry to anchors for each
 // (see messageLinkAnchors). The href is the anchor's index (see linkHref);
 // the url is unescaped. suspicious means a caller must confirm before
 // opening: the message hides a format character, the URL itself carries a
 // hidden or unusual character or a real RTL letter, it was cut short by a
-// span or mention boundary, or by a narrow space with more URL-shaped text
-// right after it (see docs/decisions.md).
-function linkify(escaped, color, anchors = [], boundaryContinues = false, hiddenCharAnywhere = false) {
+// span or mention boundary or a narrow space with more URL-shaped text
+// right after it, or - the mirror of all three - it starts right where a
+// boundary cut it off from more URL-shaped text before it (cutAtStart is
+// true exactly when the caller's own text, outside this escaped fragment,
+// ended in a URL character right before this fragment began) or right
+// after a narrow space that itself follows URL-shaped text (see
+// docs/decisions.md).
+function linkify(escaped, color, anchors = [], boundaryContinues = false, hiddenCharAnywhere = false, cutAtStart = false) {
   const style = color ? ` style="color:${color}"` : '';
   const continuesLookup = continuesURLTokenLookup(escaped);
   return escaped.replace(URL_PATTERN, (match, offset) => {
@@ -202,9 +215,16 @@ function linkify(escaped, color, anchors = [], boundaryContinues = false, hidden
     // never re-encodes (an apostrophe's "&#39;", say) makes
     // displayURL shorter than the real match it came from, which
     // missed a cut that really does reach the segment's end.
-    const cutShort = (boundaryContinues && matchEnd === escaped.length)
+    const cutShortAtEnd = (boundaryContinues && matchEnd === escaped.length)
       || cutByNarrowSpace(escaped, matchEnd, continuesLookup);
-    const suspicious = hiddenCharAnywhere || cutShort || RTL_LETTER.test(url) || HIDDEN_OR_UNUSUAL_CHAR.test(url);
+    // offset === 0 is required for cutAtStart: a cut right before this
+    // fragment only explains a match that starts at the fragment's own
+    // first character, never one further in that already has plain
+    // text of its own in front of it.
+    const cutShortAtStart = (cutAtStart && offset === 0)
+      || cutByNarrowSpaceBefore(escaped, offset);
+    const suspicious = hiddenCharAnywhere || cutShortAtEnd || cutShortAtStart
+      || RTL_LETTER.test(url) || HIDDEN_OR_UNUSUAL_CHAR.test(url);
     anchors.push({ url, displayText: url, suspicious });
     return `<a href="${href}"${style}>${displayURL}</a>${trailing}`;
   });
@@ -317,8 +337,14 @@ var HIDDEN_CHAR_IN_LABEL = /[\x00-\x1f\x7f\u00AD\u061C\u180E\u200B-\u200F\u202A-
 // label, via HIDDEN_CHAR_IN_LABEL - see linkify and styledSegment).
 var BIDI_OR_FORMAT_CHAR = /[\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/;
 
-// URL_TOKEN_CHAR matches a character URL_PATTERN's body would consume; keep the two in sync.
-var URL_TOKEN_CHAR = /[^\u0009\u000a\u000b\u000c\u000d \u00A0\u1680\u2028\u2029\u202F\u205F\u3000\u2000-\u200A<\x22&]/;
+// URL_TOKEN_CHAR matches a character URL_PATTERN's body would consume;
+// keep the two in sync. escapeHtml always turns a raw '<', '"' or '&'
+// into an entity URL_PATTERN's body explicitly continues through, so
+// this tests a single raw or escaped character and must not exclude
+// any of the three: excluding them let a raw '&' (an ordinary query
+// separator) or an escaped '<'/'"' entity break the run a boundary
+// check needs to see as still continuing.
+var URL_TOKEN_CHAR = /[^\u0009\u000a\u000b\u000c\u000d \u00A0\u1680\u2028\u2029\u202F\u205F\u3000\u2000-\u200A]/;
 
 // continuesURLTokenLookup returns, for every position in text, whether a
 // URL-shaped run continues there beyond trailing punctuation. One backward
@@ -517,7 +543,11 @@ function styledSegment(text, start, end, linkColor, active, anchors = [], hidden
   const continues = continuesLookup || continuesURLTokenLookup(text);
   const segment = text.slice(start, end);
   const link = active.find((r) => r.kind === 'link');
-  let html = link ? plainHtml(segment) : lineHtml(segment, linkColor, anchors, continues[end], hiddenCharAnywhere);
+  // True when the character right before this segment is itself part
+  // of a URL-shaped run: this segment's own start is then a boundary
+  // cut, not a fresh link beginning (mirrors startsMidURL below).
+  const cutAtStart = start > 0 && URL_TOKEN_CHAR.test(text[start - 1]);
+  let html = link ? plainHtml(segment) : lineHtml(segment, linkColor, anchors, continues[end], hiddenCharAnywhere, cutAtStart);
 
   if (active.some((r) => r.kind === 'code' || r.kind === 'pre')) {
     html = `<span style="font-family:monospace">${html}</span>`;
@@ -568,21 +598,25 @@ function mentionHtml(text, linkColor, mentions, anchors = []) {
       continue;
     }
 
-    html += lineHtml(text.slice(pos, m.offset), linkColor, anchors, continuesLookup[m.offset], hiddenCharAnywhere);
+    const cutAtStart = pos > 0 && URL_TOKEN_CHAR.test(text[pos - 1]);
+    html += lineHtml(text.slice(pos, m.offset), linkColor, anchors, continuesLookup[m.offset], hiddenCharAnywhere, cutAtStart);
     const boldEnd = m.offset + m.length;
     html += `<b>${lineHtml(text.slice(m.offset, boldEnd), linkColor, anchors, continuesLookup[boldEnd], hiddenCharAnywhere)}</b>`;
     pos = boldEnd;
   }
 
-  return html + lineHtml(text.slice(pos), linkColor, anchors, false, hiddenCharAnywhere);
+  const trailingCutAtStart = pos > 0 && URL_TOKEN_CHAR.test(text[pos - 1]);
+  return html + lineHtml(text.slice(pos), linkColor, anchors, false, hiddenCharAnywhere, trailingCutAtStart);
 }
 
 // lineHtml is messageHtml's handling for a stretch of text that is not a
 // table: escape it, link URLs, and keep its line breaks and runs of
 // spaces. anchors collects one {url, displayText, suspicious} entry
-// per autolinked URL (see linkify and messageLinkAnchors).
-function lineHtml(text, linkColor, anchors = [], boundaryContinues = false, hiddenCharAnywhere = false) {
-  return linkify(escapeHtml(text), linkColor, anchors, boundaryContinues, hiddenCharAnywhere)
+// per autolinked URL (see linkify and messageLinkAnchors). cutAtStart
+// carries forward whether this text's own start is where a span or
+// mention boundary cut it off from more URL-shaped text in the caller.
+function lineHtml(text, linkColor, anchors = [], boundaryContinues = false, hiddenCharAnywhere = false, cutAtStart = false) {
+  return linkify(escapeHtml(text), linkColor, anchors, boundaryContinues, hiddenCharAnywhere, cutAtStart)
     .replace(/ (?= )/g, '&nbsp;').replace(/\r?\n/g, '<br>');
 }
 

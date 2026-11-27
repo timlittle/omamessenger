@@ -315,6 +315,68 @@ test('messageLinkAnchors does not flag an ordinary span link suspicious', () => 
   assert.strictEqual(anchors[0].suspicious, false);
 });
 
+// A spoiler span adds no markup, so its own text renders as a separate
+// segment glued right onto the plain text before it. When that whole
+// stretch is one continuous URL-shaped run, the spoiler's half must be
+// flagged suspicious the same way the plain half already is cut short
+// at its own end - not treated as a fresh, innocent link.
+test('messageLinkAnchors flags both halves when a spoiler span splits one URL-shaped run', () => {
+  const text = 'https://bank.example/login?next=https://evil.example/login';
+  const splitAt = text.indexOf('https://evil.example');
+  const spans = [{ kind: 'spoiler', start: splitAt, end: text.length }];
+  const anchors = Format.messageLinkAnchors(text, [], spans);
+  assert.strictEqual(anchors.length, 2);
+  assert.strictEqual(anchors[0].suspicious, true);
+  assert.strictEqual(anchors[1].suspicious, true);
+  assert.strictEqual(anchors[1].url, 'https://evil.example/login');
+});
+
+// A hair space (U+200A) renders almost invisibly, same as the narrow
+// no-break space case above, so both halves of a run it splits must be
+// flagged - not only the one before the space.
+test('linkify flags both halves when a hair space splits one URL-shaped run', () => {
+  const hairSpace = String.fromCharCode(0x200a);
+  const anchors = [];
+  Format.linkify('https://bank.example/?next=' + hairSpace + 'https://evil.example/', null, anchors);
+  assert.strictEqual(anchors.length, 2);
+  assert.strictEqual(anchors[0].suspicious, true);
+  assert.strictEqual(anchors[1].suspicious, true);
+  assert.strictEqual(anchors[1].url, 'https://evil.example/');
+});
+
+// A text-URL span glued directly onto a run that ends in a literal '&'
+// (an ordinary query separator, escaped to "&amp;") is still the second
+// half of one continuous URL-shaped run, not a fresh link: URL_TOKEN_CHAR
+// must not exclude '&' just because URL_PATTERN's own exclusion list
+// does, since URL_PATTERN's body continues through the escaped entity.
+test('messageLinkAnchors flags a span link suspicious when it starts right after a literal ampersand', () => {
+  const prefix = 'https://bank.example/?a=1&';
+  const label = 'https://evil.example/';
+  const text = prefix + label;
+  const spans = [{ kind: 'link', start: prefix.length, end: text.length, url: 'https://evil.example/' }];
+  const anchors = Format.messageLinkAnchors(text, [], spans);
+  assert.strictEqual(anchors.length, 2);
+  assert.strictEqual(anchors[1].suspicious, true);
+});
+
+// A link right at the very start of the message, or right after an
+// ordinary space, is a fresh link with nothing before it to be cut off
+// from - it must never be flagged just because the start-side checks
+// now exist.
+test('messageLinkAnchors does not flag a link suspicious at the very start of the text', () => {
+  const anchors = Format.messageLinkAnchors('https://example.com/path', [], []);
+  assert.strictEqual(anchors[0].suspicious, false);
+});
+
+test('messageLinkAnchors does not flag a span link suspicious after an ordinary space', () => {
+  const prefix = 'see ';
+  const label = 'https://example.com/a';
+  const text = prefix + label;
+  const spans = [{ kind: 'link', start: prefix.length, end: text.length, url: 'https://example.com/a' }];
+  const anchors = Format.messageLinkAnchors(text, [], spans);
+  assert.strictEqual(anchors[0].suspicious, false);
+});
+
 // RTL_LETTER must cover every strong right-to-left script, not just the
 // ones in the Basic Multilingual Plane's main Hebrew/Arabic blocks.
 test('linkify flags a URL suspicious for a Samaritan letter, in the gap the BMP ranges used to skip', () => {
