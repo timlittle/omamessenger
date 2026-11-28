@@ -52,20 +52,34 @@ function trimTrailingSlashes(text) {
 // and no scheme folded into one "web" scheme, the scheme and host
 // case-folded and a leading "www." on the host dropped, and the path
 // stripped of a trailing slash but kept case-sensitive, since short
-// links and invite codes are case-sensitive. normalizeTarget and
-// previewTarget share this so a host or path comparison never drifts
-// from how the two whole targets are compared.
+// links and invite codes are case-sensitive. The scheme is any RFC
+// 3986 "scheme:" prefix (a letter, then letters, digits, "+", "-" or
+// "."), not only one followed by "//": a label reading
+// "https://mailto:victim@example.com" used to fold "mailto:" into an
+// ordinary web host, matching the mailto: url it really opens with no
+// question. A scheme with no "//" authority (mailto:, or tg: written
+// without one) has no host to extract, so its whole remainder becomes
+// the path instead. normalizeTarget and previewTarget share this so a
+// host or path comparison never drifts from how the two whole targets
+// are compared.
 function targetParts(text) {
   const trimmed = (text || '').trim();
-  const match = /^([a-z][a-z0-9+.-]*):\/\//i.exec(trimmed);
-  const scheme = match ? match[1].toLowerCase() : '';
-  const rest = match ? trimmed.slice(match[0].length) : trimmed;
+  const match = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(trimmed);
+  const rawScheme = match ? match[1].toLowerCase() : '';
+  const afterScheme = match ? trimmed.slice(match[0].length) : trimmed;
+  const web = rawScheme === '' || rawScheme === 'http' || rawScheme === 'https';
+  const scheme = web ? 'web' : rawScheme;
+
+  if (match && !afterScheme.startsWith('//')) {
+    return { scheme, host: '', path: trimTrailingSlashes(afterScheme) };
+  }
+
+  const rest = afterScheme.startsWith('//') ? afterScheme.slice(2) : afterScheme;
   const cut = rest.search(/[/?#]/);
   const host = (cut < 0 ? rest : rest.slice(0, cut)).toLowerCase().replace(/^www\./, '');
   const path = cut < 0 ? '' : rest.slice(cut);
-  const web = scheme === '' || scheme === 'http' || scheme === 'https';
 
-  return { scheme: web ? 'web' : scheme, host, path: trimTrailingSlashes(path) };
+  return { scheme, host, path: trimTrailingSlashes(path) };
 }
 
 // normalizeTarget reduces text to "scheme|host|path" for sameTarget

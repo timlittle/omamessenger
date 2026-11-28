@@ -126,6 +126,28 @@ test('needsConfirmation ignores a missing scheme on a web link', () => {
   assert.strictEqual(Links.needsConfirmation('example.com/page', 'https://example.com/page'), false);
 });
 
+test('needsConfirmation is true when a label names a scheme with no "//" that the url does not share', () => {
+  // targetParts used to only recognise a scheme followed by "//", so a
+  // label like "https://mailto:victim@example.com" folded "mailto:…"
+  // into an ordinary web host instead of a real, different scheme,
+  // matching the mailto: url it actually opens with no question.
+  assert.strictEqual(Links.needsConfirmation('https://mailto:victim@example.com', 'mailto:victim@example.com'), true);
+  assert.strictEqual(Links.needsConfirmation('https://tg:resolve?domain=evil_bot', 'tg:resolve?domain=evil_bot'), true);
+});
+
+test('sameTarget still matches an ordinary bare label against its own url', () => {
+  assert.strictEqual(Links.sameTarget('example.com/page', 'example.com/page'), true);
+  assert.strictEqual(Links.sameTarget('example.com/page', 'https://example.com/page'), true);
+});
+
+test('sameTarget still matches a label and url that both use a "scheme://" authority', () => {
+  assert.strictEqual(Links.sameTarget('tg://resolve?domain=x', 'tg://resolve?domain=x'), true);
+});
+
+test('sameTarget matches a label and url that both name the same scheme with no "//" authority', () => {
+  assert.strictEqual(Links.sameTarget('mailto:a@example.com', 'mailto:a@example.com'), true);
+});
+
 test('needsConfirmation is true for a non-ASCII host even when the visible text is the url itself', () => {
   // hostForDisplay already escapes the lookalike glyphs for display,
   // but a plain autolink whose own text equals its href would
