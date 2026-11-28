@@ -132,17 +132,37 @@ function hasNonASCIIHost(url) {
   return /[^\x00-\x7f]/.test(urlHost(url));
 }
 
+// hasPercentEncodedAuthority reports whether an http(s) url's
+// authority (everything between "//" and the first "/", "?" or "#")
+// carries a "%": a browser decodes the authority before resolving a
+// host, so an ASCII-only authority such as
+// "accounts.google.com%2E%65%76%69%6C%2E%63%6F%6D" still opens
+// "accounts.google.com.evil.com" even though hasNonASCIIHost's own
+// check of the literal text sees nothing unusual. Checked on the raw
+// text, never decoded, since decoding here would just repeat the
+// browser's own trick.
+function hasPercentEncodedAuthority(url) {
+  const match = /^https?:\/\//i.exec(url || '');
+  if (!match) {
+    return false;
+  }
+
+  const authority = url.slice(match[0].length).split(/[/?#]/, 1)[0];
+  return authority.includes('%');
+}
+
 // needsConfirmation reports whether a link's visible text could
 // mislead about where it actually goes: a query-string mailto (see
 // isQueryMailto), a suspicious anchor flagged by Format.js (a bidi
 // character, or a span cut short of a full URL), a host with a
-// non-ASCII character (see hasNonASCIIHost), a userinfo part that
+// non-ASCII character (see hasNonASCIIHost), a percent-encoded
+// authority (see hasPercentEncodedAuthority), a userinfo part that
 // hides the real host (see hasUserinfo), a label whose own explicit
 // scheme differs from the address's (see schemeDowngrade), or a
 // textual mismatch (see sameTarget).
 function needsConfirmation(displayText, url, suspicious = false) {
   return suspicious || isQueryMailto(url) || hasNonASCIIHost(url) || hasUserinfo(url) ||
-    schemeDowngrade(displayText, url) || !sameTarget(displayText, url);
+    hasPercentEncodedAuthority(url) || schemeDowngrade(displayText, url) || !sameTarget(displayText, url);
 }
 
 // resolveClickedLink turns href, from Qt's onLinkActivated, into
@@ -391,9 +411,11 @@ function mailtoDestinationSummary(rest) {
 // tg:, and the recipients for mailto:. Returns null when there is
 // nothing meaningful to show (an http(s) link with no authority, or a
 // mailto: with no recipient at all); otherwise always carries
-// "tooLong", true when url can't be shown in full at all, in which
-// case value is empty and the caller must refuse to open it rather
-// than show or offer to open any partial version.
+// "tooLong", true when url can't be shown in full at all - including
+// an http(s) authority that carries a "%", which could decode to a
+// different host than it shows (see hasPercentEncodedAuthority) - in
+// which case value is empty and the caller must refuse to open it
+// rather than show or offer to open any partial version.
 function linkDestinationSummary(url) {
   const text = (url || '').trim();
   const match = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(text);
@@ -405,6 +427,10 @@ function linkDestinationSummary(url) {
 
   if (scheme === 'mailto') {
     return mailtoDestinationSummary(text.slice(match[0].length));
+  }
+
+  if (hasPercentEncodedAuthority(text)) {
+    return { label: 'Domain', value: '', tooLong: true };
   }
 
   const host = urlHost(text);

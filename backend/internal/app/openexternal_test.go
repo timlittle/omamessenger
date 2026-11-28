@@ -114,6 +114,24 @@ func TestOpenLink_RefusesADisallowedScheme(t *testing.T) {
 	}
 }
 
+// TestOpenLink_RefusesAPercentEncodedAuthority confirms a host with a
+// "%" in it never reaches the opener: a browser decodes the authority
+// before resolving a host, so an ASCII-only authority can still open a
+// different, real domain than the one it shows.
+func TestOpenLink_RefusesAPercentEncodedAuthority(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, false)
+
+	err := f.commands.OpenLink(t.Context(), "https://accounts.google.com%2E%65%76%69%6C%2E%63%6F%6D/login")
+	if !errors.Is(err, app.ErrInvalidInput) {
+		t.Fatalf("err = %v, want app.ErrInvalidInput", err)
+	}
+	if got := f.opener.lastURI(); got != "" {
+		t.Errorf("Open was called with %q despite the percent-encoded authority", got)
+	}
+}
+
 // TestOpenLink_FailsWithAnUnavailableReasonWhenTheOpenerFails confirms
 // an URIOpener failure (the portal unreachable, say) becomes an
 // *app.OpenError naming reason "unavailable", the UI's own cue to

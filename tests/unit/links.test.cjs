@@ -140,6 +140,20 @@ test('needsConfirmation stays false for an ordinary ASCII host whose text matche
   assert.strictEqual(Links.needsConfirmation('https://example.com/page', 'https://example.com/page'), false);
 });
 
+test('needsConfirmation is true for a percent-encoded authority even when the visible text is the url itself', () => {
+  // A browser decodes the host first, so an ASCII-only authority that
+  // carries "%2E" can still resolve to a different, real domain; a
+  // bare autolink whose text equals its own href must not skip the
+  // dialog just because sameTarget alone would pass it.
+  const url = 'https://accounts.google.com%2E%65%76%69%6C%2E%63%6F%6D/login';
+  assert.strictEqual(Links.needsConfirmation(url, url), true);
+});
+
+test('needsConfirmation is true for a percent-encoded host hiding a lookalike domain, even when the visible text is the url itself', () => {
+  const url = 'https://%D0%B0pple.com/support';
+  assert.strictEqual(Links.needsConfirmation(url, url), true);
+});
+
 test('needsConfirmation is true when the visible text names a different destination', () => {
   assert.strictEqual(Links.needsConfirmation('click here', 'https://evil.example.com'), true);
   assert.strictEqual(Links.needsConfirmation('https://good.example.com', 'https://evil.example.com'), true);
@@ -691,4 +705,14 @@ test('cannotOpenSafely is true for a tg: link too long to show in full', () => {
 
 test('cannotOpenSafely is false for an http(s) link, which never carries a tooLong summary', () => {
   assert.strictEqual(Links.cannotOpenSafely('https://example.com/' + 'a'.repeat(400)), false);
+});
+
+test('cannotOpenSafely is true for an http(s) link whose authority is percent-encoded', () => {
+  assert.strictEqual(Links.cannotOpenSafely('https://accounts.google.com%2E%65%76%69%6C%2E%63%6F%6D/login'), true);
+  assert.strictEqual(Links.cannotOpenSafely('https://%D0%B0pple.com/support'), true);
+});
+
+test('linkDestinationSummary refuses an http(s) link whose authority is percent-encoded', () => {
+  const summary = Links.linkDestinationSummary('https://accounts.google.com%2E%65%76%69%6C%2E%63%6F%6D/login');
+  assert.deepEqual(summary, { label: 'Domain', value: '', tooLong: true });
 });
