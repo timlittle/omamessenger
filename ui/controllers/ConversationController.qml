@@ -501,7 +501,7 @@ Item {
     if (!root.listController) return;
 
     const ids = root.listController.visibleIds();
-    const conversations = ids.map((id) => root.listController.findConversation(id)).filter((c) => c);
+    const conversations = root.listController.findConversations(ids);
     const ordered = delta > 0 ? conversations : conversations.slice().reverse();
     const around = root.activeId || root.listController.selectedId;
     const next = Selection.nextUnread(ordered, around);

@@ -143,6 +143,25 @@ test('upsertById empty list', () => {
   assert.deepEqual(result, [{ id: 'a', value: 1 }]);
 });
 
+test('indexById maps each item by its id', () => {
+  const list = [{ id: 'a', value: 1 }, { id: 'b', value: 2 }];
+  const result = ListSync.indexById(list);
+  assert.strictEqual(result.get('a').value, 1);
+  assert.strictEqual(result.get('b').value, 2);
+  assert.strictEqual(result.get('c'), undefined);
+});
+
+test('indexById on empty or missing list returns an empty map', () => {
+  assert.strictEqual(ListSync.indexById([]).size, 0);
+  assert.strictEqual(ListSync.indexById(undefined).size, 0);
+});
+
+test('indexById keeps the last item when ids repeat', () => {
+  const list = [{ id: 'a', value: 1 }, { id: 'a', value: 2 }];
+  const result = ListSync.indexById(list);
+  assert.strictEqual(result.get('a').value, 2);
+});
+
 // Mulberry32 PRNG for reproducible random tests
 function mulberry32(a) {
   return function() {

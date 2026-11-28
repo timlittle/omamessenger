@@ -115,6 +115,14 @@ function apply(ids, ops) {
   return result;
 }
 
+// indexById returns a Map from id to item, so a caller can look up many
+// items by id in O(1) each instead of scanning the list per lookup.
+function indexById(list) {
+  const result = new Map();
+  for (const item of list ?? []) result.set(item.id, item);
+  return result;
+}
+
 // upsertById returns a new array: replaces the element with the same id,
 // or inserts the item if not found, then keeps the array sorted by compare.
 // compare is a function(a, b) that returns <0, 0, or >0. Does not mutate input.

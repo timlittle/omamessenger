@@ -297,6 +297,16 @@ Item {
     return root._all.find((c) => c.id === id) ?? root._searchResults.find((c) => c.id === id) ?? null;
   }
 
+  // findConversations returns the conversations matching ids, in order,
+  // skipping any id not found. Indexes _all and _searchResults once
+  // rather than scanning them per id, so a caller stepping through many
+  // ids at once (an unread jump) stays linear instead of quadratic.
+  function findConversations(ids: var): var {
+    const allById = ListSync.indexById(root._all);
+    const searchById = ListSync.indexById(root._searchResults);
+    return ids.map((id) => allById.get(id) ?? searchById.get(id)).filter((c) => c);
+  }
+
   // _visible returns the conversations the rail filter currently covers,
   // from the search results while a query is active, otherwise the full
   // list, with any due reminder moved to the top (see Rail.dueFirst).
@@ -864,7 +874,8 @@ Item {
     const oldIds = [];
     for (let i = 0; i < listModel.count; i++) oldIds.push(listModel.get(i).id);
 
-    for (const op of ListSync.planSync(oldIds, visible.map((c) => c.id))) root._applyOp(op, visible);
+    const byId = ListSync.indexById(visible);
+    for (const op of ListSync.planSync(oldIds, visible.map((c) => c.id))) root._applyOp(op, byId);
     for (let i = 0; i < visible.length; i++) listModel.set(i, root._row(visible[i]));
   }
 
@@ -884,10 +895,12 @@ Item {
     });
   }
 
-  // _applyOp performs one ListSync operation on the ListModel.
-  function _applyOp(op: var, visible: var): void {
+  // _applyOp performs one ListSync operation on the ListModel. byId is the
+  // visible set indexed once by _syncModel, so an insert looks its row up
+  // in O(1) instead of scanning the list again for each one.
+  function _applyOp(op: var, byId: var): void {
     if (op.op === "remove") listModel.remove(op.index);
-    else if (op.op === "insert") listModel.insert(op.index, root._row(visible.find((c) => c.id === op.id)));
+    else if (op.op === "insert") listModel.insert(op.index, root._row(byId.get(op.id)));
     else if (op.op === "move") listModel.move(op.from, op.to, 1);
   }
 
