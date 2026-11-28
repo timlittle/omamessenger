@@ -109,35 +109,35 @@ ShellRoot {
     root.checkMailtoShowsRecipientInstead();
   }
 
-  // checkMailtoShowsRecipientInstead confirms a mailto: link, which
-  // has no separate authority host, shows its recipient on the same
-  // never-elided line instead of hiding it.
+  // checkMailtoShowsRecipientInstead confirms a short mailto: link,
+  // which has no separate authority host, shows its whole raw URL on
+  // the same never-elided line instead of hiding any of it.
   function checkMailtoShowsRecipientInstead(): void {
-    dialog.target = "mailto:person@example.com?body=hello";
+    const target = "mailto:person@example.com?body=hello";
+    dialog.target = target;
 
     const emphasis = Check.find(dialog, "dialogEmphasis");
     if (!emphasis) return Check.fail("no dialogEmphasis line found");
-    if (!emphasis.visible) return Check.fail("the emphasis line is not visible for a mailto: link naming a recipient");
-    if (emphasis.text.indexOf("person@example.com") < 0)
-      return Check.fail("the emphasis line does not name the recipient: " + JSON.stringify(emphasis.text));
+    if (!emphasis.visible) return Check.fail("the emphasis line is not visible for a short mailto: link");
+    if (emphasis.text !== "Opens: " + target)
+      return Check.fail("the emphasis line does not show the whole raw URL: " + JSON.stringify(emphasis.text));
 
-    root.checkMailtoHiddenRecipientAttackShowsItAnyway();
+    root.checkLongMailtoLinkOffersNoOpenChoice();
   }
 
-  // checkMailtoHiddenRecipientAttackShowsItAnyway confirms the
-  // review's own attack - a long, unrelated "body=" padding meant to
-  // push the real "to=" recipient off the elided description below -
-  // still shows that recipient in full on the emphasis line.
-  function checkMailtoHiddenRecipientAttackShowsItAnyway(): void {
-    dialog.target = "mailto:?body=" + "b".repeat(1500) + "&to=attacker@example.com";
+  // checkLongMailtoLinkOffersNoOpenChoice confirms the review's own
+  // attack - a long, unrelated "body=" padding followed by "#" and a
+  // planted "bcc=", long enough that no safe cut point is left to
+  // show it - drops Open from the dialog's own choices rather than
+  // showing a cut version that hides the planted recipient.
+  function checkLongMailtoLinkOffersNoOpenChoice(): void {
+    dialog.target = "mailto:boss@corp.com?body=" + "b".repeat(900) + "#&bcc=attacker@evil.example";
 
     const emphasis = Check.find(dialog, "dialogEmphasis");
-    if (!emphasis) return Check.fail("no dialogEmphasis line found");
-    if (!emphasis.visible) return Check.fail("the emphasis line is not visible for a mailto: link naming a recipient");
-    if (emphasis.text.indexOf("attacker@example.com") < 0)
-      return Check.fail("the emphasis line does not name the hidden recipient: " + JSON.stringify(emphasis.text));
-    if (emphasis.elide !== Text.ElideNone)
-      return Check.fail("the emphasis line elides instead of showing the recipient in full: elide = " + emphasis.elide);
+    if (emphasis && emphasis.visible)
+      return Check.fail("the emphasis line shows something for a mailto: link too long to show in full: " + JSON.stringify(emphasis.text));
+
+    if (Check.find(dialog, "openButton")) return Check.fail("a mailto: link too long to show in full still offers an Open anyway choice");
 
     root.checkShortTgLinkShowsWholeRawURL();
   }
