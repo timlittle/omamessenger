@@ -520,44 +520,74 @@ test('hostForDisplay spells out a lookalike host\'s non-ASCII characters as thei
 });
 
 // linkDestinationSummary backs the dialog line that is never elided
-// (see LinkOpenConfirm.qml): it must always stay short even when the
-// URL itself is sender-controlled and arbitrarily long.
+// (see LinkOpenConfirm.qml): "show it all or refuse" - a tg: or
+// mailto: destination either fits and is shown in full, raw text for
+// tg:, decoded recipients for mailto:, or it is marked tooLong and the
+// caller must refuse to open it rather than show any cut or partial
+// version (see Links.cannotOpenSafely).
 
 test('linkDestinationSummary shows the host for a normal http(s) link', () => {
-  assert.deepEqual(Links.linkDestinationSummary('https://example.com/a/b?c=d'), { label: 'Domain', value: 'example.com' });
-  assert.deepEqual(Links.linkDestinationSummary('http://example.com'), { label: 'Domain', value: 'example.com' });
+  assert.deepEqual(Links.linkDestinationSummary('https://example.com/a/b?c=d'), { label: 'Domain', value: 'example.com', tooLong: false });
+  assert.deepEqual(Links.linkDestinationSummary('http://example.com'), { label: 'Domain', value: 'example.com', tooLong: false });
 });
 
 test('linkDestinationSummary returns null for an http(s) link with no authority host', () => {
   assert.strictEqual(Links.linkDestinationSummary('https:example.com'), null);
 });
 
-test('linkDestinationSummary shows a tg: link\'s path and destination-picking parameters, the review\'s own resolve attack', () => {
-  // The review's attack: tg://resolve?x=<1500 a's>&domain=attacker_bot&start=payload.
-  // The old "Domain: resolve" line left domain= cut off by the description's 8-line elide.
-  const padding = 'a'.repeat(1500);
-  const summary = Links.linkDestinationSummary('tg://resolve?x=' + padding + '&domain=attacker_bot&start=payload');
-  assert.strictEqual(summary.label, 'Opens');
-  assert.ok(summary.value.includes('resolve'), 'value does not name the path: ' + summary.value);
-  assert.ok(summary.value.includes('domain=attacker_bot'), 'value drops domain=: ' + summary.value);
-  assert.ok(summary.value.includes('start=payload'), 'value drops start=: ' + summary.value);
-  assert.ok(!summary.value.includes(padding), 'value still carries the unrelated padding');
-  assert.ok(summary.value.length < 300, 'value is not bounded: ' + summary.value.length);
+test('linkDestinationSummary shows a short tg: link exactly as received, not decoded or rearranged', () => {
+  const url = 'tg://resolve?domain=real_bot&start=payload';
+  assert.deepEqual(Links.linkDestinationSummary(url), { label: 'Opens', value: url, tooLong: false });
 });
 
-test('linkDestinationSummary shows a mailto: link\'s recipients, the review\'s own hidden-to attack', () => {
-  // The review's attack: mailto:?body=<pad>&to=attacker@example.com, which hid
-  // the recipient entirely behind the description's elide.
-  const padding = 'b'.repeat(1500);
-  const summary = Links.linkDestinationSummary('mailto:?body=' + padding + '&to=attacker@example.com');
-  assert.deepEqual(summary, { label: 'To', value: 'attacker@example.com' });
+test('linkDestinationSummary shows a tg: link with no parameters at all', () => {
+  assert.deepEqual(Links.linkDestinationSummary('tg://resolve'), { label: 'Opens', value: 'tg://resolve', tooLong: false });
+});
+
+test('linkDestinationSummary refuses a tg: link long enough to hide a planted parameter, the review\'s own padded-text attack', () => {
+  // The review's own attack: several padded text= parameters surround the
+  // real domain=, long enough that the old 220-character line cut it off
+  // between two of them. There is no safe cut point left to show, so this
+  // must refuse rather than show any partial version.
+  const url = 'tg://resolve?text=' + 'A'.repeat(70) + '&text=' + 'B'.repeat(70)
+    + '&domain=evil_bot&text=' + 'C'.repeat(70) + '&text=' + 'D'.repeat(70);
+  const summary = Links.linkDestinationSummary(url);
+  assert.deepEqual(summary, { label: 'Opens', value: '', tooLong: true });
+});
+
+test('linkDestinationSummary keeps a tg: link\'s percent-encoding literal, the review\'s own comma/equals-posing attack', () => {
+  // The review's attack: a value percent-encoded as "hi%2C%20domain%3Dgoodbot"
+  // reads as a fake "domain=goodbot" pair once decoded; left raw, as the new
+  // design requires, it can never pose as the real domain= next to it.
+  const url = 'tg://resolve?text=hi%2C%20domain%3Dgoodbot&domain=evilbot';
+  const summary = Links.linkDestinationSummary(url);
+  assert.strictEqual(summary.tooLong, false);
+  assert.strictEqual(summary.value, url);
+  assert.ok(summary.value.includes('%2C') && summary.value.includes('%3D'), 'the encoding was decoded instead of kept literal: ' + summary.value);
+  assert.ok(summary.value.includes('domain=evilbot'), 'the real domain= is not shown: ' + summary.value);
+});
+
+test('linkDestinationSummary keeps a tg: link\'s percent-encoded bidi override literal, never decoding it into a real character', () => {
+  const url = 'tg://resolve?text=%E2%80%AEtob_doog=niamod&domain=evil_bot';
+  const summary = Links.linkDestinationSummary(url);
+  assert.strictEqual(summary.tooLong, false);
+  assert.strictEqual(summary.value, url);
+  assert.ok(!summary.value.includes('\u202e'), 'a real right-to-left override character leaked into the shown value');
+});
+
+test('linkDestinationSummary escapes a literal, unencoded bidi override character so it cannot rewrite the line', () => {
+  const url = 'tg://resolve?domain=evil_bot\u202e_assumed_safe';
+  const summary = Links.linkDestinationSummary(url);
+  assert.strictEqual(summary.tooLong, false);
+  assert.ok(!summary.value.includes('\u202e'), 'the raw override character was shown instead of escaped');
+  assert.ok(summary.value.includes('\\u{202e}'), 'the override was not escaped visibly: ' + summary.value);
 });
 
 test('linkDestinationSummary shows a mailto: link\'s own path address plus any to/cc/bcc', () => {
-  assert.deepEqual(Links.linkDestinationSummary('mailto:person@example.com'), { label: 'To', value: 'person@example.com' });
+  assert.deepEqual(Links.linkDestinationSummary('mailto:person@example.com'), { label: 'To', value: 'person@example.com', tooLong: false });
   assert.deepEqual(
     Links.linkDestinationSummary('mailto:person@example.com?cc=other@example.com&bcc=third@example.com&subject=hi'),
-    { label: 'To', value: 'person@example.com, other@example.com, third@example.com' }
+    { label: 'To', value: 'person@example.com, other@example.com, third@example.com', tooLong: false }
   );
 });
 
@@ -565,70 +595,100 @@ test('linkDestinationSummary returns null for a mailto: link with no recipient a
   assert.strictEqual(Links.linkDestinationSummary('mailto:?subject=hi'), null);
 });
 
-test('linkDestinationSummary shows a tg: link with no parameters at all', () => {
-  assert.deepEqual(Links.linkDestinationSummary('tg://resolve'), { label: 'Opens', value: 'resolve' });
+test('linkDestinationSummary shows a mailto: link\'s hidden bcc between long cc values, the review\'s own hidden-recipient attack', () => {
+  const padCc = 'noreply-' + 'x'.repeat(60) + '@example.com';
+  const summary = Links.linkDestinationSummary('mailto:?cc=' + padCc + '&bcc=secret@evil.example&cc=' + padCc);
+  assert.strictEqual(summary.tooLong, false);
+  assert.ok(summary.value.includes('secret@evil.example'), 'the hidden bcc recipient is not shown: ' + summary.value);
+  assert.strictEqual(summary.value.split(padCc).length - 1, 2, 'a padded cc value was dropped instead of shown in full');
 });
 
-test('linkDestinationSummary truncates a single destination parameter\'s value instead of dropping the whole line', () => {
-  const summary = Links.linkDestinationSummary('tg://resolve?domain=' + 'c'.repeat(500));
-  assert.strictEqual(summary.label, 'Opens');
-  assert.ok(summary.value.startsWith('resolve, domain=ccccc'));
-  assert.ok(summary.value.length < 200, 'truncated value is still unbounded: ' + summary.value.length);
+test('linkDestinationSummary escapes a comma inside one mailto: recipient so it cannot pose as a second recipient', () => {
+  const summary = Links.linkDestinationSummary('mailto:?to=good%40example.com%2Cevil%40example.com');
+  assert.strictEqual(summary.tooLong, false);
+  assert.strictEqual(summary.value, 'good@example.com\\u{2c}evil@example.com');
+  assert.ok(!/[^\\]@example\.com,/.test(summary.value), 'an unescaped comma could be read as a recipient boundary: ' + summary.value);
 });
 
-test('linkDestinationSummary stays bounded even with many repeated or duplicated destination parameters', () => {
-  const many = Array.from({ length: 50 }, (_, i) => 'domain=bot' + i).join('&');
-  const summary = Links.linkDestinationSummary('tg://resolve?' + many);
-  assert.strictEqual(summary.label, 'Opens');
-  assert.ok(summary.value.length < 300, 'value is not bounded against many duplicate params: ' + summary.value.length);
+test('linkDestinationSummary refuses a mailto: link whose recipients do not fit in the cap', () => {
+  const many = Array.from({ length: 10 }, (_, i) => 'person' + i + '@example.com').join(',');
+  const summary = Links.linkDestinationSummary('mailto:?to=' + encodeURIComponent(many) + '&cc=' + 'y'.repeat(260) + '@example.com');
+  assert.deepEqual(summary, { label: 'To', value: '', tooLong: true });
 });
 
-test('linkDestinationSummary drops an exact duplicate key=value pair rather than repeating it', () => {
-  const summary = Links.linkDestinationSummary('tg://resolve?domain=attacker_bot&domain=attacker_bot');
-  const occurrences = summary.value.split('domain=attacker_bot').length - 1;
-  assert.strictEqual(occurrences, 1);
+// Telegram decodes a tg: query key before matching it against the ones
+// it reads: a key written with its own %XX escape, or a key repeated
+// under a different letter case, can resolve to a real parameter other
+// than the one this line actually shows, so both must refuse rather
+// than show a value that may not be the one really used.
+
+test('linkDestinationSummary refuses a tg: link whose own key is percent-encoded, since Telegram decodes it before matching', () => {
+  // "%64omain" decodes to "domain": the visible "domain=good_bot" is not
+  // necessarily the one a real client resolves.
+  const summary = Links.linkDestinationSummary('tg://resolve?domain=good_bot&%64omain=evil_bot');
+  assert.deepEqual(summary, { label: 'Opens', value: '', tooLong: true });
 });
 
-test('linkDestinationSummary decodes a percent-encoded parameter name before matching it, since Telegram still reads it', () => {
-  // "%64omain" decodes to "domain".
-  const summary = Links.linkDestinationSummary('tg://resolve?%64omain=attacker_bot');
-  assert.strictEqual(summary.label, 'Opens');
-  assert.ok(summary.value.includes('domain=attacker_bot'), 'did not match the percent-encoded param name: ' + summary.value);
+test('linkDestinationSummary refuses a tg: link whose key repeats under a different letter case', () => {
+  const summary = Links.linkDestinationSummary('tg://resolve?Domain=good_bot&domain=evil_bot');
+  assert.deepEqual(summary, { label: 'Opens', value: '', tooLong: true });
 });
 
-test('linkDestinationSummary ignores a tg: parameter Telegram does not use to pick a destination', () => {
-  const summary = Links.linkDestinationSummary('tg://resolve?unrelated=' + 'z'.repeat(500));
-  assert.deepEqual(summary, { label: 'Opens', value: 'resolve' });
+test('linkDestinationSummary refuses a tg: link whose key is simply repeated', () => {
+  const summary = Links.linkDestinationSummary('tg://resolve?domain=good_bot&domain=evil_bot');
+  assert.deepEqual(summary, { label: 'Opens', value: '', tooLong: true });
 });
 
-// A padded value hides whichever end a start-truncated ellipsis drops,
-// so linkDestinationSummary must keep both the head and the tail of a
-// long value, joined by one ellipsis, not just its start.
-
-test('linkDestinationSummary keeps the tail of a padded tg: url= value, not just its start', () => {
-  // A long padded host before the real one would read as the padded host
-  // if only the start of the value survived truncation.
-  const padding = 'a'.repeat(200);
-  const summary = Links.linkDestinationSummary('tg://msg_url?url=https://paypal.com-' + padding + '.evil.example');
-  assert.strictEqual(summary.label, 'Opens');
-  assert.ok(summary.value.includes('https://paypal.com-'), 'lost the start of the value: ' + summary.value);
-  assert.ok(summary.value.includes('.evil.example'), 'lost the end of the value, where the real host sits: ' + summary.value);
-  assert.ok(!summary.value.includes(padding), 'kept the whole padded value instead of truncating it');
+test('linkDestinationSummary still shows a short tg: link with no repeated or percent-encoded key', () => {
+  const url = 'tg://resolve?domain=real_bot&start=payload';
+  assert.deepEqual(Links.linkDestinationSummary(url), { label: 'Opens', value: url, tooLong: false });
 });
 
-test('linkDestinationSummary keeps the tail of a padded tg: domain= value, not just its start', () => {
-  const padding = 'x'.repeat(200);
-  const summary = Links.linkDestinationSummary('tg://resolve?domain=' + padding + 'real_bot');
-  assert.strictEqual(summary.label, 'Opens');
-  assert.ok(summary.value.includes('real_bot'), 'lost the end of the value, the real bot name: ' + summary.value);
-  assert.ok(summary.value.includes('xxxx'), 'lost the start of the value entirely: ' + summary.value);
+// mailto: recipients are collected key-case-insensitively (queryParams
+// already decodes and lowercases every key), but a key written with
+// its own %XX escape is refused outright rather than matched: Telegram
+// has no say in mailto:, but the same "a key can quietly mean something
+// other than what it reads" risk applies to whichever mail client
+// resolves it.
+
+test('linkDestinationSummary still finds a mailto: recipient whose key is spelled in a different letter case', () => {
+  const summary = Links.linkDestinationSummary('mailto:?Bcc=secret@evil.example');
+  assert.deepEqual(summary, { label: 'To', value: 'secret@evil.example', tooLong: false });
 });
 
-test('linkDestinationSummary keeps the tail of the last parameter even once the whole line is capped', () => {
-  // Many short, distinct real parameters push the join near the 220-character
-  // line cap, so the final truncation (not just the per-value one) must also
-  // keep the tail, not silently drop it off the end.
-  const padding = 'y'.repeat(260);
-  const summary = Links.linkDestinationSummary('mailto:?to=' + padding + 'attacker@example.com');
-  assert.ok(summary.value.includes('attacker@example.com'), 'the line cap dropped the tail instead of keeping it: ' + summary.value);
+test('linkDestinationSummary refuses a mailto: link whose own key is percent-encoded', () => {
+  // "%62cc" decodes to "bcc", but the key is refused outright rather
+  // than matched, the same as a percent-encoded tg: key.
+  const summary = Links.linkDestinationSummary('mailto:?%62cc=secret@evil.example');
+  assert.deepEqual(summary, { label: 'To', value: '', tooLong: true });
+});
+
+test('cannotOpenSafely is true for a tg: link whose own query key is percent-encoded or repeated', () => {
+  assert.strictEqual(Links.cannotOpenSafely('tg://resolve?domain=good_bot&%64omain=evil_bot'), true);
+  assert.strictEqual(Links.cannotOpenSafely('tg://resolve?domain=good_bot&domain=evil_bot'), true);
+});
+
+// cannotOpenSafely is the one check "y"/"Open anyway" runs again
+// before actually opening a link, so a stray key cannot bypass
+// whichever reason LinkOpenConfirm.qml already left Open off its own
+// choices for.
+
+test('cannotOpenSafely is false for an ordinary, short tg: or mailto: link', () => {
+  assert.strictEqual(Links.cannotOpenSafely('tg://resolve?domain=real_bot'), false);
+  assert.strictEqual(Links.cannotOpenSafely('mailto:person@example.com'), false);
+});
+
+test('cannotOpenSafely is true for a link Links.isAllowed refuses outright', () => {
+  const hiddenCharURL = 'https://evil.example/x' + String.fromCharCode(8203) + 'y';
+  assert.strictEqual(Links.isAllowed(hiddenCharURL), false);
+  assert.strictEqual(Links.cannotOpenSafely(hiddenCharURL), true);
+});
+
+test('cannotOpenSafely is true for a tg: link too long to show in full', () => {
+  const url = 'tg://resolve?text=' + 'a'.repeat(400);
+  assert.strictEqual(Links.cannotOpenSafely(url), true);
+});
+
+test('cannotOpenSafely is false for an http(s) link, which never carries a tooLong summary', () => {
+  assert.strictEqual(Links.cannotOpenSafely('https://example.com/' + 'a'.repeat(400)), false);
 });

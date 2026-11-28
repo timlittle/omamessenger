@@ -316,11 +316,13 @@ Item {
   function confirmedOpenLink(): void {
     const url = root.pendingLinkURL;
     root._closeLinkConfirm();
-    // "y" and "c" stay bound in the linkConfirm context even for a
-    // link Links.isAllowed refuses outright, where the dialog shows
-    // only "n Close" (see LinkOpenConfirm.qml's own _allowed branch);
-    // both must do nothing but close in that case.
-    if (!Links.isAllowed(url)) return;
+    // "y" and "c" stay bound in the linkConfirm context even when the
+    // dialog itself left Open off its choices: a link Links.isAllowed
+    // refuses outright, or one too long to show in full, where
+    // LinkOpenConfirm.qml shows only Cancel (or Cancel/Copy). Both
+    // must do nothing but close in either case (see
+    // Links.cannotOpenSafely).
+    if (Links.cannotOpenSafely(url)) return;
     root.openExternalLink(url);
   }
 

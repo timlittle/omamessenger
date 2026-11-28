@@ -12,6 +12,13 @@
 // scripted fake service, so it proves the wiring, not Navigation.js's
 // own precedence table (covered exhaustively in
 // tests/unit/navigation.test.cjs).
+//
+// A later review found "y" stayed bound in the linkConfirm context
+// even for a tg: or mailto: link too long to show in full, where
+// LinkOpenConfirm.qml leaves Open off its own choices: this also
+// checks that real key dispatch, ending in
+// WindowController.confirmedOpenLink, never opens such a link either
+// (see Links.cannotOpenSafely).
 import QtQuick
 import QtTest
 import Quickshell
@@ -211,6 +218,25 @@ ShellRoot {
 
     t.keyClick(Qt.Key_C);
     if (windowController.linkConfirmOpen) return Check.fail("\"c\" did not close the question for a refused link");
+
+    root.checkTooLongLinkIgnoresOpenKey();
+  }
+
+  // checkTooLongLinkIgnoresOpenKey opens the question for a tg: link
+  // too long to show in full, where LinkOpenConfirm.qml leaves Open
+  // off its own choices, and checks "y" still does nothing but close
+  // the question - the real key dispatch never goes through the
+  // dialog's own buttons at all, so this is the one place that bypass
+  // would actually show up.
+  function checkTooLongLinkIgnoresOpenKey(): void {
+    const tooLongURL = "tg://resolve?text=" + "a".repeat(400);
+    windowController.openLink(tooLongURL, tooLongURL, true);
+    if (!windowController.linkConfirmOpen) return Check.fail("setup: openLink did not open the question for a too-long link");
+
+    root.openedLinks = [];
+    t.keyClick(Qt.Key_Y);
+    if (windowController.linkConfirmOpen) return Check.fail("\"y\" did not close the question for a too-long link");
+    if (root.openedLinks.length !== 0) return Check.fail("\"y\" opened a link too long to show in full: " + JSON.stringify(root.openedLinks));
 
     console.log("PASS LinkConfirmKeys");
     Qt.exit(0);

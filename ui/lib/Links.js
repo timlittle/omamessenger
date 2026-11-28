@@ -20,6 +20,11 @@ function isAllowed(url) {
 // link's real target once isAllowed has refused a URL outright.
 var REFUSED_LINK_MESSAGE = 'This link has hidden or unusual characters and was not opened';
 
+// TOO_LONG_LINK_MESSAGE is the short, safe text shown instead of a
+// tg: or mailto: link's own destination once it is too long to show
+// in full (see Links.linkDestinationSummary's "tooLong").
+var TOO_LONG_LINK_MESSAGE = "This link is too long to show in full, so it can't be opened from here";
+
 // fileURL returns a "file://" URL for the local absolute path, with
 // each segment percent-encoded so characters like '#' or '?' can't
 // break Qt's own URL parsing (see tests/unit/openurl-coverage.test.cjs).
@@ -190,36 +195,44 @@ function hostForDisplay(host) {
     .join('');
 }
 
-// MAX_PARAM_VALUE is how long a single parameter's value can show
-// before linkDestinationSummary truncates it, so one padded field
-// cannot push every other one off the line.
-var MAX_PARAM_VALUE = 60;
+// MAX_SUMMARY_LENGTH bounds a tg: link's whole raw URL, or a mailto:
+// link's joined recipients, shown on the dialog's never-elided line.
+// A security review found the old design (decode, then truncate each
+// value and the whole line) let a planted parameter hide between
+// padding or pose as another one. The new rule is "show it all or
+// refuse": anything this short is shown completely, and anything
+// longer can't be opened from here at all (see tgDestinationSummary
+// and mailtoDestinationSummary), so there is no cut point left for a
+// planted parameter to hide behind. 300 comfortably fits a real tg:
+// link or a handful of real recipients while staying well short of
+// what a message bubble would wrap across many lines.
+var MAX_SUMMARY_LENGTH = 300;
 
-// MAX_SUMMARY_VALUE bounds the whole summary line, so many duplicate
-// or repeated parameters cannot add up past it even after each one is
-// already truncated on its own.
-var MAX_SUMMARY_VALUE = 220;
+// escapeUnprintable makes every character that is not visible,
+// printable ASCII (0x21-0x7e) show as "\u{codepoint}" instead of its
+// own glyph: a control character, a bidi override, a hidden
+// formatting mark, any non-ASCII character or plain whitespace could
+// otherwise rewrite or hide part of the line it sits on.
+function escapeUnprintable(text) {
+  return Array.from(text).map((ch) => {
+    const code = ch.codePointAt(0);
+    return (code >= 0x21 && code <= 0x7e) ? ch : '\\u{' + code.toString(16) + '}';
+  }).join('');
+}
 
-// TG_DESTINATION_PARAMS are the tg: query parameters Telegram Desktop
-// reads to pick which chat, bot or link a tg:// URI actually opens.
-var TG_DESTINATION_PARAMS = [
-  'domain', 'phone', 'invite', 'slug', 'url', 'start', 'startgroup',
-  'startchannel', 'startapp', 'game', 'post', 'comment', 'thread',
-  'voicechat', 'livestream', 'text'
-];
+// escapeLiteralComma turns every "," in text into its own escaped
+// form, so joining several mailto: recipients with ", " can never let
+// one recipient's own comma pose as the boundary before another one.
+function escapeLiteralComma(text) {
+  return text.split(',').join('\\u{2c}');
+}
 
-// truncateValue shortens value to at most max characters, keeping its
-// head and tail joined by one ellipsis rather than just its start: a
-// padded value (a fake host before the real "@", or junk before a
-// real bot name) hides whichever end an end-only cut would drop.
-function truncateValue(value, max) {
-  if (value.length <= max) {
-    return value;
-  }
-
-  const headLen = Math.ceil((max - 1) / 2);
-  const tailLen = Math.floor((max - 1) / 2);
-  return value.slice(0, headLen) + '…' + value.slice(value.length - tailLen);
+// formatRecipient prepares one decoded mailto: recipient for display:
+// its own literal commas escaped first (see escapeLiteralComma), then
+// every other unprintable character escaped the same way a tg: URL's
+// own text is (see escapeUnprintable).
+function formatRecipient(value) {
+  return escapeUnprintable(escapeLiteralComma(value));
 }
 
 // decodePercent returns text percent-decoded, or text unchanged if it
@@ -263,57 +276,101 @@ function queryParams(query) {
   });
 }
 
-// tgDestinationSummary summarises a tg: URI as its path plus whichever
-// query parameters Telegram actually uses to pick a destination (see
-// TG_DESTINATION_PARAMS), each truncated so a padded, unrelated
-// parameter (the review's own "x=" + 1500 characters) cannot push a
-// real one like domain= out of view.
-function tgDestinationSummary(rest) {
-  const withoutAuthority = rest.replace(/^\/\//, '');
-  const { path, query } = splitPathAndQuery(withoutAuthority);
-  const parts = [];
-  if (path) {
-    parts.push(truncateValue(decodePercent(path), MAX_PARAM_VALUE));
+// rawQueryKeys returns every key of a query string exactly as
+// written, before any decoding: tgKeysUnsafe and mailtoKeysUnsafe both
+// need the raw form to catch a key written with its own %XX escape,
+// something decodePercent would already have hidden.
+function rawQueryKeys(query) {
+  if (!query) {
+    return [];
   }
 
-  const seen = new Set();
-  for (const param of queryParams(query)) {
-    if (TG_DESTINATION_PARAMS.indexOf(param.key) < 0) {
-      continue;
-    }
-
-    const value = truncateValue(param.value, MAX_PARAM_VALUE);
-    const pair = param.key + '=' + value;
-    if (seen.has(pair)) {
-      continue;
-    }
-
-    seen.add(pair);
-    parts.push(pair);
-  }
-
-  if (parts.length === 0) {
-    return null;
-  }
-
-  return { label: 'Opens', value: truncateValue(parts.join(', '), MAX_SUMMARY_VALUE) };
+  return query.split('&').filter((part) => part !== '').map((part) => {
+    const eq = part.indexOf('=');
+    return eq < 0 ? part : part.slice(0, eq);
+  });
 }
 
-// mailtoDestinationSummary summarises a mailto: URI as its recipients:
-// the address in the path, if any, plus every to/cc/bcc parameter
-// (the review's own attack hides the real recipient entirely behind a
-// padded, unrelated "body=" field). Returns null when the link names
-// no recipient at all.
+// tgKeysUnsafe reports whether url's own query string carries a
+// parameter name that could resolve differently than it reads: a real
+// tg: client decodes a query key before matching it, so a key written
+// with its own %XX escape can quietly resolve to a different, real
+// parameter than the one shown (see the review's own
+// "%64omain" case), and two keys that only differ by escaping or
+// letter case point at the same real parameter, so whichever the
+// client actually uses might not be the one shown first.
+function tgKeysUnsafe(url) {
+  const mark = url.indexOf('?');
+  if (mark < 0) {
+    return false;
+  }
+
+  const { query } = splitPathAndQuery(url.slice(mark));
+  const seen = new Set();
+  for (const rawKey of rawQueryKeys(query)) {
+    if (rawKey.includes('%')) {
+      return true;
+    }
+
+    const key = decodePercent(rawKey).toLowerCase();
+    if (seen.has(key)) {
+      return true;
+    }
+
+    seen.add(key);
+  }
+
+  return false;
+}
+
+// mailtoKeysUnsafe reports whether query carries a parameter name
+// written with its own %XX escape: recipients are already collected
+// key-case-insensitively (see queryParams), so letter case alone never
+// hides one, but an escaped key is refused outright rather than
+// matched, the same risk tgKeysUnsafe guards against.
+function mailtoKeysUnsafe(query) {
+  return rawQueryKeys(query).some((rawKey) => rawKey.includes('%'));
+}
+
+// tgDestinationSummary shows url, a whole tg: link exactly as
+// received, never decoded: decoding a value could itself turn a
+// harmless-looking percent-encoded parameter into one that reads as a
+// separate pair (see escapeUnprintable for what is made visible
+// instead). Returns {..., tooLong: true} with no value once url is
+// longer than MAX_SUMMARY_LENGTH or its own query keys are unsafe to
+// trust (see tgKeysUnsafe), since there is then no safe way to show it
+// in full - the caller must refuse to open it rather than show any cut
+// or partial version.
+function tgDestinationSummary(url) {
+  if (url.length > MAX_SUMMARY_LENGTH || tgKeysUnsafe(url)) {
+    return { label: 'Opens', value: '', tooLong: true };
+  }
+
+  return { label: 'Opens', value: escapeUnprintable(url), tooLong: false };
+}
+
+// mailtoDestinationSummary shows every recipient of a mailto: URI in
+// full: the address in the path, if any, plus every to/cc/bcc
+// parameter, each decoded and then formatted (see formatRecipient) so
+// one recipient's own comma can never pose as the boundary before
+// another. Returns null when the link names no recipient at all, or
+// {..., tooLong: true} with no value once the joined recipients are
+// longer than MAX_SUMMARY_LENGTH or any query key is itself
+// percent-encoded (see mailtoKeysUnsafe).
 function mailtoDestinationSummary(rest) {
   const { path, query } = splitPathAndQuery(rest);
+  if (mailtoKeysUnsafe(query)) {
+    return { label: 'To', value: '', tooLong: true };
+  }
+
   const recipients = [];
   if (path) {
-    recipients.push(truncateValue(decodePercent(path), MAX_PARAM_VALUE));
+    recipients.push(formatRecipient(decodePercent(path)));
   }
 
   for (const param of queryParams(query)) {
     if (param.key === 'to' || param.key === 'cc' || param.key === 'bcc') {
-      recipients.push(truncateValue(param.value, MAX_PARAM_VALUE));
+      recipients.push(formatRecipient(param.value));
     }
   }
 
@@ -321,31 +378,52 @@ function mailtoDestinationSummary(rest) {
     return null;
   }
 
-  return { label: 'To', value: truncateValue(recipients.join(', '), MAX_SUMMARY_VALUE) };
+  const value = recipients.join(', ');
+  if (value.length > MAX_SUMMARY_LENGTH) {
+    return { label: 'To', value: '', tooLong: true };
+  }
+
+  return { label: 'To', value: value, tooLong: false };
 }
 
-// linkDestinationSummary gives a short, bounded summary of where url
-// really goes, for the dialog line that is never elided: the host for
-// http(s), the path and destination-picking parameters for tg:, and
-// the recipients for mailto:. Returns null when there is nothing
-// meaningful to show (an http(s) link with no authority, or a
-// mailto: with no recipient at all).
+// linkDestinationSummary gives the dialog's never-elided line for
+// where url really goes: the host for http(s), the whole raw link for
+// tg:, and the recipients for mailto:. Returns null when there is
+// nothing meaningful to show (an http(s) link with no authority, or a
+// mailto: with no recipient at all); otherwise always carries
+// "tooLong", true when url can't be shown in full at all, in which
+// case value is empty and the caller must refuse to open it rather
+// than show or offer to open any partial version.
 function linkDestinationSummary(url) {
   const text = (url || '').trim();
   const match = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(text);
   const scheme = match ? match[1].toLowerCase() : '';
-  const rest = match ? text.slice(match[0].length) : text;
 
   if (scheme === 'tg') {
-    return tgDestinationSummary(rest);
+    return tgDestinationSummary(text);
   }
 
   if (scheme === 'mailto') {
-    return mailtoDestinationSummary(rest);
+    return mailtoDestinationSummary(text.slice(match[0].length));
   }
 
   const host = urlHost(text);
-  return host ? { label: 'Domain', value: hostForDisplay(host) } : null;
+  return host ? { label: 'Domain', value: hostForDisplay(host), tooLong: false } : null;
+}
+
+// cannotOpenSafely reports whether url must never be opened through
+// the "Open anyway"/"y" path: either Links.isAllowed already refuses
+// it outright, or its own destination summary is too long to show in
+// full (see linkDestinationSummary), the same case LinkOpenConfirm.qml
+// already leaves off its own choices - checked again here so a stray
+// key binding can never bypass that by calling the open path directly.
+function cannotOpenSafely(url) {
+  if (!isAllowed(url)) {
+    return true;
+  }
+
+  const summary = linkDestinationSummary(url);
+  return summary !== null && summary.tooLong === true;
 }
 
 // previewDisplayText returns url itself only when it is the exact

@@ -13,22 +13,31 @@
 // line computed from a host this cannot trust, no Open or Copy choice
 // to act on it, just the one short message and a way to close it.
 //
-// A further review found the full URL below (the only place a tg: or
-// mailto: destination showed at all) kept at most 8 lines: a long
-// padding parameter pushed the real destination-picking one (tg:'s
-// domain=, mailto:'s to=) off the bottom. The emphasis line now shows
-// a bounded summary of where a tg: or mailto: link really goes too
-// (see Links.linkDestinationSummary), the same never-elided line the
-// host already used.
+// A further review found the old bounded summary (each parameter
+// truncated, then the whole line cut at 220 characters) could still
+// cut a real destination parameter off between two padded ones, or
+// show a decoded value that posed as a second parameter. The design
+// is now "show it all or refuse": a short tg: or mailto: link shows
+// its whole raw destination on the never-elided emphasis line (see
+// Links.linkDestinationSummary); one too long to show safely drops
+// Open from the choices entirely, "y" does nothing, and a short plain
+// line explains why, rather than showing or opening any cut version.
 import QtQuick
+import QtTest
 import Quickshell
 import qs.Commons
 import "ui/components"
 import "ui/lib/Links.js" as Links
+import "ui/lib/Keymap.js" as Keymap
 import "Check.js" as Check
 
 ShellRoot {
   id: root
+
+  // confirmedOpens records every target LinkOpenConfirm's own
+  // confirmedOpen signal fired for, so a test can check "y" never
+  // reaches it once Open is off the dialog's own choices.
+  property var confirmedOpens: []
 
   FloatingWindow {
     id: win
@@ -44,12 +53,39 @@ ShellRoot {
       // real host - evil.example, the only thing after the final "@" -
       // off the end entirely.
       target: "https://bank.example.com" + "a".repeat(1500) + "@evil.example/login"
+
+      // routeKey mirrors the one real key dispatch (Navigation.buildState,
+      // Keymap.match, then the owning controller) reduces to in the
+      // "linkConfirm" context alone, since this test drives the dialog
+      // directly rather than through a full WindowController. "y" mirrors
+      // WindowController.confirmedOpenLink's own re-check (see
+      // Links.cannotOpenSafely): the real key dispatch never goes through
+      // the dialog's own picked()/confirmedOpen path at all, so this is
+      // the one place that check needs to be repeated for this test to
+      // mean anything about the real key.
+      routeKey: (key, modifiers, text) => {
+        const action = Keymap.match("linkConfirm", key, modifiers, text);
+        if (action === "linkConfirm.accept") { if (!Links.cannotOpenSafely(dialog.target)) dialog.picked("open"); }
+        else if (action === "linkConfirm.copy") dialog.picked("copy");
+        else if (action === "linkConfirm.cancel") dialog.picked("cancel");
+        else return false;
+        return true;
+      }
+
+      onConfirmedOpen: root.confirmedOpens.push(dialog.target)
     }
+  }
+
+  TestCase {
+    id: t
+    when: false
   }
 
   Timer {
     running: true
-    interval: 0
+    // 50ms, not 0: later checks drive a real key event, which needs the
+    // window actually shown and active first (see tests/qml/LinkConfirmKeys).
+    interval: 50
     onTriggered: root.checkHostNeverElided()
   }
 
@@ -103,25 +139,55 @@ ShellRoot {
     if (emphasis.elide !== Text.ElideNone)
       return Check.fail("the emphasis line elides instead of showing the recipient in full: elide = " + emphasis.elide);
 
-    root.checkTgResolveAttackShowsDomain();
+    root.checkShortTgLinkShowsWholeRawURL();
   }
 
-  // checkTgResolveAttackShowsDomain confirms the review's own attack -
-  // tg://resolve?x=<padding>&domain=attacker_bot&start=payload, whose
-  // old "Domain: resolve" line left domain= and start= cut off below -
-  // now shows both on the emphasis line.
-  function checkTgResolveAttackShowsDomain(): void {
-    dialog.target = "tg://resolve?x=" + "a".repeat(1500) + "&domain=attacker_bot&start=payload";
+  // checkShortTgLinkShowsWholeRawURL confirms an ordinary, short tg:
+  // link shows its whole raw URL, unchanged, on the emphasis line.
+  function checkShortTgLinkShowsWholeRawURL(): void {
+    const target = "tg://resolve?domain=real_bot&start=payload";
+    dialog.target = target;
 
     const emphasis = Check.find(dialog, "dialogEmphasis");
     if (!emphasis) return Check.fail("no dialogEmphasis line found");
-    if (!emphasis.visible) return Check.fail("the emphasis line is not visible for a tg: link naming a destination");
-    if (emphasis.text.indexOf("domain=attacker_bot") < 0)
-      return Check.fail("the emphasis line does not name the real destination: " + JSON.stringify(emphasis.text));
-    if (emphasis.text.indexOf("start=payload") < 0)
-      return Check.fail("the emphasis line drops a second destination parameter: " + JSON.stringify(emphasis.text));
+    if (!emphasis.visible) return Check.fail("the emphasis line is not visible for a short tg: link");
+    if (emphasis.text !== "Opens: " + target)
+      return Check.fail("the emphasis line does not show the whole raw URL: " + JSON.stringify(emphasis.text));
     if (emphasis.elide !== Text.ElideNone)
-      return Check.fail("the emphasis line elides instead of showing the destination in full: elide = " + emphasis.elide);
+      return Check.fail("the emphasis line elides instead of showing the URL in full: elide = " + emphasis.elide);
+    if (!Check.find(dialog, "openButton")) return Check.fail("a short tg: link offers no Open anyway choice");
+
+    root.checkLongTgLinkOffersNoOpenChoice();
+  }
+
+  // checkLongTgLinkOffersNoOpenChoice confirms the review's own attack
+  // - tg://resolve?text=<pad>&text=<pad>&domain=attacker_bot&text=<pad>&text=<pad>,
+  // long enough that no safe cut point is left to show it - drops Open
+  // from the dialog's own choices, leaves the emphasis line empty, and
+  // explains why in the description instead of showing or opening any
+  // partial version; pressing "y" must then do nothing at all.
+  function checkLongTgLinkOffersNoOpenChoice(): void {
+    const target = "tg://resolve?text=" + "a".repeat(70) + "&text=" + "b".repeat(70)
+      + "&domain=attacker_bot&text=" + "c".repeat(70) + "&text=" + "d".repeat(70);
+    dialog.target = target;
+
+    const emphasis = Check.find(dialog, "dialogEmphasis");
+    if (emphasis && emphasis.visible)
+      return Check.fail("the emphasis line shows something for a link too long to show in full: " + JSON.stringify(emphasis.text));
+
+    const description = Check.find(dialog, "dialogDescription");
+    if (!description) return Check.fail("no dialogDescription line found");
+    if (description.text !== Links.TOO_LONG_LINK_MESSAGE)
+      return Check.fail("description = " + JSON.stringify(description.text) + ", want the too-long refusal message");
+
+    if (Check.find(dialog, "openButton")) return Check.fail("a link too long to show in full still offers an Open anyway choice");
+    if (!Check.find(dialog, "copyButton")) return Check.fail("a link too long to show in full has no way to copy it instead");
+    if (!Check.find(dialog, "cancelButton")) return Check.fail("a link too long to show in full has no way to close the dialog");
+
+    root.confirmedOpens = [];
+    t.keyClick(Qt.Key_Y);
+    if (root.confirmedOpens.length !== 0)
+      return Check.fail("\"y\" opened a link too long to show in full: " + JSON.stringify(root.confirmedOpens));
 
     root.checkRefusedLinkShowsNoHostAndNoOpenChoice();
   }
