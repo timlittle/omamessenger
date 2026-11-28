@@ -240,21 +240,6 @@ function escapeUnprintable(text) {
   }).join('');
 }
 
-// escapeLiteralComma turns every "," in text into its own escaped
-// form, so joining several mailto: recipients with ", " can never let
-// one recipient's own comma pose as the boundary before another one.
-function escapeLiteralComma(text) {
-  return text.split(',').join('\\u{2c}');
-}
-
-// formatRecipient prepares one decoded mailto: recipient for display:
-// its own literal commas escaped first (see escapeLiteralComma), then
-// every other unprintable character escaped the same way a tg: URL's
-// own text is (see escapeUnprintable).
-function formatRecipient(value) {
-  return escapeUnprintable(escapeLiteralComma(value));
-}
-
 // decodePercent returns text percent-decoded, or text unchanged if it
 // is not valid percent-encoding: a malformed sequence should not throw,
 // just show as written.
@@ -266,34 +251,14 @@ function decodePercent(text) {
   }
 }
 
-// splitPathAndQuery cuts rest (everything after a URI's scheme) into
-// its path and query string, dropping any fragment: shared by the
-// tg: and mailto: summaries, which both need the two apart.
-function splitPathAndQuery(rest) {
+// queryOf cuts rest (everything after a URI's scheme) down to its
+// query string, dropping any path and fragment: shared by the tg: and
+// mailto: summaries, which both only need a query's own keys checked.
+function queryOf(rest) {
   const hash = rest.indexOf('#');
   const noFragment = hash < 0 ? rest : rest.slice(0, hash);
   const mark = noFragment.indexOf('?');
-  if (mark < 0) {
-    return { path: noFragment, query: '' };
-  }
-
-  return { path: noFragment.slice(0, mark), query: noFragment.slice(mark + 1) };
-}
-
-// queryParams parses a query string into {key, value} pairs, with
-// each key percent-decoded before the caller matches it: a param name
-// can itself be percent-encoded and still be read by the real app.
-function queryParams(query) {
-  if (!query) {
-    return [];
-  }
-
-  return query.split('&').filter((part) => part !== '').map((part) => {
-    const eq = part.indexOf('=');
-    const rawKey = eq < 0 ? part : part.slice(0, eq);
-    const rawValue = eq < 0 ? '' : part.slice(eq + 1);
-    return { key: decodePercent(rawKey).toLowerCase(), value: decodePercent(rawValue) };
-  });
+  return mark < 0 ? '' : noFragment.slice(mark + 1);
 }
 
 // rawQueryKeys returns every key of a query string exactly as
@@ -325,7 +290,7 @@ function tgKeysUnsafe(url) {
     return false;
   }
 
-  const { query } = splitPathAndQuery(url.slice(mark));
+  const query = queryOf(url.slice(mark));
   const seen = new Set();
   for (const rawKey of rawQueryKeys(query)) {
     if (rawKey.includes('%')) {
@@ -344,10 +309,10 @@ function tgKeysUnsafe(url) {
 }
 
 // mailtoKeysUnsafe reports whether query carries a parameter name
-// written with its own %XX escape: recipients are already collected
-// key-case-insensitively (see queryParams), so letter case alone never
-// hides one, but an escaped key is refused outright rather than
-// matched, the same risk tgKeysUnsafe guards against.
+// written with its own %XX escape: whichever mail client resolves it
+// would decode the key first, so an escaped key is refused outright
+// rather than shown as though it reads the same, the same risk
+// tgKeysUnsafe guards against.
 function mailtoKeysUnsafe(query) {
   return rawQueryKeys(query).some((rawKey) => rawKey.includes('%'));
 }
@@ -369,53 +334,33 @@ function tgDestinationSummary(url) {
   return { label: 'Opens', value: escapeUnprintable(url), tooLong: false };
 }
 
-// mailtoDestinationSummary shows every recipient of a mailto: URI in
-// full: the address in the path, if any, plus every to/cc/bcc
-// parameter, each decoded and then formatted (see formatRecipient) so
-// one recipient's own comma can never pose as the boundary before
-// another. Returns null when the link names no recipient at all, or
-// {..., tooLong: true} with no value once the joined recipients are
-// longer than MAX_SUMMARY_LENGTH or any query key is itself
-// percent-encoded (see mailtoKeysUnsafe).
-function mailtoDestinationSummary(rest) {
-  const { path, query } = splitPathAndQuery(rest);
-  if (mailtoKeysUnsafe(query)) {
-    return { label: 'To', value: '', tooLong: true };
+// mailtoDestinationSummary shows url, a whole mailto: URI exactly as
+// received, never decoded or summarized to its recipients alone:
+// cutting the line at "#" once let a planted parameter hide after it
+// (see escapeUnprintable for what is made visible instead). Returns
+// {..., tooLong: true} with no value once url is longer than
+// MAX_SUMMARY_LENGTH or its own query keys are unsafe to trust (see
+// mailtoKeysUnsafe), since there is then no safe way to show it in
+// full.
+function mailtoDestinationSummary(url) {
+  const query = queryOf(url.slice(url.indexOf(':') + 1));
+  if (url.length > MAX_SUMMARY_LENGTH || mailtoKeysUnsafe(query)) {
+    return { label: 'Opens', value: '', tooLong: true };
   }
 
-  const recipients = [];
-  if (path) {
-    recipients.push(formatRecipient(decodePercent(path)));
-  }
-
-  for (const param of queryParams(query)) {
-    if (param.key === 'to' || param.key === 'cc' || param.key === 'bcc') {
-      recipients.push(formatRecipient(param.value));
-    }
-  }
-
-  if (recipients.length === 0) {
-    return null;
-  }
-
-  const value = recipients.join(', ');
-  if (value.length > MAX_SUMMARY_LENGTH) {
-    return { label: 'To', value: '', tooLong: true };
-  }
-
-  return { label: 'To', value: value, tooLong: false };
+  return { label: 'Opens', value: escapeUnprintable(url), tooLong: false };
 }
 
 // linkDestinationSummary gives the dialog's never-elided line for
-// where url really goes: the host for http(s), the whole raw link for
-// tg:, and the recipients for mailto:. Returns null when there is
-// nothing meaningful to show (an http(s) link with no authority, or a
-// mailto: with no recipient at all); otherwise always carries
-// "tooLong", true when url can't be shown in full at all - including
-// an http(s) authority that carries a "%", which could decode to a
-// different host than it shows (see hasPercentEncodedAuthority) - in
-// which case value is empty and the caller must refuse to open it
-// rather than show or offer to open any partial version.
+// where url really goes: the host for http(s), and the whole raw link
+// for tg: and mailto:. Returns null when there is nothing meaningful
+// to show (an http(s) link with no authority); otherwise always
+// carries "tooLong", true when url can't be shown in full at all -
+// including an http(s) authority that carries a "%", which could
+// decode to a different host than it shows (see
+// hasPercentEncodedAuthority) - in which case value is empty and the
+// caller must refuse to open it rather than show or offer to open any
+// partial version.
 function linkDestinationSummary(url) {
   const text = (url || '').trim();
   const match = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(text);
@@ -426,7 +371,7 @@ function linkDestinationSummary(url) {
   }
 
   if (scheme === 'mailto') {
-    return mailtoDestinationSummary(text.slice(match[0].length));
+    return mailtoDestinationSummary(text);
   }
 
   if (hasPercentEncodedAuthority(text)) {

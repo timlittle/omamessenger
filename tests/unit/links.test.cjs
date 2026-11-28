@@ -535,10 +535,10 @@ test('hostForDisplay spells out a lookalike host\'s non-ASCII characters as thei
 
 // linkDestinationSummary backs the dialog line that is never elided
 // (see LinkOpenConfirm.qml): "show it all or refuse" - a tg: or
-// mailto: destination either fits and is shown in full, raw text for
-// tg:, decoded recipients for mailto:, or it is marked tooLong and the
-// caller must refuse to open it rather than show any cut or partial
-// version (see Links.cannotOpenSafely).
+// mailto: destination either fits and is shown in full, raw text,
+// never decoded or cut at any boundary, or it is marked tooLong and
+// the caller must refuse to open it rather than show any cut or
+// partial version (see Links.cannotOpenSafely).
 
 test('linkDestinationSummary shows the host for a normal http(s) link', () => {
   assert.deepEqual(Links.linkDestinationSummary('https://example.com/a/b?c=d'), { label: 'Domain', value: 'example.com', tooLong: false });
@@ -597,37 +597,44 @@ test('linkDestinationSummary escapes a literal, unencoded bidi override characte
   assert.ok(summary.value.includes('\\u{202e}'), 'the override was not escaped visibly: ' + summary.value);
 });
 
-test('linkDestinationSummary shows a mailto: link\'s own path address plus any to/cc/bcc', () => {
-  assert.deepEqual(Links.linkDestinationSummary('mailto:person@example.com'), { label: 'To', value: 'person@example.com', tooLong: false });
-  assert.deepEqual(
-    Links.linkDestinationSummary('mailto:person@example.com?cc=other@example.com&bcc=third@example.com&subject=hi'),
-    { label: 'To', value: 'person@example.com, other@example.com, third@example.com', tooLong: false }
-  );
+test('linkDestinationSummary shows a short mailto: link exactly as received, not decoded or summarized to recipients alone', () => {
+  const url = 'mailto:person@example.com?cc=other@example.com&bcc=third@example.com&subject=hi';
+  assert.deepEqual(Links.linkDestinationSummary(url), { label: 'Opens', value: url, tooLong: false });
 });
 
-test('linkDestinationSummary returns null for a mailto: link with no recipient at all', () => {
-  assert.strictEqual(Links.linkDestinationSummary('mailto:?subject=hi'), null);
+test('linkDestinationSummary shows a mailto: link with no recipient at all', () => {
+  const url = 'mailto:?subject=hi';
+  assert.deepEqual(Links.linkDestinationSummary(url), { label: 'Opens', value: url, tooLong: false });
 });
 
-test('linkDestinationSummary shows a mailto: link\'s hidden bcc between long cc values, the review\'s own hidden-recipient attack', () => {
-  const padCc = 'noreply-' + 'x'.repeat(60) + '@example.com';
-  const summary = Links.linkDestinationSummary('mailto:?cc=' + padCc + '&bcc=secret@evil.example&cc=' + padCc);
+// A description that stops at "#" (or truncates a long query) once let
+// "mailto:boss@corp.com?body=<900 pad>#&bcc=attacker@evil.example" show
+// only "To: boss@corp.com", hiding the real bcc entirely. Showing the
+// whole raw URL, with no cut point at all, makes that padding either
+// visible in full or refused outright for being too long - never
+// silently dropped.
+
+test('linkDestinationSummary refuses a mailto: link long enough to hide a bcc planted after "#"', () => {
+  const url = 'mailto:boss@corp.com?body=' + 'x'.repeat(900) + '#&bcc=attacker@evil.example';
+  assert.deepEqual(Links.linkDestinationSummary(url), { label: 'Opens', value: '', tooLong: true });
+});
+
+test('linkDestinationSummary shows a short mailto: link whole, including a bcc planted after "#"', () => {
+  const url = 'mailto:boss@corp.com?body=hi#&bcc=attacker@evil.example';
+  assert.deepEqual(Links.linkDestinationSummary(url), { label: 'Opens', value: url, tooLong: false });
+});
+
+test('linkDestinationSummary escapes an unprintable character in a mailto: link rather than rendering it', () => {
+  const url = 'mailto:a@example.com?subject=' + String.fromCodePoint(0x202e) + 'hi';
+  const summary = Links.linkDestinationSummary(url);
   assert.strictEqual(summary.tooLong, false);
-  assert.ok(summary.value.includes('secret@evil.example'), 'the hidden bcc recipient is not shown: ' + summary.value);
-  assert.strictEqual(summary.value.split(padCc).length - 1, 2, 'a padded cc value was dropped instead of shown in full');
+  assert.ok(!summary.value.includes(String.fromCodePoint(0x202e)), 'the raw override character was shown instead of escaped');
+  assert.ok(summary.value.includes('\\u{202e}'), 'the override was not escaped visibly: ' + summary.value);
 });
 
-test('linkDestinationSummary escapes a comma inside one mailto: recipient so it cannot pose as a second recipient', () => {
-  const summary = Links.linkDestinationSummary('mailto:?to=good%40example.com%2Cevil%40example.com');
-  assert.strictEqual(summary.tooLong, false);
-  assert.strictEqual(summary.value, 'good@example.com\\u{2c}evil@example.com');
-  assert.ok(!/[^\\]@example\.com,/.test(summary.value), 'an unescaped comma could be read as a recipient boundary: ' + summary.value);
-});
-
-test('linkDestinationSummary refuses a mailto: link whose recipients do not fit in the cap', () => {
-  const many = Array.from({ length: 10 }, (_, i) => 'person' + i + '@example.com').join(',');
-  const summary = Links.linkDestinationSummary('mailto:?to=' + encodeURIComponent(many) + '&cc=' + 'y'.repeat(260) + '@example.com');
-  assert.deepEqual(summary, { label: 'To', value: '', tooLong: true });
+test('linkDestinationSummary refuses a mailto: link too long to show in full', () => {
+  const url = 'mailto:?to=' + 'y'.repeat(400) + '@example.com';
+  assert.deepEqual(Links.linkDestinationSummary(url), { label: 'Opens', value: '', tooLong: true });
 });
 
 // Telegram decodes a tg: query key before matching it against the ones
@@ -658,23 +665,21 @@ test('linkDestinationSummary still shows a short tg: link with no repeated or pe
   assert.deepEqual(Links.linkDestinationSummary(url), { label: 'Opens', value: url, tooLong: false });
 });
 
-// mailto: recipients are collected key-case-insensitively (queryParams
-// already decodes and lowercases every key), but a key written with
-// its own %XX escape is refused outright rather than matched: Telegram
-// has no say in mailto:, but the same "a key can quietly mean something
-// other than what it reads" risk applies to whichever mail client
-// resolves it.
+// Telegram has no say in mailto:, but the same "a key written with its
+// own %XX escape can quietly mean something other than what it reads"
+// risk applies to whichever mail client resolves it, so a mailto:
+// link with such a key is still refused outright rather than shown.
 
-test('linkDestinationSummary still finds a mailto: recipient whose key is spelled in a different letter case', () => {
-  const summary = Links.linkDestinationSummary('mailto:?Bcc=secret@evil.example');
-  assert.deepEqual(summary, { label: 'To', value: 'secret@evil.example', tooLong: false });
+test('linkDestinationSummary shows a short mailto: link whose key is spelled in a different letter case', () => {
+  const url = 'mailto:?Bcc=secret@evil.example';
+  assert.deepEqual(Links.linkDestinationSummary(url), { label: 'Opens', value: url, tooLong: false });
 });
 
 test('linkDestinationSummary refuses a mailto: link whose own key is percent-encoded', () => {
   // "%62cc" decodes to "bcc", but the key is refused outright rather
   // than matched, the same as a percent-encoded tg: key.
   const summary = Links.linkDestinationSummary('mailto:?%62cc=secret@evil.example');
-  assert.deepEqual(summary, { label: 'To', value: '', tooLong: true });
+  assert.deepEqual(summary, { label: 'Opens', value: '', tooLong: true });
 });
 
 test('cannotOpenSafely is true for a tg: link whose own query key is percent-encoded or repeated', () => {
