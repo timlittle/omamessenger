@@ -84,28 +84,79 @@ function escapeHtml(text) {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-// ENTITY_PATTERN matches the entities escapeHtml writes plus numeric references.
-var ENTITY_PATTERN = /&(amp|lt|gt|quot|#\d+|#x[0-9a-fA-F]+);/g;
+// NAMED_ENTITY_VALUES is the plain character each short entity unescapeHtml
+// decodes to.
+var NAMED_ENTITY_VALUES = { amp: '&', lt: '<', gt: '>', quot: '"' };
 
-// unescapeHtml reverses escapeHtml, so a link opens the URL the sender sent.
+// ENTITY_NAME_PATTERN matches one entity's own body, anchored so it must
+// cover the whole string between "&" and ";": used only on the short
+// slice unescapeHtml already found between those two characters, never
+// run over the whole message, so an unanchored version's own backtracking
+// cost never applies here.
+var ENTITY_NAME_PATTERN = /^(?:amp|lt|gt|quot|#\d+|#x[0-9a-fA-F]+)$/;
+
+// decodeEntityBody turns one entity's body (the text between "&" and ";",
+// without either) into the character it names, or null when body is not
+// one of the entities escapeHtml writes or a valid numeric reference, so
+// the caller can leave an unrecognised "&...;" run exactly as written.
+function decodeEntityBody(body) {
+  const named = NAMED_ENTITY_VALUES[body];
+  if (named) return named;
+  if (!ENTITY_NAME_PATTERN.test(body)) return null;
+
+  const isHex = body[1] === 'x' || body[1] === 'X';
+  const codePoint = parseInt(isHex ? body.slice(2) : body.slice(1), isHex ? 16 : 10);
+  // A numeric entity outside Unicode's own range (0 to 0x10FFFF), or
+  // naming one of the surrogate code points (0xD800-0xDFFF, never a
+  // real character on their own, only halves of a UTF-16 pair) is
+  // never a sender's real character; leave it as written rather
+  // than letting String.fromCodePoint produce an unpaired surrogate,
+  // which is invalid UTF-16 and can desync later indexing.
+  if (codePoint < 0 || codePoint > 0x10ffff || (codePoint >= 0xd800 && codePoint <= 0xdfff)) return null;
+  return String.fromCodePoint(codePoint);
+}
+
+// unescapeHtml reverses escapeHtml, so a link opens the URL the sender
+// sent. A single forward scan for '&' and the ';' that might close it,
+// the same shape as splitEntities and stripAsides below, rather than
+// String.replace with a callback: a callback runs once per entity found,
+// and a message built almost entirely of entities (every raw '&' becomes
+// one once escapeHtml has run over it) once made that callback overhead
+// the dominant cost of rendering a long message.
 function unescapeHtml(text) {
-  return text.replace(ENTITY_PATTERN, (whole, body) => {
-    if (body === 'amp') return '&';
-    if (body === 'lt') return '<';
-    if (body === 'gt') return '>';
-    if (body === 'quot') return '"';
+  if (text.indexOf('&') === -1) {
+    return text;
+  }
 
-    const isHex = body[1] === 'x' || body[1] === 'X';
-    const codePoint = parseInt(isHex ? body.slice(2) : body.slice(1), isHex ? 16 : 10);
-    // A numeric entity outside Unicode's own range (0 to 0x10FFFF), or
-    // naming one of the surrogate code points (0xD800-0xDFFF, never a
-    // real character on their own, only halves of a UTF-16 pair) is
-    // never a sender's real character; leave it as written rather
-    // than letting String.fromCodePoint produce an unpaired surrogate,
-    // which is invalid UTF-16 and can desync later indexing.
-    if (codePoint < 0 || codePoint > 0x10ffff || (codePoint >= 0xd800 && codePoint <= 0xdfff)) return whole;
-    return String.fromCodePoint(codePoint);
-  });
+  let out = '';
+  let start = 0;
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] !== '&') {
+      i++;
+      continue;
+    }
+
+    const semicolon = text.indexOf(';', i + 1);
+    if (semicolon === -1) {
+      // No ';' after this '&' means none for any later '&' either.
+      break;
+    }
+
+    const decoded = decodeEntityBody(text.slice(i + 1, semicolon));
+    if (decoded === null) {
+      // Not a real entity: keep scanning right after the '&', so a
+      // literal '&' followed later by a genuine entity is still found.
+      i++;
+      continue;
+    }
+
+    out += text.slice(start, i) + decoded;
+    i = semicolon + 1;
+    start = i;
+  }
+
+  return out + text.slice(start);
 }
 
 // TRAILING_LINK_PUNCTUATION is what linkify leaves outside a link's end.
@@ -426,13 +477,33 @@ var HIDDEN_CHAR_IN_LABEL = new RegExp('[\\x00-\\x1f\\x7f\\u00AD\\u061C\\u180E\\u
 var BIDI_OR_FORMAT_CHAR = new RegExp('[\\u00AD\\u061C\\u180E\\u200B-\\u200F\\u202A-\\u202E\\u2060-\\u2064\\u2066-\\u2069\\uFEFF' + BLANK_GLYPH_CHARS + ']');
 
 // URL_TOKEN_CHAR matches a character URL_PATTERN's body would consume;
-// keep the two in sync. escapeHtml always turns a raw '<', '"' or '&'
-// into an entity URL_PATTERN's body explicitly continues through, so
-// this tests a single raw or escaped character and must not exclude
-// any of the three: excluding them let a raw '&' (an ordinary query
-// separator) or an escaped '<'/'"' entity break the run a boundary
-// check needs to see as still continuing.
+// keep the two in sync with isURLTokenCode below. escapeHtml always
+// turns a raw '<', '"' or '&' into an entity URL_PATTERN's body
+// explicitly continues through, so this tests a single raw or escaped
+// character and must not exclude any of the three: excluding them let
+// a raw '&' (an ordinary query separator) or an escaped '<'/'"' entity
+// break the run a boundary check needs to see as still continuing.
 var URL_TOKEN_CHAR = /[^\u0009\u000a\u000b\u000c\u000d \u00A0\u1680\u2028\u2029\u202F\u205F\u3000\u2000-\u200A]/;
+
+// URL_TOKEN_EXCLUDED_CODES are the exact code points URL_TOKEN_CHAR
+// excludes, other than the \u2000-\u200A run isURLTokenCode checks with
+// a range comparison: kept as a Set, not a regex, so the one check
+// continuesURLTokenLookup makes per character is a hash lookup rather
+// than a regex engine call, which a long message otherwise pays for
+// once per character rather than once per message.
+var URL_TOKEN_EXCLUDED_CODES = new Set([
+  0x0009, 0x000a, 0x000b, 0x000c, 0x000d, 0x0020,
+  0x00a0, 0x1680, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000
+]);
+
+// isURLTokenCode is URL_TOKEN_CHAR's own test, rewritten against a
+// character code instead of a one-character string, so
+// continuesURLTokenLookup's per-character sweep never has to build a
+// one-character string or invoke the regex engine for it.
+function isURLTokenCode(code) {
+  if (code >= 0x2000 && code <= 0x200a) return false;
+  return !URL_TOKEN_EXCLUDED_CODES.has(code);
+}
 
 // continuesURLTokenLookup returns, for every position in text, whether a
 // URL-shaped run continues there beyond trailing punctuation. One backward
@@ -445,7 +516,7 @@ function continuesURLTokenLookup(text) {
   let restOfRunIsTrailingPunctuation = true;
 
   for (let i = n - 1; i >= 0; i--) {
-    const isToken = URL_TOKEN_CHAR.test(text[i]);
+    const isToken = isURLTokenCode(text.charCodeAt(i));
     restOfRunIsTrailingPunctuation = isToken
       ? TRAILING_LINK_PUNCTUATION.includes(text[i]) && restOfRunIsTrailingPunctuation
       : true;

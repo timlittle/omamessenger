@@ -376,7 +376,16 @@ Item {
       anchors.left: root.message.outgoing ? undefined : parent.left
       anchors.rightMargin: root.message.outgoing ? Theme.spacing.xxs : 0
       anchors.leftMargin: root.message.outgoing ? 0 : Theme.spacing.xxs
-      text: Highlight.hints(root.message, root.bindings)
+      // Highlight.hints re-renders the whole message, through
+      // Format.messageLinkAnchors, to find its links (see links()
+      // above); only worth that cost for the one row actually
+      // highlighted, never every row this opacity binding would
+      // otherwise still evaluate text for. A single space, not an
+      // empty string, while not highlighted: a Text item's own
+      // implicit height collapses to zero for "" but not for one
+      // space, and this row must always reserve the same height (see
+      // this Text's own header comment above).
+      text: root.highlighted ? Highlight.hints(root.message, root.bindings) : " "
       textFormat: Text.PlainText
       color: Util.alpha(Theme.foreground, 0.5)
       font.family: Theme.font.family

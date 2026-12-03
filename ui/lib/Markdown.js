@@ -38,8 +38,17 @@ function splitTables(text) {
   let cellCount = 0;
 
   for (let i = 0; i < lines.length;) {
-    const found = tryParseTable(lines, i);
-    if (!found || !withinTableBudget(found.table, tableCount, cellCount)) {
+    // Once the table-count budget is spent, no later line can ever
+    // become a table either: the rest of the message is plain text in
+    // one go, rather than re-testing (and, pre-fix, re-scanning up to
+    // MAX_TABLE_ROWS lines for) every remaining line in turn.
+    if (tableCount >= MAX_TABLES_PER_MESSAGE) {
+      plain.push(...lines.slice(i));
+      break;
+    }
+
+    const found = tryParseTable(lines, i, MAX_TOTAL_TABLE_CELLS - cellCount);
+    if (!found) {
       plain.push(lines[i]);
       i++;
       continue;
@@ -66,18 +75,16 @@ function tableCellCount(table) {
   return (table.rows.length + 1) * table.header.length;
 }
 
-// withinTableBudget reports whether adding table to a message that
-// already has tableCount tables and cellCount cells would still fit
-// MAX_TABLES_PER_MESSAGE and MAX_TOTAL_TABLE_CELLS.
-function withinTableBudget(table, tableCount, cellCount) {
-  return tableCount < MAX_TABLES_PER_MESSAGE
-    && cellCount + tableCellCount(table) <= MAX_TOTAL_TABLE_CELLS;
-}
-
 // tryParseTable checks whether a table starts at lines[start], and if so
 // returns its parsed rows and the index of the line after its last body
-// row. It returns null when the header has no separator row beneath it.
-function tryParseTable(lines, start) {
+// row. It returns null when the header has no separator row beneath it,
+// when it has more columns than MAX_TABLE_COLUMNS, or when even a table
+// with no body rows would already spend more than remainingCells of the
+// message's own total cell budget: checked from the header's column
+// count alone, before any body row is scanned, so a message that has
+// already spent its cell budget costs no more than a header-and-
+// separator check per line, never a further row-by-row scan.
+function tryParseTable(lines, start, remainingCells) {
   if (start + 1 >= lines.length || !lines[start].includes('|')) {
     return null;
   }
@@ -91,14 +98,22 @@ function tryParseTable(lines, start) {
     return null;
   }
 
-  // Stops scanning as soon as the row count is over MAX_TABLE_ROWS,
-  // rather than counting the whole run first, to avoid quadratic cost
-  // on a message where every line looks like a fresh table start.
+  // The most body rows that could fit both MAX_TABLE_ROWS and whatever
+  // cell budget this message has left; negative means even the header
+  // row alone would not fit, so this is not a table worth scanning for.
+  const maxRows = Math.min(MAX_TABLE_ROWS, Math.floor(remainingCells / header.length) - 1);
+  if (maxRows < 0) {
+    return null;
+  }
+
+  // Stops scanning as soon as the row count is over maxRows, rather
+  // than counting the whole run first, to avoid quadratic cost on a
+  // message where every line looks like a fresh table start.
   let end = start + 2;
-  while (end < lines.length && end - (start + 2) <= MAX_TABLE_ROWS && isBodyRow(lines[end])) {
+  while (end < lines.length && end - (start + 2) <= maxRows && isBodyRow(lines[end])) {
     end++;
   }
-  if (end - (start + 2) > MAX_TABLE_ROWS) {
+  if (end - (start + 2) > maxRows) {
     return null;
   }
 

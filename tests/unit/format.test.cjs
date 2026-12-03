@@ -1360,3 +1360,60 @@ for (const [name, at, want] of expiryTooltipCases) {
     assert.strictEqual(Format.expiryTooltip(at, nowMs), want);
   });
 }
+
+// PERFORMANCE_CASES are crafted 64 KiB messages a WhatsApp or Telegram
+// contact fully controls and can reach the helper's own incoming text
+// cap with (domain.MaxIncomingTextLength): each once made a single
+// render take over a second on the QML engine's own JS interpreter,
+// well past what a scrolling conversation list can afford per message
+// (see Markdown.js's own ADVERSARIAL_TABLE_TEXT comment and
+// docs/decisions.md). messageHtml and messageLinkAnchors render the
+// same text twice over (see MessageDelegate's own highlight hints), so
+// both are timed here.
+const MANY_AMPERSANDS = 'https://x' + '&'.repeat(65527);
+
+const DASH_TABLE_UNIT = '-|-\n'.repeat(52) + '\n';
+let dashTable = '';
+while (dashTable.length < 65536) dashTable += DASH_TABLE_UNIT;
+const MANY_DASH_TABLE_ROWS = dashTable.slice(0, 65536);
+
+const MANY_LESS_THANS = '<'.repeat(65536);
+const MANY_URLS = 'https://a.example/x '.repeat(3300).slice(0, 65536);
+const MANY_FORMATTING_MARKERS = '*a* '.repeat(13000).slice(0, 65536);
+
+const PERFORMANCE_CASES = [
+  ['a URL run on past the cap with literal "&" characters', MANY_AMPERSANDS],
+  ['a run of lines that each look like a fresh pipe table', MANY_DASH_TABLE_ROWS],
+  ['a run of literal "<" characters', MANY_LESS_THANS],
+  ['many bare URLs back to back', MANY_URLS],
+  ['many "*" formatting markers', MANY_FORMATTING_MARKERS]
+];
+
+for (const [name, text] of PERFORMANCE_CASES) {
+  test(`messageHtml and messageLinkAnchors stay fast on ${name}`, () => {
+    const start = Date.now();
+    Format.messageHtml(text, '#ffffff', '#888888', [], []);
+    Format.messageLinkAnchors(text, [], []);
+    const elapsed = Date.now() - start;
+
+    // Generous, including under test coverage instrumentation and a
+    // busy machine, which both add real but bounded overhead: a linear
+    // render of a 64 KiB message usually finishes in well under half
+    // of this. The quadratic or callback-per-character versions this
+    // guards against took over a second on the QML engine, and well
+    // over this bound even here.
+    assert.ok(elapsed < 400, `rendering took ${elapsed}ms, want well under 400ms`);
+  });
+}
+
+test('messageHtml and messageLinkAnchors stay fast on many overlapping formatting spans', () => {
+  const text = 'word '.repeat(13000).slice(0, 65536);
+  const spans = Array.from({ length: 256 }, (_, i) => ({ kind: 'bold', start: i * 20, end: i * 20 + 10 }));
+
+  const start = Date.now();
+  Format.messageHtml(text, '#ffffff', '#888888', [], spans);
+  Format.messageLinkAnchors(text, [], spans);
+  const elapsed = Date.now() - start;
+
+  assert.ok(elapsed < 400, `rendering took ${elapsed}ms, want well under 400ms`);
+});
