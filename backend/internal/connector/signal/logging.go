@@ -1,6 +1,18 @@
 package signal
 
+// logging.go points signalmeow's own process-wide logger at this
+// account's stderr. signalmeow logs some warn-and-above fields
+// unsafely for this project's own privacy rules: a websocket request
+// its server push could not recognise is logged whole, request body
+// included, and other calls attach Signal's own account identifiers
+// (see docs/decisions.md). filterWriter sits between zerolog's JSON
+// encoding and logWriter, rebuilding every line from only its level,
+// message and error, before any of it reaches the journal this
+// helper's own stderr is written to.
+
 import (
+	"encoding/json"
+	"fmt"
 	"log"
 
 	"github.com/rs/zerolog"
@@ -8,9 +20,55 @@ import (
 )
 
 // SetUpLogging points signalmeow's process-wide logger at out, kept
-// to warnings and above since signalmeow logs some fields unsafely.
+// to warnings and above since signalmeow logs some fields unsafely
+// (see this file's own doc comment), filtered by filterWriter first.
 func SetUpLogging(out *log.Logger) {
-	signalmeow.SetLogger(zerolog.New(logWriter{log: out}).Level(zerolog.WarnLevel))
+	signalmeow.SetLogger(zerolog.New(filterWriter{out: logWriter{log: out}}).Level(zerolog.WarnLevel))
+}
+
+// filterWriter rebuilds each zerolog record it is given from only its
+// level, message and error fields (see filterLogLine), dropping any
+// other field signalmeow attached, before handing the reduced line to
+// out.
+type filterWriter struct {
+	out logWriter
+}
+
+// Write filters p (see filterLogLine) and passes the result to
+// w.out.Write; a line this cannot parse as zerolog's own JSON is
+// dropped rather than logged verbatim, since an unfiltered field is
+// exactly what this filter exists to keep out.
+func (w filterWriter) Write(p []byte) (int, error) {
+	line, err := filterLogLine(p)
+	if err != nil {
+		return len(p), nil //nolint:nilerr // deliberate: see the doc comment above
+	}
+
+	return w.out.Write([]byte(line))
+}
+
+// safeLogFields is the zerolog record filterLogLine keeps.
+type safeLogFields struct {
+	Level   string `json:"level"`
+	Message string `json:"message"`
+	Error   string `json:"error"`
+}
+
+// filterLogLine parses p as one of zerolog's own JSON records and
+// rebuilds it from only its level, message and error, the fields safe
+// to log under this project's own privacy rules.
+func filterLogLine(p []byte) (string, error) {
+	var fields safeLogFields
+	if err := json.Unmarshal(p, &fields); err != nil {
+		return "", fmt.Errorf("signal: parse log line: %w", err)
+	}
+
+	line := fields.Level + ": " + fields.Message
+	if fields.Error != "" {
+		line += ": " + fields.Error
+	}
+
+	return line, nil
 }
 
 // logWriter adapts a standard logger to an io.Writer, so zerolog's own
