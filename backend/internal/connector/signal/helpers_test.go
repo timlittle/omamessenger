@@ -64,6 +64,10 @@ type fakeDevice struct {
 	downloadData            []byte
 	downloadedPointer       *signalpb.AttachmentPointer
 	downloadedPlaintextHash []byte
+	// downloadBlocks, when set, makes downloadAttachment wait for ctx to
+	// be cancelled instead of writing anything, standing in for a CDN
+	// that stalls (see TestFetchMedia_TimesOutWhenSignalNeverAnswers).
+	downloadBlocks bool
 
 	sentDirect    []sentDirectCall
 	sendDirectErr error
@@ -175,9 +179,13 @@ func (d *fakeDevice) backupChatItems(_ context.Context, chatID uint64, _ time.Ti
 	return items, nil
 }
 
-func (d *fakeDevice) downloadAttachment(_ context.Context, ptr *signalpb.AttachmentPointer, plaintextHash []byte, file *os.File) error {
+func (d *fakeDevice) downloadAttachment(ctx context.Context, ptr *signalpb.AttachmentPointer, plaintextHash []byte, file *os.File) error {
 	d.downloadedPointer = ptr
 	d.downloadedPlaintextHash = plaintextHash
+	if d.downloadBlocks {
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	if d.downloadErr != nil {
 		return d.downloadErr
 	}
