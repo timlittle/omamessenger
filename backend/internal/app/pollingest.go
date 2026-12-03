@@ -3,8 +3,11 @@ package app
 import (
 	"context"
 
+	"github.com/timlittle/omamessenger/backend/internal/connector"
 	"github.com/timlittle/omamessenger/backend/internal/domain"
 )
+
+var _ connector.ActorPollUpdater = (*Ingest)(nil)
 
 // PollUpdated updates a stored message's poll after the service reports
 // its options or tallies changing without a full edit, such as someone
@@ -25,4 +28,45 @@ func (in *Ingest) PollUpdated(ctx context.Context, accountID, conversationRemote
 	}
 
 	in.events.publish(ctx, EventMessageUpdated, updated)
+}
+
+// PollUpdatedBy is the same as PollUpdated, but first drops the
+// update when actorID disagrees with the message's stored sender, as
+// defence in depth behind a connector's own check: a connector's own
+// record of a poll's sender can itself go stale, or be forged by a
+// later message reusing the same id, in a way its own check alone
+// cannot catch (see Ingest.authorizedEdit, which does the same for an
+// edit).
+func (in *Ingest) PollUpdatedBy(ctx context.Context, update connector.PollActorUpdate) {
+	conv, err := in.store.ConversationByRemote(ctx, update.AccountID, update.ConversationRemoteID)
+	if err != nil {
+		return
+	}
+
+	if !in.authorizedPollUpdate(ctx, conv.ID, update.MessageRemoteID, update.ActorID) {
+		return
+	}
+
+	in.PollUpdated(ctx, update.AccountID, update.ConversationRemoteID, update.MessageRemoteID, update.Poll)
+}
+
+// authorizedPollUpdate reports whether actorID matches
+// messageRemoteID's stored sender. A message not found here is
+// authorized regardless, since SetPoll's own "not found" path drops
+// it safely right after.
+func (in *Ingest) authorizedPollUpdate(ctx context.Context, conversationID, messageRemoteID, actorID string) bool {
+	existing, err := in.store.MessageByRemote(ctx, conversationID, messageRemoteID)
+	if err != nil {
+		return true
+	}
+
+	if actorMatchesSender(actorID, existing) {
+		return true
+	}
+
+	if in.logger != nil {
+		in.logger.Printf("ingest: dropped poll update (reason=sender mismatch)")
+	}
+
+	return false
 }

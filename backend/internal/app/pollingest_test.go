@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/timlittle/omamessenger/backend/internal/app"
+	"github.com/timlittle/omamessenger/backend/internal/connector"
 	"github.com/timlittle/omamessenger/backend/internal/domain"
 )
 
@@ -96,5 +97,70 @@ func TestPollUpdated_IgnoresUnknownConversationsAndMessages(t *testing.T) {
 
 	if len(f.published.take()) != 0 {
 		t.Error("an unknown poll update published an event")
+	}
+}
+
+// TestPollUpdatedBy_DropsAPollFromADifferentSender is defence in depth
+// for the WhatsApp connector's own id-reuse fix (see keys.go's
+// putMessageKey): a connector's local record of who owns a message's
+// poll can have been poisoned before that fix shipped and stay that
+// way, so a poll update whose connector-level record still agrees with
+// the poisoned sender must still never attach to this message, because
+// its own stored sender is checked again.
+func TestPollUpdatedBy_DropsAPollFromADifferentSender(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, false)
+	ctx := t.Context()
+	chat := f.conversation(t, "chat", "Alex", domain.KindDirect)
+	f.ingest.Incoming(ctx, "wa", chat.RemoteID, incoming("e1", "ordinary text"))
+	f.published.take()
+
+	f.ingest.PollUpdatedBy(ctx, connector.PollActorUpdate{
+		AccountID: "wa", ConversationRemoteID: chat.RemoteID, MessageRemoteID: "e1", ActorID: "mallory",
+		Poll: domain.Poll{Question: "Forged poll?", Options: []domain.PollOption{{ID: "a", Text: "Yes"}}},
+	})
+
+	if got := f.published.take(); len(got) != 0 {
+		t.Errorf("events = %v, want none for a poll update from a different sender", got)
+	}
+
+	messages, _, err := f.store.Messages(ctx, chat.ID, "", 10)
+	if err != nil || len(messages) != 1 || messages[0].Media != nil {
+		t.Fatalf("messages = %+v, %v; want the message to stay a plain text message", messages, err)
+	}
+}
+
+// TestPollUpdatedBy_AllowsAPollFromTheStoredSender confirms the
+// genuine case still works: the actor named matches the message's own
+// stored sender.
+func TestPollUpdatedBy_AllowsAPollFromTheStoredSender(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, false)
+	ctx := t.Context()
+	chat := f.conversation(t, "chat", "Alex", domain.KindDirect)
+	m := incoming("e1", "[Poll: Lunch?]")
+	m.Media = &domain.Media{Kind: domain.MediaPoll, Poll: &domain.Poll{
+		Question: "Lunch?", Options: []domain.PollOption{{ID: "a", Text: "Pizza"}},
+	}}
+	f.ingest.Incoming(ctx, "wa", chat.RemoteID, m)
+	f.published.take()
+
+	f.ingest.PollUpdatedBy(ctx, connector.PollActorUpdate{
+		AccountID: "wa", ConversationRemoteID: chat.RemoteID, MessageRemoteID: "e1", ActorID: "alex",
+		Poll: domain.Poll{Options: []domain.PollOption{{ID: "a", Votes: 1}}, TotalVoters: 1},
+	})
+
+	if got := f.published.take(); !slices.Equal(got, []string{app.EventMessageUpdated}) {
+		t.Errorf("events = %v, want %v", got, []string{app.EventMessageUpdated})
+	}
+
+	messages, _, err := f.store.Messages(ctx, chat.ID, "", 10)
+	if err != nil || len(messages) != 1 || messages[0].Media == nil || messages[0].Media.Poll == nil {
+		t.Fatalf("messages = %+v, %v", messages, err)
+	}
+	if messages[0].Media.Poll.TotalVoters != 1 {
+		t.Errorf("poll = %+v, want the tally applied", messages[0].Media.Poll)
 	}
 }

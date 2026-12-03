@@ -361,6 +361,51 @@ type PollUpdater interface {
 	PollUpdated(ctx context.Context, accountID, conversationRemoteID, messageRemoteID string, poll domain.Poll)
 }
 
+// ActorDeleter is a Sink that can also name who deleted messages, so
+// storage can check that actor against each message's own recorded
+// sender as defence in depth behind a connector's own authorization
+// check: a connector's local record of who originally sent a message
+// can itself go stale, or be forged by a later message reusing the
+// same id, in a way that connector's own check alone cannot catch
+// (see docs/decisions.md). Optional, like PollUpdater: a connector
+// that knows who acted type-asserts for this and calls DeletedBy
+// instead of Deleted when it can.
+type ActorDeleter interface {
+	// DeletedBy reports messages removed from the service, the same as
+	// Sink.Deleted, but naming actorID: whoever performed the
+	// deletion, in the same form a message's own sender id is
+	// recorded ("self" for this account's own other device).
+	DeletedBy(ctx context.Context, accountID string, conversationRemoteIDs, remoteIDs []string, actorID string)
+}
+
+// ActorPollUpdater is a Sink that can also name who a poll update's
+// change belongs to, the same way ActorDeleter does for a deletion:
+// defence in depth against a connector's own record of a message's
+// sender going stale or being forged under a reused id. Optional,
+// like PollUpdater: a connector that knows the actor type-asserts for
+// this and calls PollUpdatedBy instead of PollUpdated when it can.
+type ActorPollUpdater interface {
+	// PollUpdatedBy reports a poll changing, the same as
+	// PollUpdater.PollUpdated, but naming update.ActorID too.
+	PollUpdatedBy(ctx context.Context, update PollActorUpdate)
+}
+
+// PollActorUpdate bundles what ActorPollUpdater.PollUpdatedBy needs,
+// keeping that method's own parameter count within this codebase's
+// limit.
+type PollActorUpdate struct {
+	AccountID            string
+	ConversationRemoteID string
+	MessageRemoteID      string
+
+	// ActorID is whoever the connector currently believes owns the
+	// poll, in the same form a message's own sender id is recorded
+	// ("self" for this account).
+	ActorID string
+
+	Poll domain.Poll
+}
+
 // BlockReporter is a Sink that can also report a direct conversation's
 // contact being blocked or unblocked with the service, such as from
 // another device or client on the same account. Optional, like
