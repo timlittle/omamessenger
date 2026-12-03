@@ -4,41 +4,76 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/timlittle/omamessenger/backend/internal/app"
 	"github.com/timlittle/omamessenger/backend/internal/connector"
 	"github.com/timlittle/omamessenger/backend/internal/domain"
 )
 
+// TestPollUpdated_UpdatesTheStoredPollAndPublishes confirms the store
+// update is immediate, while the event it publishes is coalesced: it
+// only appears once coalesceWindow has passed (see
+// Ingest.scheduleMessageUpdate).
 func TestPollUpdated_UpdatesTheStoredPollAndPublishes(t *testing.T) {
-	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, false)
+		ctx := t.Context()
+		chat := f.conversation(t, "chat", "Alex", domain.KindDirect)
+		m := incoming("e1", "[Poll: Lunch?]")
+		m.Media = &domain.Media{Kind: domain.MediaPoll, Poll: &domain.Poll{
+			Question: "Lunch?", Options: []domain.PollOption{{ID: "a", Text: "Pizza"}},
+		}}
+		f.ingest.Incoming(ctx, "wa", chat.RemoteID, m)
+		f.published.take()
 
-	f := newFixture(t, false)
-	ctx := t.Context()
-	chat := f.conversation(t, "chat", "Alex", domain.KindDirect)
-	m := incoming("e1", "[Poll: Lunch?]")
-	m.Media = &domain.Media{Kind: domain.MediaPoll, Poll: &domain.Poll{
-		Question: "Lunch?", Options: []domain.PollOption{{ID: "a", Text: "Pizza"}},
-	}}
-	f.ingest.Incoming(ctx, "wa", chat.RemoteID, m)
-	f.published.take()
+		f.ingest.PollUpdated(ctx, "wa", chat.RemoteID, "e1", domain.Poll{
+			Options: []domain.PollOption{{ID: "a", Votes: 2, Chosen: true}}, TotalVoters: 2,
+		})
 
-	f.ingest.PollUpdated(ctx, "wa", chat.RemoteID, "e1", domain.Poll{
-		Options: []domain.PollOption{{ID: "a", Votes: 2, Chosen: true}}, TotalVoters: 2,
+		time.Sleep(time.Second)
+		synctest.Wait()
+
+		if got := f.published.take(); !slices.Equal(got, []string{app.EventMessageUpdated}) {
+			t.Errorf("events = %v, want %v", got, []string{app.EventMessageUpdated})
+		}
+
+		messages, _, err := f.store.Messages(ctx, chat.ID, "", 10)
+		if err != nil || len(messages) != 1 || messages[0].Media == nil || messages[0].Media.Poll == nil {
+			t.Fatalf("messages = %+v, %v", messages, err)
+		}
+		poll := messages[0].Media.Poll
+		if poll.Question != "Lunch?" || poll.TotalVoters != 2 || poll.Options[0].Votes != 2 || !poll.Options[0].Chosen {
+			t.Errorf("poll = %+v, want the question kept and the tally updated", poll)
+		}
 	})
+}
 
-	if got := f.published.take(); !slices.Equal(got, []string{app.EventMessageUpdated}) {
-		t.Errorf("events = %v, want %v", got, []string{app.EventMessageUpdated})
-	}
+// TestPollUpdated_SkipsPublishingWhenTheTallyIsUnchanged reproduces a
+// service resending its own poll state without any vote actually
+// moving: it must never publish a fresh message.updated event.
+func TestPollUpdated_SkipsPublishingWhenTheTallyIsUnchanged(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, false)
+		ctx := t.Context()
+		chat := f.conversation(t, "chat", "Alex", domain.KindDirect)
+		m := incoming("e1", "[Poll: Lunch?]")
+		m.Media = &domain.Media{Kind: domain.MediaPoll, Poll: &domain.Poll{
+			Question: "Lunch?", Options: []domain.PollOption{{ID: "a", Text: "Pizza", Votes: 1}},
+		}}
+		f.ingest.Incoming(ctx, "wa", chat.RemoteID, m)
+		f.published.take()
 
-	messages, _, err := f.store.Messages(ctx, chat.ID, "", 10)
-	if err != nil || len(messages) != 1 || messages[0].Media == nil || messages[0].Media.Poll == nil {
-		t.Fatalf("messages = %+v, %v", messages, err)
-	}
-	poll := messages[0].Media.Poll
-	if poll.Question != "Lunch?" || poll.TotalVoters != 2 || poll.Options[0].Votes != 2 || !poll.Options[0].Chosen {
-		t.Errorf("poll = %+v, want the question kept and the tally updated", poll)
-	}
+		f.ingest.PollUpdated(ctx, "wa", chat.RemoteID, "e1", domain.Poll{Options: []domain.PollOption{{ID: "a", Votes: 1}}})
+
+		time.Sleep(time.Second)
+		synctest.Wait()
+
+		if got := f.published.take(); len(got) != 0 {
+			t.Errorf("events = %v, want none for an unchanged poll tally", got)
+		}
+	})
 }
 
 // TestPollUpdated_CapsOptionCountAndText reproduces a live poll update
@@ -135,32 +170,35 @@ func TestPollUpdatedBy_DropsAPollFromADifferentSender(t *testing.T) {
 // genuine case still works: the actor named matches the message's own
 // stored sender.
 func TestPollUpdatedBy_AllowsAPollFromTheStoredSender(t *testing.T) {
-	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, false)
+		ctx := t.Context()
+		chat := f.conversation(t, "chat", "Alex", domain.KindDirect)
+		m := incoming("e1", "[Poll: Lunch?]")
+		m.Media = &domain.Media{Kind: domain.MediaPoll, Poll: &domain.Poll{
+			Question: "Lunch?", Options: []domain.PollOption{{ID: "a", Text: "Pizza"}},
+		}}
+		f.ingest.Incoming(ctx, "wa", chat.RemoteID, m)
+		f.published.take()
 
-	f := newFixture(t, false)
-	ctx := t.Context()
-	chat := f.conversation(t, "chat", "Alex", domain.KindDirect)
-	m := incoming("e1", "[Poll: Lunch?]")
-	m.Media = &domain.Media{Kind: domain.MediaPoll, Poll: &domain.Poll{
-		Question: "Lunch?", Options: []domain.PollOption{{ID: "a", Text: "Pizza"}},
-	}}
-	f.ingest.Incoming(ctx, "wa", chat.RemoteID, m)
-	f.published.take()
+		f.ingest.PollUpdatedBy(ctx, connector.PollActorUpdate{
+			AccountID: "wa", ConversationRemoteID: chat.RemoteID, MessageRemoteID: "e1", ActorIDs: []string{"alex"},
+			Poll: domain.Poll{Options: []domain.PollOption{{ID: "a", Votes: 1}}, TotalVoters: 1},
+		})
 
-	f.ingest.PollUpdatedBy(ctx, connector.PollActorUpdate{
-		AccountID: "wa", ConversationRemoteID: chat.RemoteID, MessageRemoteID: "e1", ActorIDs: []string{"alex"},
-		Poll: domain.Poll{Options: []domain.PollOption{{ID: "a", Votes: 1}}, TotalVoters: 1},
+		time.Sleep(time.Second)
+		synctest.Wait()
+
+		if got := f.published.take(); !slices.Equal(got, []string{app.EventMessageUpdated}) {
+			t.Errorf("events = %v, want %v", got, []string{app.EventMessageUpdated})
+		}
+
+		messages, _, err := f.store.Messages(ctx, chat.ID, "", 10)
+		if err != nil || len(messages) != 1 || messages[0].Media == nil || messages[0].Media.Poll == nil {
+			t.Fatalf("messages = %+v, %v", messages, err)
+		}
+		if messages[0].Media.Poll.TotalVoters != 1 {
+			t.Errorf("poll = %+v, want the tally applied", messages[0].Media.Poll)
+		}
 	})
-
-	if got := f.published.take(); !slices.Equal(got, []string{app.EventMessageUpdated}) {
-		t.Errorf("events = %v, want %v", got, []string{app.EventMessageUpdated})
-	}
-
-	messages, _, err := f.store.Messages(ctx, chat.ID, "", 10)
-	if err != nil || len(messages) != 1 || messages[0].Media == nil || messages[0].Media.Poll == nil {
-		t.Fatalf("messages = %+v, %v", messages, err)
-	}
-	if messages[0].Media.Poll.TotalVoters != 1 {
-		t.Errorf("poll = %+v, want the tally applied", messages[0].Media.Poll)
-	}
 }

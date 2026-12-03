@@ -15,19 +15,22 @@ var _ connector.ActorPollUpdater = (*Ingest)(nil)
 // message in place. A sender fully controls a poll's own question,
 // option count and option text the same way they control a message's
 // own text, so poll gets the same cap domain.SanitizeIncoming gives
-// one arriving as part of a message (see domain.CapPoll).
+// one arriving as part of a message (see domain.CapPoll). A report
+// that leaves the stored poll unchanged publishes nothing; one that
+// does change it is coalesced (see scheduleMessageUpdate), since a
+// vote can repeat far faster than the UI needs to see it.
 func (in *Ingest) PollUpdated(ctx context.Context, accountID, conversationRemoteID, messageRemoteID string, poll domain.Poll) {
 	conv, err := in.store.ConversationByRemote(ctx, accountID, conversationRemoteID)
 	if err != nil {
 		return
 	}
 
-	updated, found, err := in.store.SetPoll(ctx, conv.ID, messageRemoteID, domain.CapPoll(poll))
-	if err != nil || !found {
+	updated, found, changed, err := in.store.SetPoll(ctx, conv.ID, messageRemoteID, domain.CapPoll(poll))
+	if err != nil || !found || !changed {
 		return
 	}
 
-	in.events.publish(ctx, EventMessageUpdated, updated)
+	in.scheduleMessageUpdate(updated)
 }
 
 // PollUpdatedBy is the same as PollUpdated, but first drops the

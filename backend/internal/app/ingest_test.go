@@ -3,6 +3,7 @@ package app_test
 import (
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/timlittle/omamessenger/backend/internal/app"
@@ -331,25 +332,91 @@ func TestEdited_IgnoresUnknownConversationsAndMessages(t *testing.T) {
 	}
 }
 
+// TestReacted_UpdatesTheStoredMessageAndPublishes confirms the store
+// update is immediate, while the event it publishes is coalesced: it
+// only appears once coalesceWindow has passed (see
+// scheduleMessageUpdate).
 func TestReacted_UpdatesTheStoredMessageAndPublishes(t *testing.T) {
-	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f, ctx := freshFixture(t)
+		chat := f.conversation(t, "chat", "Alex", domain.KindDirect)
+		f.ingest.Incoming(ctx, "wa", chat.RemoteID, incoming("e1", "hi"))
+		f.published.take()
 
-	f, ctx := freshFixture(t)
-	chat := f.conversation(t, "chat", "Alex", domain.KindDirect)
-	f.ingest.Incoming(ctx, "wa", chat.RemoteID, incoming("e1", "hi"))
-	f.published.take()
+		reactions := []domain.Reaction{{Emoji: "👍", Count: 1, Mine: true}}
+		f.ingest.Reacted(ctx, "wa", chat.RemoteID, "e1", reactions)
 
-	reactions := []domain.Reaction{{Emoji: "👍", Count: 1, Mine: true}}
-	f.ingest.Reacted(ctx, "wa", chat.RemoteID, "e1", reactions)
+		messages, _, err := f.store.Messages(ctx, chat.ID, "", 10)
+		if err != nil || len(messages) != 1 || !slices.Equal(messages[0].Reactions, reactions) || messages[0].Text != "hi" {
+			t.Fatalf("messages = %+v, %v; want the reactions set and the text untouched", messages, err)
+		}
 
-	if got := f.published.take(); !slices.Equal(got, []string{app.EventMessageUpdated}) {
-		t.Errorf("events = %v, want %v", got, []string{app.EventMessageUpdated})
-	}
+		time.Sleep(time.Second)
+		synctest.Wait()
 
-	messages, _, err := f.store.Messages(ctx, chat.ID, "", 10)
-	if err != nil || len(messages) != 1 || !slices.Equal(messages[0].Reactions, reactions) || messages[0].Text != "hi" {
-		t.Fatalf("messages = %+v, %v; want the reactions set and the text untouched", messages, err)
-	}
+		if got := f.published.take(); !slices.Equal(got, []string{app.EventMessageUpdated}) {
+			t.Errorf("events = %v, want %v", got, []string{app.EventMessageUpdated})
+		}
+	})
+}
+
+// TestReacted_SkipsPublishingWhenTheTallyIsUnchanged reproduces a
+// service resending its own reaction state without anything actually
+// moving: a toggle that leaves the stored tally exactly as it was
+// must never publish a fresh message.updated event for it.
+func TestReacted_SkipsPublishingWhenTheTallyIsUnchanged(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f, ctx := freshFixture(t)
+		chat := f.conversation(t, "chat", "Alex", domain.KindDirect)
+		f.ingest.Incoming(ctx, "wa", chat.RemoteID, incoming("e1", "hi"))
+
+		reactions := []domain.Reaction{{Emoji: "👍", Count: 1, Mine: true}}
+		f.ingest.Reacted(ctx, "wa", chat.RemoteID, "e1", reactions)
+		time.Sleep(time.Second)
+		synctest.Wait()
+		f.published.take()
+
+		f.ingest.Reacted(ctx, "wa", chat.RemoteID, "e1", reactions)
+		time.Sleep(time.Second)
+		synctest.Wait()
+
+		if got := f.published.take(); len(got) != 0 {
+			t.Errorf("events = %v, want none for an unchanged reaction tally", got)
+		}
+	})
+}
+
+// TestReacted_CoalescesABurstIntoOneEventWithTheLatestState
+// reproduces the security finding directly: a reaction toggled many
+// times in quick succession must produce at most one message.updated
+// event, carrying the latest tally, rather than one per toggle.
+func TestReacted_CoalescesABurstIntoOneEventWithTheLatestState(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f, ctx := freshFixture(t)
+		chat := f.conversation(t, "chat", "Alex", domain.KindDirect)
+		f.ingest.Incoming(ctx, "wa", chat.RemoteID, incoming("e1", "hi"))
+		f.published.take()
+
+		for i := 1; i <= 5; i++ {
+			f.ingest.Reacted(ctx, "wa", chat.RemoteID, "e1", []domain.Reaction{{Emoji: "👍", Count: i, Mine: true}})
+			time.Sleep(50 * time.Millisecond) // well inside coalesceWindow
+		}
+
+		time.Sleep(time.Second)
+		synctest.Wait()
+
+		got, ok := f.published.lastOf(app.EventMessageUpdated).(domain.Message)
+		if !ok {
+			t.Fatal("no message.updated event was published for the burst")
+		}
+		if len(got.Reactions) != 1 || got.Reactions[0].Count != 5 {
+			t.Errorf("published reactions = %+v, want the burst's latest count 5", got.Reactions)
+		}
+
+		if events := f.published.take(); !slices.Equal(events, []string{app.EventMessageUpdated}) {
+			t.Errorf("events = %v, want exactly one %v for the whole burst", events, app.EventMessageUpdated)
+		}
+	})
 }
 
 func TestReacted_IgnoresUnknownConversationsAndMessages(t *testing.T) {
@@ -390,6 +457,30 @@ func TestDeleted_RemovesMessagesAndPublishes(t *testing.T) {
 	if got, _ := f.store.Conversation(ctx, chat.ID); got.Preview != "first" || got.Unread != 1 {
 		t.Errorf("conversation after delete = %+v", got)
 	}
+}
+
+// TestDeleted_CancelsAPendingCoalescedUpdateForTheSameMessage
+// reproduces the ordering the security finding called out: a reaction
+// still waiting out its coalesce window when the same message is
+// deleted must never publish its own update afterwards and resurrect
+// a message the UI was just told is gone.
+func TestDeleted_CancelsAPendingCoalescedUpdateForTheSameMessage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f, ctx := freshFixture(t)
+		chat := f.conversation(t, "chat", "Alex", domain.KindDirect)
+		f.ingest.Incoming(ctx, "wa", chat.RemoteID, incoming("d1", "first"))
+		f.published.take()
+
+		f.ingest.Reacted(ctx, "wa", chat.RemoteID, "d1", []domain.Reaction{{Emoji: "👍", Count: 1}})
+		f.ingest.Deleted(ctx, "wa", []string{chat.RemoteID}, []string{"d1"})
+
+		time.Sleep(time.Second)
+		synctest.Wait()
+
+		if got := f.published.take(); slices.Contains(got, app.EventMessageUpdated) {
+			t.Errorf("events = %v, want no %s after the message was already removed", got, app.EventMessageUpdated)
+		}
+	})
 }
 
 func TestDeleted_IgnoresAnEmptyOrUnknownBatch(t *testing.T) {

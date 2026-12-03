@@ -166,8 +166,8 @@ func storeCalls(t *testing.T, s *store.Store) map[string]func() error {
 			_, _, err := s.EditMessage(ctx, "c", "remote", store.MessageEdit{Text: "hi"})
 			return err
 		},
-		"SetReactions":         func() error { _, _, err := s.SetReactions(ctx, "c", "remote", nil); return err },
-		"SetPoll":              func() error { _, _, err := s.SetPoll(ctx, "c", "remote", domain.Poll{}); return err },
+		"SetReactions":         func() error { _, _, _, err := s.SetReactions(ctx, "c", "remote", nil); return err },
+		"SetPoll":              func() error { _, _, _, err := s.SetPoll(ctx, "c", "remote", domain.Poll{}); return err },
 		"DeleteMessages":       func() error { _, err := s.DeleteMessages(ctx, "wa", []string{"r"}, []string{"remote"}); return err },
 		"DeleteMessagesByID":   func() error { _, err := s.DeleteMessagesByID(ctx, []string{"m"}); return err },
 		"ScheduleMessageRetry": func() error { return s.ScheduleMessageRetry(ctx, "m", 1, 1, 1) },

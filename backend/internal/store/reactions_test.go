@@ -65,9 +65,9 @@ func TestSetReactions_UpdatesWithoutTouchingTextOrMedia(t *testing.T) {
 	addMessages(t, s, domain.Message{ID: "m1", ConversationID: "chat", RemoteID: "r1", Text: "hi", Media: link, Created: 1})
 
 	reactions := []domain.Reaction{{Emoji: "❤️", Count: 2, Mine: false}}
-	got, found, err := s.SetReactions(ctx, "chat", "r1", reactions)
-	if err != nil || !found || !slices.Equal(got.Reactions, reactions) {
-		t.Fatalf("SetReactions = %+v, found %t, %v", got.Reactions, found, err)
+	got, found, changed, err := s.SetReactions(ctx, "chat", "r1", reactions)
+	if err != nil || !found || !changed || !slices.Equal(got.Reactions, reactions) {
+		t.Fatalf("SetReactions = %+v, found %t, changed %t, %v", got.Reactions, found, changed, err)
 	}
 
 	stored, err := s.Message(ctx, "m1")
@@ -82,9 +82,9 @@ func TestSetReactions_IgnoresAMessageThatIsNotStored(t *testing.T) {
 	s, _ := openChatStore(t)
 	ctx := t.Context()
 
-	got, found, err := s.SetReactions(ctx, "chat", "missing", []domain.Reaction{{Emoji: "👍", Count: 1}})
-	if err != nil || found || got.ID != "" {
-		t.Fatalf("SetReactions(missing) = %+v, found %t, %v; want ignored", got, found, err)
+	got, found, changed, err := s.SetReactions(ctx, "chat", "missing", []domain.Reaction{{Emoji: "👍", Count: 1}})
+	if err != nil || found || changed || got.ID != "" {
+		t.Fatalf("SetReactions(missing) = %+v, found %t, changed %t, %v; want ignored", got, found, changed, err)
 	}
 }
 
@@ -95,12 +95,34 @@ func TestSetReactions_ClearsReactionsWhenEmpty(t *testing.T) {
 	ctx := t.Context()
 	addMessages(t, s, domain.Message{ID: "m1", ConversationID: "chat", RemoteID: "r1", Text: "hi", Created: 1})
 
-	if _, _, err := s.SetReactions(ctx, "chat", "r1", []domain.Reaction{{Emoji: "👍", Count: 1, Mine: true}}); err != nil {
+	if _, _, _, err := s.SetReactions(ctx, "chat", "r1", []domain.Reaction{{Emoji: "👍", Count: 1, Mine: true}}); err != nil {
 		t.Fatal(err)
 	}
 
-	got, found, err := s.SetReactions(ctx, "chat", "r1", nil)
-	if err != nil || !found || len(got.Reactions) != 0 {
-		t.Fatalf("SetReactions(nil) = %+v, found %t, %v; want no reactions", got.Reactions, found, err)
+	got, found, changed, err := s.SetReactions(ctx, "chat", "r1", nil)
+	if err != nil || !found || !changed || len(got.Reactions) != 0 {
+		t.Fatalf("SetReactions(nil) = %+v, found %t, changed %t, %v; want no reactions", got.Reactions, found, changed, err)
+	}
+}
+
+// TestSetReactions_ReportsUnchangedForTheSameTally confirms a repeated
+// report of the exact tally already stored - a service resending its
+// own reaction state without anything actually moving - leaves
+// changed false, so a caller can skip republishing this message.
+func TestSetReactions_ReportsUnchangedForTheSameTally(t *testing.T) {
+	t.Parallel()
+
+	s, _ := openChatStore(t)
+	ctx := t.Context()
+	addMessages(t, s, domain.Message{ID: "m1", ConversationID: "chat", RemoteID: "r1", Text: "hi", Created: 1})
+
+	reactions := []domain.Reaction{{Emoji: "👍", Count: 1, Mine: true}}
+	if _, _, _, err := s.SetReactions(ctx, "chat", "r1", reactions); err != nil {
+		t.Fatal(err)
+	}
+
+	got, found, changed, err := s.SetReactions(ctx, "chat", "r1", reactions)
+	if err != nil || !found || changed || !slices.Equal(got.Reactions, reactions) {
+		t.Fatalf("SetReactions(same tally) = %+v, found %t, changed %t, %v; want found, unchanged", got.Reactions, found, changed, err)
 	}
 }

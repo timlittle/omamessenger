@@ -21,6 +21,15 @@ const markReadDebounce = 500 * time.Millisecond
 // never answers cannot leave the timer's goroutine running forever.
 const markReadTimeout = 10 * time.Second
 
+// coalesceWindow bounds how often a message.updated event is sent for
+// the same message id. A reaction toggle or a poll vote can repeat
+// many times a second on a message near the UI's own size caps,
+// publishing it in full every time; coalescing to at most one event
+// per id per window, carrying the latest state, protects the shell
+// from a flood of near-duplicate multi-hundred-kilobyte parses (see
+// docs/decisions.md).
+const coalesceWindow = 250 * time.Millisecond
+
 // Ingest stores updates from connectors and publishes them to the UI.
 // Updates for unknown accounts or conversations are dropped: a connector
 // reports a conversation before its messages. Storage errors are dropped
@@ -44,6 +53,11 @@ type Ingest struct {
 	pendingRead   *time.Timer
 	pendingConv   domain.Conversation
 	pendingUnread int
+
+	// pendingUpdates holds a coalesced message.updated event per message
+	// id, keyed by id, waiting out coalesceWindow before it is actually
+	// published (see scheduleMessageUpdate).
+	pendingUpdates map[string]*pendingMessageUpdate
 
 	// shutdown is the helper's root context's Done channel, set once by
 	// Run. A flush already in flight when the helper shuts down watches
@@ -79,6 +93,10 @@ func (in *Ingest) Run(ctx context.Context) {
 	if in.pendingRead != nil {
 		in.pendingRead.Stop()
 		in.pendingRead = nil
+	}
+	for id, p := range in.pendingUpdates {
+		p.timer.Stop()
+		delete(in.pendingUpdates, id)
 	}
 	in.mu.Unlock()
 
@@ -291,18 +309,21 @@ func (in *Ingest) logDroppedOversizedID() {
 // its own comment there), and SetReactions only ever updates a message
 // already known to the store, so a reaction to a fabricated id is
 // silently dropped rather than stored under one that does not exist.
+// A report that leaves the stored tally unchanged publishes nothing;
+// one that does change it is coalesced (see scheduleMessageUpdate),
+// since a toggle can repeat far faster than the UI needs to see it.
 func (in *Ingest) Reacted(ctx context.Context, accountID, conversationRemoteID, messageRemoteID string, reactions []domain.Reaction) {
 	conv, err := in.store.ConversationByRemote(ctx, accountID, conversationRemoteID)
 	if err != nil {
 		return
 	}
 
-	updated, found, err := in.store.SetReactions(ctx, conv.ID, messageRemoteID, domain.CapReactions(reactions))
-	if err != nil || !found {
+	updated, found, changed, err := in.store.SetReactions(ctx, conv.ID, messageRemoteID, domain.CapReactions(reactions))
+	if err != nil || !found || !changed {
 		return
 	}
 
-	in.events.publish(ctx, EventMessageUpdated, updated)
+	in.scheduleMessageUpdate(updated)
 }
 
 // Deleted removes stored messages and publishes a removal for each one,
@@ -317,6 +338,10 @@ func (in *Ingest) Deleted(ctx context.Context, accountID string, conversationRem
 	}
 
 	for _, m := range deleted {
+		// A reaction or poll update already coalescing for this id must
+		// never reach the UI after its own removal has: that would
+		// resurrect a message the UI just dropped.
+		in.cancelMessageUpdate(m.ID)
 		in.events.publish(ctx, EventMessageRemoved, MessageRemoved{ConversationID: m.ConversationID, MessageID: m.ID})
 	}
 
@@ -622,6 +647,81 @@ func (in *Ingest) flushMarkRead() {
 	}()
 
 	_ = in.dispatcher.MarkRead(ctx, conv) // best effort; a later Unread sync corrects any miss
+}
+
+// pendingMessageUpdate is one message's coalesced message.updated
+// event, waiting out coalesceWindow with msg holding whatever the most
+// recent call to scheduleMessageUpdate reported.
+type pendingMessageUpdate struct {
+	timer *time.Timer
+	msg   domain.Message
+}
+
+// scheduleMessageUpdate coalesces a message.updated event for msg: a
+// reaction or poll update that arrives again for the same message id
+// before coalesceWindow has passed just replaces the state this will
+// publish and restarts the wait (trailing edge), rather than sending a
+// fresh event for every call. Call it in place of events.publish once
+// a caller has confirmed msg's own stored state actually changed.
+func (in *Ingest) scheduleMessageUpdate(msg domain.Message) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+
+	if p, ok := in.pendingUpdates[msg.ID]; ok {
+		p.msg = msg
+		p.timer.Reset(coalesceWindow)
+		return
+	}
+
+	if in.pendingUpdates == nil {
+		in.pendingUpdates = map[string]*pendingMessageUpdate{}
+	}
+
+	p := &pendingMessageUpdate{msg: msg}
+	p.timer = time.AfterFunc(coalesceWindow, func() { in.flushMessageUpdate(msg.ID) })
+	in.pendingUpdates[msg.ID] = p
+}
+
+// flushMessageUpdate publishes id's coalesced update once
+// coalesceWindow has passed, with whatever state was most recently
+// scheduled for it. It does nothing if cancelMessageUpdate already
+// removed the pending entry - the message was deleted while this
+// update was still waiting - and runs on its own background context,
+// the same reasoning as flushMarkRead: nothing in whichever call
+// scheduled it survives the wait.
+func (in *Ingest) flushMessageUpdate(id string) {
+	in.flushes.Add(1)
+	defer in.flushes.Done()
+
+	in.mu.Lock()
+	p, ok := in.pendingUpdates[id]
+	if ok {
+		delete(in.pendingUpdates, id)
+	}
+	in.mu.Unlock()
+
+	if !ok {
+		return
+	}
+
+	in.events.publish(context.Background(), EventMessageUpdated, p.msg)
+}
+
+// cancelMessageUpdate drops id's coalesced update, if any, without
+// publishing it: Deleted calls this before publishing a removal, so a
+// pending reaction or poll update can never reach the UI for a message
+// it has already been told is gone.
+func (in *Ingest) cancelMessageUpdate(id string) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+
+	p, ok := in.pendingUpdates[id]
+	if !ok {
+		return
+	}
+
+	p.timer.Stop()
+	delete(in.pendingUpdates, id)
 }
 
 // missedAfter is how long before its arrival a message must have been

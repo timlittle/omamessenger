@@ -15,9 +15,9 @@ func TestSetPoll_StoresAFreshPollOnAMessageWithNoMedia(t *testing.T) {
 	addMessages(t, s, domain.Message{ID: "m1", ConversationID: "chat", RemoteID: "r1", Text: "[Poll: Lunch?]", Created: 1})
 
 	poll := domain.Poll{Question: "Lunch?", Options: []domain.PollOption{{ID: "a", Text: "Pizza"}}}
-	got, found, err := s.SetPoll(ctx, "chat", "r1", poll)
-	if err != nil || !found || got.Media == nil || got.Media.Poll == nil {
-		t.Fatalf("SetPoll = %+v, found %t, %v", got, found, err)
+	got, found, changed, err := s.SetPoll(ctx, "chat", "r1", poll)
+	if err != nil || !found || !changed || got.Media == nil || got.Media.Poll == nil {
+		t.Fatalf("SetPoll = %+v, found %t, changed %t, %v", got, found, changed, err)
 	}
 	if got.Media.Kind != domain.MediaPoll || got.Media.Poll.Question != "Lunch?" {
 		t.Errorf("stored media = %+v, want a poll asking Lunch?", got.Media)
@@ -40,9 +40,9 @@ func TestSetPoll_MergesATalliesOnlyUpdateOntoTheStoredPoll(t *testing.T) {
 	addMessages(t, s, domain.Message{ID: "m1", ConversationID: "chat", RemoteID: "r1", Text: "[Poll: Lunch?]", Media: first, Created: 1})
 
 	update := domain.Poll{Options: []domain.PollOption{{ID: "a", Votes: 2, Chosen: true}, {ID: "b", Votes: 1}}, TotalVoters: 3}
-	got, found, err := s.SetPoll(ctx, "chat", "r1", update)
-	if err != nil || !found {
-		t.Fatalf("SetPoll = %+v, found %t, %v", got, found, err)
+	got, found, changed, err := s.SetPoll(ctx, "chat", "r1", update)
+	if err != nil || !found || !changed {
+		t.Fatalf("SetPoll = %+v, found %t, changed %t, %v", got, found, changed, err)
 	}
 
 	if got.Media.Poll.Question != "Lunch?" {
@@ -63,8 +63,29 @@ func TestSetPoll_IgnoresAMessageThatIsNotStored(t *testing.T) {
 	s, _ := openChatStore(t)
 	ctx := t.Context()
 
-	got, found, err := s.SetPoll(ctx, "chat", "missing", domain.Poll{Question: "Lunch?"})
-	if err != nil || found || got.ID != "" {
-		t.Fatalf("SetPoll(missing) = %+v, found %t, %v; want ignored", got, found, err)
+	got, found, changed, err := s.SetPoll(ctx, "chat", "missing", domain.Poll{Question: "Lunch?"})
+	if err != nil || found || changed || got.ID != "" {
+		t.Fatalf("SetPoll(missing) = %+v, found %t, changed %t, %v; want ignored", got, found, changed, err)
+	}
+}
+
+// TestSetPoll_ReportsUnchangedForTheSameTally confirms a repeated
+// report of the exact tally already stored - a service resending its
+// own poll state without any vote actually moving - leaves changed
+// false, so a caller can skip republishing this message.
+func TestSetPoll_ReportsUnchangedForTheSameTally(t *testing.T) {
+	t.Parallel()
+
+	s, _ := openChatStore(t)
+	ctx := t.Context()
+	first := &domain.Media{Kind: domain.MediaPoll, Poll: &domain.Poll{
+		Question: "Lunch?", Options: []domain.PollOption{{ID: "a", Text: "Pizza", Votes: 2}},
+	}}
+	addMessages(t, s, domain.Message{ID: "m1", ConversationID: "chat", RemoteID: "r1", Text: "[Poll: Lunch?]", Media: first, Created: 1})
+
+	update := domain.Poll{Options: []domain.PollOption{{ID: "a", Votes: 2}}}
+	got, found, changed, err := s.SetPoll(ctx, "chat", "r1", update)
+	if err != nil || !found || changed || got.Media.Poll.Options[0].Votes != 2 {
+		t.Fatalf("SetPoll(same tally) = %+v, found %t, changed %t, %v; want found, unchanged", got, found, changed, err)
 	}
 }

@@ -274,3 +274,41 @@ func TestIngestRun_CancellingTheRootContextCancelsAPendingFlush(t *testing.T) {
 		}
 	})
 }
+
+// TestIngestRun_StopsAPendingCoalescedUpdateOnShutdown confirms a
+// reaction still waiting out coalesceWindow when the helper's root
+// context is cancelled never publishes afterwards: Run must stop that
+// timer the same way it stops a pending read-receipt flush.
+func TestIngestRun_StopsAPendingCoalescedUpdateOnShutdown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, false)
+		ctx, cancel := context.WithCancel(t.Context())
+		chat := f.conversation(t, "chat", "Alex", domain.KindDirect)
+		f.ingest.Incoming(ctx, "wa", chat.RemoteID, incoming("in-1", "hello"))
+		f.published.take()
+
+		runDone := make(chan struct{})
+		go func() {
+			f.ingest.Run(ctx)
+			close(runDone)
+		}()
+		synctest.Wait()
+
+		f.ingest.Reacted(ctx, "wa", chat.RemoteID, "in-1", []domain.Reaction{{Emoji: "👍", Count: 1}})
+		cancel()
+		synctest.Wait()
+
+		select {
+		case <-runDone:
+		default:
+			t.Fatal("Run did not return after the root context was cancelled")
+		}
+
+		time.Sleep(time.Second) // past coalesceWindow, had the timer not been stopped
+		synctest.Wait()
+
+		if got := f.published.take(); len(got) != 0 {
+			t.Errorf("events = %v, want none: shutdown must stop a still-pending coalesced update", got)
+		}
+	})
+}

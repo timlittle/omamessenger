@@ -458,5 +458,70 @@ func SanitizeIncoming(m Message) Message {
 		m.ReplyTo.SenderID = CapRemoteID(m.ReplyTo.SenderID)
 	}
 
+	return CapMessageSize(m)
+}
+
+// MaxMessageEventBytes bounds one message's own encoded size: how
+// large message.added and message.updated can grow for this single
+// message alone. Every per-field cap above still allows a message
+// near every one of them at once - near-maximum text, a full set of
+// formatting spans and mentions, a large inline thumbnail and link
+// preview description - to approach a megabyte on its own; this is
+// the backstop that keeps a single-message event well under what the
+// UI can parse without the shell noticing, every time it is
+// published, not only on a conversation's own paged list (see
+// docs/decisions.md).
+const MaxMessageEventBytes = 512 << 10 // 512 KiB
+
+// CapMessageSize drops the least essential parts of m, in order, until
+// it encodes under MaxMessageEventBytes: first a formatting span's own
+// URL, then the spans themselves, then a link preview's thumbnail and
+// description, then mentions. m's own text is never touched here - it
+// is already bounded by TruncateIncomingText - so the message always
+// keeps at least its text and media identity. A message already under
+// budget is returned unchanged.
+func CapMessageSize(m Message) Message {
+	if fitsMessageEventBudget(m) {
+		return m
+	}
+
+	for i := range m.Formatting {
+		m.Formatting[i].URL = ""
+	}
+	if fitsMessageEventBudget(m) {
+		return m
+	}
+
+	m.Formatting = nil
+	if fitsMessageEventBudget(m) {
+		return m
+	}
+
+	if m.Media != nil {
+		m.Media.Thumb = ""
+	}
+	if fitsMessageEventBudget(m) {
+		return m
+	}
+
+	if m.Media != nil {
+		m.Media.Description = ""
+	}
+	if fitsMessageEventBudget(m) {
+		return m
+	}
+
+	m.Mentions = nil
+
 	return m
+}
+
+// fitsMessageEventBudget reports whether m currently encodes under
+// MaxMessageEventBytes. A Message holds only plain strings, numbers,
+// bools and slices or maps of the same, so encoding it can never fail;
+// EncodedSize's error return exists for its other, more general
+// callers.
+func fitsMessageEventBudget(m Message) bool {
+	size, _ := EncodedSize(m)
+	return size <= MaxMessageEventBytes
 }
