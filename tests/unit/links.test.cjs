@@ -148,6 +148,34 @@ test('sameTarget matches a label and url that both name the same scheme with no 
   assert.strictEqual(Links.sameTarget('mailto:a@example.com', 'mailto:a@example.com'), true);
 });
 
+// targetParts used to read any "name:" prefix as a scheme, so a bare
+// label naming a host and port read the port digits as that scheme's
+// own remainder instead of as part of the host, and so never matched
+// its own "https://" url (the digits-then-boundary shape below is a
+// host:port, not a scheme).
+
+const bareHostPortCases = [
+  ['a host with a port and a path', 'example.com:8080/page', 'https://example.com:8080/page'],
+  ['a host with a port and nothing else', 'localhost:3000', 'https://localhost:3000'],
+  ['a host with a port and a query string', 'example.com:8080?a=1', 'https://example.com:8080?a=1']
+];
+
+for (const [name, label, url] of bareHostPortCases) {
+  test(`needsConfirmation ignores a missing scheme on a bare label naming ${name}`, () => {
+    assert.strictEqual(Links.needsConfirmation(label, url), false);
+  });
+}
+
+test('needsConfirmation still asks when a label names a real scheme followed by non-digit text', () => {
+  assert.strictEqual(Links.needsConfirmation('https://mailto:victim@example.com', 'mailto:victim@example.com'), true);
+});
+
+test('needsConfirmation still asks when a bare label\'s "scheme" is followed by digits and more text', () => {
+  // "8080abc" is not a port (digits then end/"/"/"?"/"#"), so this stays
+  // a real, mismatched scheme the same way "https://mailto:…" does.
+  assert.strictEqual(Links.needsConfirmation('example.com:8080abc', 'https://example.com'), true);
+});
+
 test('needsConfirmation is true for a non-ASCII host even when the visible text is the url itself', () => {
   // hostForDisplay already escapes the lookalike glyphs for display,
   // but a plain autolink whose own text equals its href would

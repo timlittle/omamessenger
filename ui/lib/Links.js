@@ -59,18 +59,23 @@ function trimTrailingSlashes(text) {
 // ordinary web host, matching the mailto: url it really opens with no
 // question. A scheme with no "//" authority (mailto:, or tg: written
 // without one) has no host to extract, so its whole remainder becomes
-// the path instead. normalizeTarget and previewTarget share this so a
-// host or path comparison never drifts from how the two whole targets
-// are compared.
+// the path instead. A "name:" prefix is not treated as a scheme at
+// all when what follows is only digits then the end, "/", "?" or "#":
+// that shape is a bare host:port ("example.com:8080/page",
+// "localhost:3000"), not a real scheme, and reading it as one stopped
+// such a label from ever matching its own "https://" url. normalizeTarget
+// and previewTarget share this so a host or path comparison never
+// drifts from how the two whole targets are compared.
 function targetParts(text) {
   const trimmed = (text || '').trim();
   const match = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(trimmed);
-  const rawScheme = match ? match[1].toLowerCase() : '';
-  const afterScheme = match ? trimmed.slice(match[0].length) : trimmed;
+  const isPort = match !== null && /^\d+($|[/?#])/.test(trimmed.slice(match[0].length));
+  const rawScheme = (match && !isPort) ? match[1].toLowerCase() : '';
+  const afterScheme = (match && !isPort) ? trimmed.slice(match[0].length) : trimmed;
   const web = rawScheme === '' || rawScheme === 'http' || rawScheme === 'https';
   const scheme = web ? 'web' : rawScheme;
 
-  if (match && !afterScheme.startsWith('//')) {
+  if (match && !isPort && !afterScheme.startsWith('//')) {
     return { scheme, host: '', path: trimTrailingSlashes(afterScheme) };
   }
 
