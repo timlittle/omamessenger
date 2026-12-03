@@ -94,7 +94,7 @@ func (c *Connector) handleContent(ctx context.Context, sink connector.Sink, dev 
 	// keys.go), so m is reported nowhere, never attached to that id's
 	// first sender.
 	keyed := incomingKeyedMessage{conversationRemoteID: remote, messageRemoteID: m.RemoteID, key: key, msg: inner}
-	if saveIncomingKeyedData(ctx, media, keyed) {
+	if saveIncomingKeyedData(ctx, dev, media, keyed) {
 		c.reportContent(ctx, sink, e, remote, m)
 	}
 }
@@ -193,30 +193,34 @@ func (c *Connector) handleRevoke(ctx context.Context, sink connector.Sink, dev d
 		return
 	}
 
-	c.reportDeleted(ctx, sink, remote, messageRemoteID, revokeActorID(e.Info))
+	c.reportDeleted(ctx, sink, remote, messageRemoteID, revokeActorIDs(ctx, dev, e.Info))
 }
 
-// revokeActorID is who sent a revoke, in the same form a message's
-// own sender id is recorded ("self" for this account; see
-// normalize_message.go), so Sink.DeletedBy can check it against the
-// revoked message's stored sender even when this connector's own
-// record of that sender (message_keys, above) has gone stale (see
-// connector.ActorDeleter).
-func revokeActorID(info types.MessageInfo) string {
+// revokeActorIDs lists every form this connector knows for whoever
+// sent a revoke, in the same form a message's own sender id is
+// recorded ("self" for this account; see normalize_message.go), so
+// Sink.DeletedBy can check them against the revoked message's stored
+// sender even when this connector's own record of that sender
+// (message_keys, above) has gone stale (see connector.ActorDeleter).
+// A plain []string{remoteID(info.Sender)} alone would misfire on a
+// genuine sender reported by phone JID here but by LID in message_keys,
+// or the other way round (see docs/decisions.md); actorIdentities adds
+// whichever of the two whatsmeow's own LID store already maps.
+func revokeActorIDs(ctx context.Context, dev device, info types.MessageInfo) []string {
 	if info.IsFromMe {
-		return "self"
+		return []string{"self"}
 	}
 
-	return remoteID(info.Sender)
+	return actorIdentities(ctx, dev, remoteID(info.Sender))
 }
 
 // reportDeleted reports a deleted message through sink, naming
-// actorID when the sink can check it against the message's own
+// actorIDs when the sink can check them against the message's own
 // recorded sender (see connector.ActorDeleter), or falling back to a
 // plain report when it cannot, such as for a test fake.
-func (c *Connector) reportDeleted(ctx context.Context, sink connector.Sink, conversationRemoteID, messageRemoteID, actorID string) {
+func (c *Connector) reportDeleted(ctx context.Context, sink connector.Sink, conversationRemoteID, messageRemoteID string, actorIDs []string) {
 	if checked, ok := sink.(connector.ActorDeleter); ok {
-		checked.DeletedBy(ctx, c.account.ID, []string{conversationRemoteID}, []string{messageRemoteID}, actorID)
+		checked.DeletedBy(ctx, c.account.ID, []string{conversationRemoteID}, []string{messageRemoteID}, actorIDs)
 		return
 	}
 

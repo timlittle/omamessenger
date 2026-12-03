@@ -23,14 +23,14 @@ import (
 // alone, or, when it replies to another message, @-mentions a group
 // member, or sits in a chat with disappearing messages on, an extended
 // text message carrying the ContextInfo any of those needs.
-func outgoingMessage(ctx context.Context, target sendTarget, m domain.Message) *waE2E.Message {
+func outgoingMessage(ctx context.Context, dev device, target sendTarget, m domain.Message) *waE2E.Message {
 	text, mentionedJIDs := outgoingMentions(m.Text, m.Mentions)
 	expireAfter := uint32(m.ExpireAfter)
 	if m.ReplyTo == nil || m.ReplyTo.RemoteID == "" {
 		return plainOrMentionedMessage(text, mentionedJIDs, expireAfter)
 	}
 
-	info := quoteContext(ctx, target, m.ReplyTo, expireAfter)
+	info := quoteContext(ctx, dev, target, m.ReplyTo, expireAfter)
 	info.MentionedJID = mentionedJIDs
 
 	return &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: strp(text), ContextInfo: info}}
@@ -65,7 +65,7 @@ func plainOrMentionedMessage(text string, mentionedJIDs []string, expireAfter ui
 // the app's own record of who sent the quoted message, in preference
 // to this connector's own cached key: a group member reusing another
 // message's id can have poisoned the cache (see docs/decisions.md).
-func quoteContext(ctx context.Context, target sendTarget, reply *domain.Reply, expireAfter uint32) *waE2E.ContextInfo {
+func quoteContext(ctx context.Context, dev device, target sendTarget, reply *domain.Reply, expireAfter uint32) *waE2E.ContextInfo {
 	info := &waE2E.ContextInfo{StanzaID: strp(reply.RemoteID)}
 	if expireAfter > 0 {
 		info.Expiration = &expireAfter
@@ -82,7 +82,7 @@ func quoteContext(ctx context.Context, target sendTarget, reply *domain.Reply, e
 	includeQuote := true
 	if target.chat.Server == types.GroupServer {
 		var participant string
-		participant, includeQuote = quoteParticipant(key, reply.SenderID)
+		participant, includeQuote = quoteParticipant(ctx, dev, key, reply.SenderID)
 		if participant != "" {
 			info.Participant = strp(participant)
 		}
@@ -99,27 +99,33 @@ func quoteContext(ctx context.Context, target sendTarget, reply *domain.Reply, e
 // message's sender ("self" for one of this account's own, "" when
 // unresolved) - over key's own cached sender when the two disagree,
 // since a reused message id can have poisoned the cache (see
-// docs/decisions.md). includeQuote is false only when neither side
+// docs/decisions.md). sameSender is checked first, rather than plain
+// string equality, so a genuine sender reported in one form here but
+// the other in replySenderID - WhatsApp addresses the same person by
+// phone JID or by LID depending on which internal path reported them -
+// is recognised as agreeing rather than read as a disagreement (see
+// docs/decisions.md); an unresolved mapping is treated the same as a
+// disagreement, falling through to the cases below exactly as before
+// this check existed. includeQuote is false only when neither side
 // gives a JID to credit the quote to, such as the app recording the
 // message as its own while the cache disagrees: showing someone else's
 // words under no name, or the wrong one, is worse than showing only the
 // stanza id, which still threads the reply correctly on its own.
-func quoteParticipant(key messageKey, replySenderID string) (participant string, includeQuote bool) {
+func quoteParticipant(ctx context.Context, dev device, key messageKey, replySenderID string) (participant string, includeQuote bool) {
 	cached := ""
 	if !key.fromMe {
 		cached = key.senderID
 	}
-	cachedIdentity := cached
-	if key.fromMe {
-		cachedIdentity = "self"
+
+	if replySenderID == "" {
+		return cached, true
+	}
+	if same, _ := sameSender(ctx, dev, keyIdentity(key), replySenderID); same {
+		return cached, true
+	}
+	if replySenderID != "self" {
+		return replySenderID, true
 	}
 
-	switch {
-	case replySenderID == "" || replySenderID == cachedIdentity:
-		return cached, true
-	case replySenderID != "self":
-		return replySenderID, true
-	default:
-		return "", false
-	}
+	return "", false
 }

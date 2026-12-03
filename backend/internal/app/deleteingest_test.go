@@ -26,7 +26,7 @@ func TestDeletedBy_DropsADeleteFromADifferentSender(t *testing.T) {
 	f.ingest.Incoming(ctx, "wa", chat.RemoteID, incoming("d1", "first"))
 	f.published.take()
 
-	f.ingest.DeletedBy(ctx, "wa", []string{chat.RemoteID}, []string{"d1"}, "mallory")
+	f.ingest.DeletedBy(ctx, "wa", []string{chat.RemoteID}, []string{"d1"}, []string{"mallory"})
 
 	if got := f.published.take(); len(got) != 0 {
 		t.Errorf("events = %v, want none for a delete from a different sender", got)
@@ -49,7 +49,7 @@ func TestDeletedBy_AllowsADeleteFromTheStoredSender(t *testing.T) {
 	f.ingest.Incoming(ctx, "wa", chat.RemoteID, incoming("d1", "first"))
 	f.published.take()
 
-	f.ingest.DeletedBy(ctx, "wa", []string{chat.RemoteID}, []string{"d1"}, "alex")
+	f.ingest.DeletedBy(ctx, "wa", []string{chat.RemoteID}, []string{"d1"}, []string{"alex"})
 
 	if got := f.published.take(); !slices.Contains(got, app.EventMessageRemoved) {
 		t.Errorf("events = %v, want a %s event", got, app.EventMessageRemoved)
@@ -70,7 +70,7 @@ func TestDeletedBy_AllowsOurOwnMessageDeletedFromAnotherDevice(t *testing.T) {
 	chat := f.conversation(t, "chat", "Alex", domain.KindDirect)
 	m := outgoingSentMessage(t, f, chat, "hi")
 
-	f.ingest.DeletedBy(ctx, "wa", []string{chat.RemoteID}, []string{m.RemoteID}, "self")
+	f.ingest.DeletedBy(ctx, "wa", []string{chat.RemoteID}, []string{m.RemoteID}, []string{"self"})
 
 	if _, err := f.store.Message(ctx, m.ID); err == nil {
 		t.Error("message still stored after a genuine self-delete")

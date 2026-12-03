@@ -236,7 +236,7 @@ func (s *Sink) PollUpdated(_ context.Context, _, remote, messageRemoteID string,
 // actor the connector believes owns it, so a test can check what was
 // passed, and keeps the poll itself the same way PollUpdated does.
 func (s *Sink) PollUpdatedBy(_ context.Context, update connector.PollActorUpdate) {
-	s.record("pollby %s %s %s %d", update.ConversationRemoteID, update.MessageRemoteID, update.ActorID, update.Poll.TotalVoters)
+	s.record("pollby %s %s %s %d", update.ConversationRemoteID, update.MessageRemoteID, strings.Join(update.ActorIDs, ","), update.Poll.TotalVoters)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -269,8 +269,8 @@ func (s *Sink) Deleted(_ context.Context, _ string, conversationRemoteIDs, remot
 // DeletedBy records messages removed from the service with the actor
 // who removed them, so a test can check what a connector reports as
 // the actor, and marks the same removal Deleted does.
-func (s *Sink) DeletedBy(_ context.Context, _ string, conversationRemoteIDs, remoteIDs []string, actorID string) {
-	s.record("deletedby %s %s %s", strings.Join(conversationRemoteIDs, ","), strings.Join(remoteIDs, ","), actorID)
+func (s *Sink) DeletedBy(_ context.Context, _ string, conversationRemoteIDs, remoteIDs []string, actorIDs []string) {
+	s.record("deletedby %s %s %s", strings.Join(conversationRemoteIDs, ","), strings.Join(remoteIDs, ","), strings.Join(actorIDs, ","))
 	s.markDeleted(conversationRemoteIDs, remoteIDs)
 }
 
@@ -369,11 +369,14 @@ func (s *Sink) Blocked(_ context.Context, _, remote string, blocked bool) {
 }
 
 // ClearMediaUnlessSender records a repair pass's request to clear a
-// message's stored media, and always reports that it cleared it: a
-// test scripts which keys it feeds in, so there is nothing here for it
-// to script back.
-func (s *Sink) ClearMediaUnlessSender(_ context.Context, _, remote, messageRemoteID, senderIdentity string) (bool, error) {
-	s.record("clearmedia %s %s %s", remote, messageRemoteID, senderIdentity)
+// message's stored media, and reports that it cleared it unless
+// sender.Ambiguous is set: a test scripts which keys and sender it
+// feeds in, so there is nothing else here for it to script back.
+func (s *Sink) ClearMediaUnlessSender(_ context.Context, _, remote, messageRemoteID string, sender connector.SenderMatch) (bool, error) {
+	s.record("clearmedia %s %s %s %t", remote, messageRemoteID, strings.Join(sender.Identities, ","), sender.Ambiguous)
+	if sender.Ambiguous {
+		return false, nil
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()

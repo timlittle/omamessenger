@@ -99,7 +99,8 @@ func (c *Connector) FetchMediaAs(ctx context.Context, conv domain.Conversation, 
 		return errNotConnected
 	}
 
-	if err := refuseMismatchedMediaSender(ctx, media, conv.RemoteID, messageRemoteID, messageSenderID); err != nil {
+	loc := messageLocation{conversationRemoteID: conv.RemoteID, messageRemoteID: messageRemoteID}
+	if err := refuseMismatchedMediaSender(ctx, dev, media, loc, messageSenderID); err != nil {
 		return err
 	}
 
@@ -126,13 +127,16 @@ func (c *Connector) FetchMediaAs(ctx context.Context, conv domain.Conversation, 
 // messageSenderID (no app-side record to check) or no saved key at all
 // (nothing on record to disagree with, such as a message from before
 // this connector tracked keys) both let the fetch proceed.
-func refuseMismatchedMediaSender(ctx context.Context, media *mediaStore, conversationRemoteID, messageRemoteID, messageSenderID string) error {
+func refuseMismatchedMediaSender(ctx context.Context, dev device, media *mediaStore, loc messageLocation, messageSenderID string) error {
 	if messageSenderID == "" {
 		return nil
 	}
 
-	claimed := trustedSender(messageKey{}, messageSenderID)
-	if !reusesAnotherSendersID(ctx, media, conversationRemoteID, messageRemoteID, claimed) {
+	claimed := messageKey{fromMe: messageSenderID == "self"}
+	if !claimed.fromMe {
+		claimed.senderID = messageSenderID
+	}
+	if !reusesAnotherSendersID(ctx, dev, media, loc, claimed) {
 		return nil
 	}
 

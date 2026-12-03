@@ -8,6 +8,7 @@ package app_test
 import (
 	"testing"
 
+	"github.com/timlittle/omamessenger/backend/internal/connector"
 	"github.com/timlittle/omamessenger/backend/internal/domain"
 )
 
@@ -26,7 +27,7 @@ func TestClearMediaUnlessSender_ClearsAPoisonedMessage(t *testing.T) {
 	})
 	f.published.take()
 
-	changed, err := f.ingest.ClearMediaUnlessSender(ctx, "wa", chat.RemoteID, "r1", "mallory")
+	changed, err := f.ingest.ClearMediaUnlessSender(ctx, "wa", chat.RemoteID, "r1", connector.SenderMatch{Identities: []string{"mallory"}, Ambiguous: false})
 	if err != nil || !changed {
 		t.Fatalf("ClearMediaUnlessSender = changed %t, %v; want true, nil", changed, err)
 	}
@@ -55,7 +56,38 @@ func TestClearMediaUnlessSender_KeepsAGenuineMessage(t *testing.T) {
 	})
 	f.published.take()
 
-	changed, err := f.ingest.ClearMediaUnlessSender(ctx, "wa", chat.RemoteID, "r1", "alice")
+	changed, err := f.ingest.ClearMediaUnlessSender(ctx, "wa", chat.RemoteID, "r1", connector.SenderMatch{Identities: []string{"alice"}, Ambiguous: false})
+	if err != nil || changed {
+		t.Fatalf("ClearMediaUnlessSender = changed %t, %v; want false, nil", changed, err)
+	}
+
+	got, err := f.store.MessageByRemote(ctx, chat.ID, "r1")
+	if err != nil || got.Media == nil {
+		t.Errorf("message = %+v, %v; want its media kept", got, err)
+	}
+}
+
+// TestClearMediaUnlessSender_KeepsAGenuineMessageReportedUnderAnotherForm
+// confirms a repair pass that cannot prove the two forms are the same
+// person - the connector flags this with ambiguous - never clears a
+// message's media on that lone mismatch, even though string equality
+// alone would read it as a different sender: see
+// connector.MediaSenderRepairer's own doc comment.
+func TestClearMediaUnlessSender_KeepsAGenuineMessageReportedUnderAnotherForm(t *testing.T) {
+	t.Parallel()
+
+	f, ctx := freshFixture(t)
+	chat := f.conversation(t, "chat", "Alice", domain.KindDirect)
+	photo := &domain.Media{Kind: domain.MediaPhoto, FileName: "photo.jpg", Size: 10}
+	f.ingest.Incoming(ctx, "wa", chat.RemoteID, domain.Message{
+		RemoteID: "r1", SenderID: "111@s.whatsapp.net", SenderName: "Alice", Text: "my photo", Created: 1, Media: photo,
+	})
+	f.published.take()
+
+	// The repair pass only has Alice's hidden id on record, with no
+	// confirmed mapping to the phone JID the app stored: ambiguous, so
+	// this non-match must not be trusted.
+	changed, err := f.ingest.ClearMediaUnlessSender(ctx, "wa", chat.RemoteID, "r1", connector.SenderMatch{Identities: []string{"111@lid"}, Ambiguous: true})
 	if err != nil || changed {
 		t.Fatalf("ClearMediaUnlessSender = changed %t, %v; want false, nil", changed, err)
 	}
@@ -81,7 +113,7 @@ func TestClearMediaUnlessSender_KeepsOurOwnMessageWhenKeyedAsFromMe(t *testing.T
 		t.Fatal(err)
 	}
 
-	changed, err := f.ingest.ClearMediaUnlessSender(ctx, "wa", chat.RemoteID, "r1", "self")
+	changed, err := f.ingest.ClearMediaUnlessSender(ctx, "wa", chat.RemoteID, "r1", connector.SenderMatch{Identities: []string{"self"}, Ambiguous: false})
 	if err != nil || changed {
 		t.Fatalf("ClearMediaUnlessSender = changed %t, %v; want false, nil", changed, err)
 	}
@@ -108,7 +140,7 @@ func TestClearMediaUnlessSender_ClearsOurOwnMessageWhenKeyedAsAnotherSender(t *t
 		t.Fatal(err)
 	}
 
-	changed, err := f.ingest.ClearMediaUnlessSender(ctx, "wa", chat.RemoteID, "r1", "mallory")
+	changed, err := f.ingest.ClearMediaUnlessSender(ctx, "wa", chat.RemoteID, "r1", connector.SenderMatch{Identities: []string{"mallory"}, Ambiguous: false})
 	if err != nil || !changed {
 		t.Fatalf("ClearMediaUnlessSender = changed %t, %v; want true, nil", changed, err)
 	}
@@ -116,6 +148,32 @@ func TestClearMediaUnlessSender_ClearsOurOwnMessageWhenKeyedAsAnotherSender(t *t
 	got, err := f.store.MessageByRemote(ctx, chat.ID, "r1")
 	if err != nil || got.Media != nil {
 		t.Errorf("message = %+v, %v; want media cleared", got, err)
+	}
+}
+
+// TestClearMediaUnlessSender_SkipsOurOwnMessageWhenAmbiguous confirms
+// the same ambiguous-skip rule applies to this account's own outgoing
+// message, not only an incoming one.
+func TestClearMediaUnlessSender_SkipsOurOwnMessageWhenAmbiguous(t *testing.T) {
+	t.Parallel()
+
+	f, ctx := freshFixture(t)
+	chat := f.conversation(t, "chat", "Alice", domain.KindDirect)
+	photo := &domain.Media{Kind: domain.MediaPhoto, FileName: "photo.jpg", Size: 10}
+	if _, _, err := f.store.AddMessage(ctx, domain.Message{
+		ConversationID: chat.ID, RemoteID: "r1", Outgoing: true, Text: "my own photo", Created: 1, Media: photo,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	changed, err := f.ingest.ClearMediaUnlessSender(ctx, "wa", chat.RemoteID, "r1", connector.SenderMatch{Identities: []string{"111@lid"}, Ambiguous: true})
+	if err != nil || changed {
+		t.Fatalf("ClearMediaUnlessSender = changed %t, %v; want false, nil", changed, err)
+	}
+
+	got, err := f.store.MessageByRemote(ctx, chat.ID, "r1")
+	if err != nil || got.Media == nil {
+		t.Errorf("message = %+v, %v; want its media kept", got, err)
 	}
 }
 
@@ -128,11 +186,11 @@ func TestClearMediaUnlessSender_IgnoresAnUnknownConversationOrMessage(t *testing
 	f, ctx := freshFixture(t)
 	chat := f.conversation(t, "chat", "Alice", domain.KindDirect)
 
-	if changed, err := f.ingest.ClearMediaUnlessSender(ctx, "wa", "no-such-chat", "r1", "mallory"); err != nil || changed {
+	if changed, err := f.ingest.ClearMediaUnlessSender(ctx, "wa", "no-such-chat", "r1", connector.SenderMatch{Identities: []string{"mallory"}, Ambiguous: false}); err != nil || changed {
 		t.Fatalf("unknown conversation: changed %t, %v; want false, nil", changed, err)
 	}
 
-	if changed, err := f.ingest.ClearMediaUnlessSender(ctx, "wa", chat.RemoteID, "no-such-message", "mallory"); err != nil || changed {
+	if changed, err := f.ingest.ClearMediaUnlessSender(ctx, "wa", chat.RemoteID, "no-such-message", connector.SenderMatch{Identities: []string{"mallory"}, Ambiguous: false}); err != nil || changed {
 		t.Fatalf("unknown message: changed %t, %v; want false, nil", changed, err)
 	}
 }

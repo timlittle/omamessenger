@@ -95,7 +95,7 @@ func (c *Connector) ReactAs(ctx context.Context, conv domain.Conversation, messa
 	reactCtx, cancel := context.WithTimeout(ctx, reactTimeout)
 	defer cancel()
 
-	msg := reactionMessage(targetKeyAs(chat, key, messageRemoteID, messageSenderID), emoji)
+	msg := reactionMessage(targetKeyAs(ctx, dev, chat, key, asMessage{messageRemoteID: messageRemoteID, messageSenderID: messageSenderID}), emoji)
 	if _, err := dev.sendMessage(reactCtx, chat, msg, dev.generateMessageID()); err != nil {
 		return fmt.Errorf("whatsapp: react: %w", err)
 	}

@@ -63,7 +63,7 @@ func (c *Connector) VoteAs(ctx context.Context, conv domain.Conversation, messag
 		return errNotConnected
 	}
 
-	pollInfo, err := votePollInfo(ctx, media, conv.RemoteID, messageRemoteID, messageSenderID)
+	pollInfo, err := votePollInfo(ctx, dev, media, voteTarget{conversationRemoteID: conv.RemoteID, messageRemoteID: messageRemoteID, messageSenderID: messageSenderID})
 	if err != nil {
 		return fmt.Errorf("whatsapp: vote: %w", err)
 	}
@@ -85,30 +85,39 @@ func (c *Connector) VoteAs(ctx context.Context, conv domain.Conversation, messag
 		return fmt.Errorf("whatsapp: vote: %w", err)
 	}
 
-	c.reportTally(ctx, media, sink, voteReport{conversationRemoteID: conv.RemoteID, messageRemoteID: messageRemoteID, voterID: "self", optionIDs: optionIDs})
+	c.reportTally(ctx, dev, media, sink, voteReport{conversationRemoteID: conv.RemoteID, messageRemoteID: messageRemoteID, voterID: "self", optionIDs: optionIDs})
 
 	return nil
+}
+
+// voteTarget bundles what votePollInfo needs besides ctx, dev and
+// media, keeping its own argument count within this codebase's limit
+// (see sendTarget and fetchRequest for the same pattern elsewhere).
+type voteTarget struct {
+	conversationRemoteID string
+	messageRemoteID      string
+	messageSenderID      string
 }
 
 // votePollInfo rebuilds the message info BuildPollVote needs to
 // identify the poll: the chat, the poll's own sender and message id,
 // read back from the key saved when the poll creation message first
-// arrived (see keys.go), preferring messageSenderID over that cached
-// key when it disagrees (see trustedSender).
-func votePollInfo(ctx context.Context, media *mediaStore, conversationRemoteID, messageRemoteID, messageSenderID string) (*types.MessageInfo, error) {
-	chat, err := jidFromRemoteID(conversationRemoteID)
+// arrived (see keys.go), preferring target.messageSenderID over that
+// cached key when it disagrees (see trustedSender).
+func votePollInfo(ctx context.Context, dev device, media *mediaStore, target voteTarget) (*types.MessageInfo, error) {
+	chat, err := jidFromRemoteID(target.conversationRemoteID)
 	if err != nil {
 		return nil, err
 	}
 
-	key, found, err := media.messageKeyFor(ctx, conversationRemoteID, messageRemoteID)
+	key, found, err := media.messageKeyFor(ctx, target.conversationRemoteID, target.messageRemoteID)
 	if err != nil {
 		return nil, err
 	}
 	if !found {
 		return nil, errUnknownVoteTarget
 	}
-	key = trustedSender(key, messageSenderID)
+	key = trustedSender(ctx, dev, key, target.messageSenderID)
 
 	sender := chat
 	if !key.fromMe {
@@ -122,7 +131,7 @@ func votePollInfo(ctx context.Context, media *mediaStore, conversationRemoteID, 
 		MessageSource: types.MessageSource{
 			Chat: chat, Sender: sender, IsFromMe: key.fromMe, IsGroup: chat.Server == types.GroupServer,
 		},
-		ID: types.MessageID(messageRemoteID),
+		ID: types.MessageID(target.messageRemoteID),
 	}, nil
 }
 
@@ -181,7 +190,7 @@ func (c *Connector) handlePollVote(ctx context.Context, sink connector.Sink, dev
 	}
 
 	remote := chatID(ctx, dev, media, e.Info.Chat)
-	c.reportTally(ctx, media, sink, voteReport{
+	c.reportTally(ctx, dev, media, sink, voteReport{
 		conversationRemoteID: remote, messageRemoteID: pollMessageID, voterID: reactorKey(ctx, dev, e.Info), optionIDs: optionIDs,
 	})
 }
@@ -195,16 +204,16 @@ type voteReport struct {
 	voterID              string
 	optionIDs            []string
 
-	// actorID is filled in by reportTally itself, from this
+	// actorIDs is filled in by reportTally itself, from this
 	// connector's own saved key, once the vote is known to belong to
-	// a saved poll; see pollOwnerActorID.
-	actorID string
+	// a saved poll; see pollOwnerActorIDs.
+	actorIDs []string
 }
 
 // reportTally saves report's chosen options for a poll and reports its
 // recomputed tally through the sink, if it keeps polls and the poll was
 // saved in the first place.
-func (c *Connector) reportTally(ctx context.Context, media *mediaStore, sink connector.Sink, report voteReport) {
+func (c *Connector) reportTally(ctx context.Context, dev device, media *mediaStore, sink connector.Sink, report voteReport) {
 	updater, ok := sink.(connector.PollUpdater)
 	if !ok {
 		return
@@ -219,11 +228,11 @@ func (c *Connector) reportTally(ctx context.Context, media *mediaStore, sink con
 		return
 	}
 
-	report.actorID = pollOwnerActorID(ctx, media, report.conversationRemoteID, report.messageRemoteID)
+	report.actorIDs = pollOwnerActorIDs(ctx, dev, media, report.conversationRemoteID, report.messageRemoteID)
 	c.publishTally(ctx, sink, updater, report, poll)
 }
 
-// publishTally reports poll through sink, naming report.actorID - who
+// publishTally reports poll through sink, naming report.actorIDs - who
 // this connector's own saved key currently believes owns the poll -
 // when the sink can check that against the message's stored sender
 // (see connector.ActorPollUpdater). That record can itself have gone
@@ -235,7 +244,7 @@ func (c *Connector) publishTally(ctx context.Context, sink connector.Sink, updat
 	if checked, ok := sink.(connector.ActorPollUpdater); ok {
 		checked.PollUpdatedBy(ctx, connector.PollActorUpdate{
 			AccountID: c.account.ID, ConversationRemoteID: report.conversationRemoteID,
-			MessageRemoteID: report.messageRemoteID, ActorID: report.actorID, Poll: poll,
+			MessageRemoteID: report.messageRemoteID, ActorIDs: report.actorIDs, Poll: poll,
 		})
 		return
 	}
@@ -243,19 +252,20 @@ func (c *Connector) publishTally(ctx context.Context, sink connector.Sink, updat
 	updater.PollUpdated(ctx, c.account.ID, report.conversationRemoteID, report.messageRemoteID, poll)
 }
 
-// pollOwnerActorID is who this connector's own saved key (see keys.go)
-// currently names as messageRemoteID's sender, in the same form a
-// message's own sender id is recorded ("self" for this account). "" when
-// no key was saved, which authorizedPollUpdate never matches.
-func pollOwnerActorID(ctx context.Context, media *mediaStore, conversationRemoteID, messageRemoteID string) string {
+// pollOwnerActorIDs lists every form this connector knows for who its
+// own saved key (see keys.go) currently names as messageRemoteID's
+// sender: "self" for this account, or the saved sender id plus
+// whichever other form whatsmeow's LID store already maps it to (see
+// actorIdentities and docs/decisions.md). []string{""} when no key
+// was saved, which authorizedPollUpdate never matches.
+func pollOwnerActorIDs(ctx context.Context, dev device, media *mediaStore, conversationRemoteID, messageRemoteID string) []string {
 	key, found, err := media.messageKeyFor(ctx, conversationRemoteID, messageRemoteID)
 	if err != nil || !found {
-		return ""
+		return []string{""}
 	}
-
 	if key.fromMe {
-		return "self"
+		return []string{"self"}
 	}
 
-	return key.senderID
+	return actorIdentities(ctx, dev, key.senderID)
 }

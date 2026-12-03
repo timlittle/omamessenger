@@ -117,7 +117,7 @@ func TestPollUpdatedBy_DropsAPollFromADifferentSender(t *testing.T) {
 	f.published.take()
 
 	f.ingest.PollUpdatedBy(ctx, connector.PollActorUpdate{
-		AccountID: "wa", ConversationRemoteID: chat.RemoteID, MessageRemoteID: "e1", ActorID: "mallory",
+		AccountID: "wa", ConversationRemoteID: chat.RemoteID, MessageRemoteID: "e1", ActorIDs: []string{"mallory"},
 		Poll: domain.Poll{Question: "Forged poll?", Options: []domain.PollOption{{ID: "a", Text: "Yes"}}},
 	})
 
@@ -148,7 +148,7 @@ func TestPollUpdatedBy_AllowsAPollFromTheStoredSender(t *testing.T) {
 	f.published.take()
 
 	f.ingest.PollUpdatedBy(ctx, connector.PollActorUpdate{
-		AccountID: "wa", ConversationRemoteID: chat.RemoteID, MessageRemoteID: "e1", ActorID: "alex",
+		AccountID: "wa", ConversationRemoteID: chat.RemoteID, MessageRemoteID: "e1", ActorIDs: []string{"alex"},
 		Poll: domain.Poll{Options: []domain.PollOption{{ID: "a", Votes: 1}}, TotalVoters: 1},
 	})
 

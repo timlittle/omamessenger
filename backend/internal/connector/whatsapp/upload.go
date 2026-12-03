@@ -61,7 +61,7 @@ func uploadAttachment(ctx context.Context, dev device, target sendTarget, m doma
 
 	content := attachmentContent{
 		data: data, mimetype: sniffMimeType(data), fileName: m.Media.FileName,
-		caption: wireCaption(m), ctxInfo: attachmentQuoteContext(ctx, target, m.ReplyTo, uint32(m.ExpireAfter)),
+		caption: wireCaption(m), ctxInfo: attachmentQuoteContext(ctx, dev, target, m.ReplyTo, uint32(m.ExpireAfter)),
 	}
 
 	return attachmentMessage(kind, resp, content), nil
@@ -74,7 +74,7 @@ func uploadAttachment(ctx context.Context, dev device, target sendTarget, m doma
 // with no reply still needs a bare ContextInfo carrying only
 // expireAfter, or WhatsApp's own clients show the attachment as a
 // normal, permanent message.
-func attachmentQuoteContext(ctx context.Context, target sendTarget, reply *domain.Reply, expireAfter uint32) *waE2E.ContextInfo {
+func attachmentQuoteContext(ctx context.Context, dev device, target sendTarget, reply *domain.Reply, expireAfter uint32) *waE2E.ContextInfo {
 	if reply == nil || reply.RemoteID == "" {
 		if expireAfter == 0 {
 			return nil
@@ -83,7 +83,7 @@ func attachmentQuoteContext(ctx context.Context, target sendTarget, reply *domai
 		return &waE2E.ContextInfo{Expiration: &expireAfter}
 	}
 
-	return quoteContext(ctx, target, reply, expireAfter)
+	return quoteContext(ctx, dev, target, reply, expireAfter)
 }
 
 // attachmentKind says which whatsmeow media type an attachment of

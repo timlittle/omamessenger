@@ -31,36 +31,38 @@ func (in *Ingest) PollUpdated(ctx context.Context, accountID, conversationRemote
 }
 
 // PollUpdatedBy is the same as PollUpdated, but first drops the
-// update when actorID disagrees with the message's stored sender, as
-// defence in depth behind a connector's own check: a connector's own
-// record of a poll's sender can itself go stale, or be forged by a
-// later message reusing the same id, in a way its own check alone
-// cannot catch (see Ingest.authorizedEdit, which does the same for an
-// edit).
+// update when none of actorIDs agrees with the message's stored
+// sender, as defence in depth behind a connector's own check: a
+// connector's own record of a poll's sender can itself go stale, or
+// be forged by a later message reusing the same id, in a way its own
+// check alone cannot catch (see Ingest.authorizedEdit, which does the
+// same for an edit). More than one id lets a genuine owner reported
+// under a different address form still agree (see
+// connector.ActorPollUpdater's own doc comment).
 func (in *Ingest) PollUpdatedBy(ctx context.Context, update connector.PollActorUpdate) {
 	conv, err := in.store.ConversationByRemote(ctx, update.AccountID, update.ConversationRemoteID)
 	if err != nil {
 		return
 	}
 
-	if !in.authorizedPollUpdate(ctx, conv.ID, update.MessageRemoteID, update.ActorID) {
+	if !in.authorizedPollUpdate(ctx, conv.ID, update.MessageRemoteID, update.ActorIDs) {
 		return
 	}
 
 	in.PollUpdated(ctx, update.AccountID, update.ConversationRemoteID, update.MessageRemoteID, update.Poll)
 }
 
-// authorizedPollUpdate reports whether actorID matches
+// authorizedPollUpdate reports whether one of actorIDs matches
 // messageRemoteID's stored sender. A message not found here is
 // authorized regardless, since SetPoll's own "not found" path drops
 // it safely right after.
-func (in *Ingest) authorizedPollUpdate(ctx context.Context, conversationID, messageRemoteID, actorID string) bool {
+func (in *Ingest) authorizedPollUpdate(ctx context.Context, conversationID, messageRemoteID string, actorIDs []string) bool {
 	existing, err := in.store.MessageByRemote(ctx, conversationID, messageRemoteID)
 	if err != nil {
 		return true
 	}
 
-	if actorMatchesSender(actorID, existing) {
+	if actorMatchesSender(actorIDs, existing) {
 		return true
 	}
 

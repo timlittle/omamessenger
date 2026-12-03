@@ -17,10 +17,18 @@ var _ connector.MediaSenderRepairer = (*Ingest)(nil)
 
 // ClearMediaUnlessSender clears conversationRemoteID/messageRemoteID's
 // stored media, within account, unless the message's own stored
-// sender already agrees with senderIdentity (see actorMatchesSender).
-// It reports whether anything changed; an unknown conversation or
-// message, or one with no media or no disagreement, changes nothing.
-func (in *Ingest) ClearMediaUnlessSender(ctx context.Context, accountID, conversationRemoteID, messageRemoteID, senderIdentity string) (bool, error) {
+// sender already agrees with one of sender.Identities (see
+// actorMatchesSender). sender.Ambiguous leaves a disagreement alone
+// too, never clearing: the connector could not confirm every form the
+// row's own sender might be known by, so the one form it did offer not
+// matching might only mean the stored message used WhatsApp's other
+// address form for the very same genuine sender, not a different one
+// (see docs/decisions.md and connector.SenderMatch's own doc comment) -
+// and this clear, unlike a refusal to download or act, cannot be
+// undone. It reports whether anything changed; an unknown conversation
+// or message, or one with no media, no disagreement or an ambiguous
+// one, changes nothing.
+func (in *Ingest) ClearMediaUnlessSender(ctx context.Context, accountID, conversationRemoteID, messageRemoteID string, sender connector.SenderMatch) (bool, error) {
 	conv, err := in.store.ConversationByRemote(ctx, accountID, conversationRemoteID)
 	if err != nil {
 		return false, nil //nolint:nilerr // deliberate: an unknown conversation has nothing to repair, not a failure
@@ -30,7 +38,7 @@ func (in *Ingest) ClearMediaUnlessSender(ctx context.Context, accountID, convers
 	if err != nil {
 		return false, nil //nolint:nilerr // deliberate: an unknown message has nothing to repair, not a failure
 	}
-	if existing.Media == nil || actorMatchesSender(senderIdentity, existing) {
+	if existing.Media == nil || actorMatchesSender(sender.Identities, existing) || sender.Ambiguous {
 		return false, nil
 	}
 

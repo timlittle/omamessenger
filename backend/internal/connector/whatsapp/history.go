@@ -210,7 +210,7 @@ func (c *Connector) syncMessage(ctx context.Context, sink connector.Sink, target
 	// A bulk sync has no placeholder to replace, so a reused id here
 	// always means drop, never report.
 	keyed := incomingKeyedMessage{conversationRemoteID: target.convRemoteID, messageRemoteID: m.RemoteID, key: key, msg: unwrapped}
-	if !saveIncomingKeyedData(ctx, target.media, keyed) {
+	if !saveIncomingKeyedData(ctx, target.dev, target.media, keyed) {
 		return false
 	}
 

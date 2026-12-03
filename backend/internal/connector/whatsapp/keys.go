@@ -158,20 +158,113 @@ func saveMessageKey(ctx context.Context, media *mediaStore, conversationRemoteID
 	_ = media.putMessageKey(ctx, conversationRemoteID, messageRemoteID, key)
 }
 
-// reusesAnotherSendersID reports whether messageRemoteID already names a
-// message_keys row for a different identity than key. A lookup failure
-// counts as a reuse, the safer default.
-func reusesAnotherSendersID(ctx context.Context, media *mediaStore, conversationRemoteID, messageRemoteID string, key messageKey) bool {
+// keyIdentity is key's own identity in the same form domain.Message.SenderID
+// and connector.ActorDeleter's actorID use: "self" for a message this
+// account sent, its sender id otherwise.
+func keyIdentity(key messageKey) string {
+	if key.fromMe {
+		return "self"
+	}
+
+	return key.senderID
+}
+
+// sameSender decides whether a and b, two sender identities in the
+// form message_keys and domain.Message.SenderID both store ("self", a
+// phone JID or a LID), name the same genuine WhatsApp account. WhatsApp
+// addresses one person by either form depending on which internal path
+// reported them, and whatsmeow only learns the mapping between a
+// contact's two forms at some point after it starts seeing them (see
+// chatID's own doc comment for the same gap on a chat's address rather
+// than a sender's); two reports of the same genuine message can
+// therefore legitimately disagree in form with no attacker involved
+// (see docs/decisions.md). same is true when a and b are identical, or
+// one is a phone JID and the other the LID whatsmeow's own LID store
+// already maps it to, in either direction (phoneFormOf and lidFormOf
+// both read the one table that backs it, so either suffices once the
+// mapping is known; both are tried for the rare case where the local
+// cache has filled only one of them so far - see store/sqlstore's
+// CachedLIDMap). ok is false only when a and b are different kinds (one
+// a phone JID, one a LID) and neither direction maps one to the other:
+// then there is no way to tell a genuine, not-yet-mapped pair from two
+// different people who merely happen to be reported in different forms,
+// and the caller must decide how to treat that (see each caller's own
+// doc comment).
+func sameSender(ctx context.Context, dev device, a, b string) (same, ok bool) {
+	if a == b {
+		return true, true
+	}
+	if a == "" || b == "" || a == "self" || b == "self" {
+		return false, true
+	}
+
+	aJID, aErr := jidFromRemoteID(a)
+	bJID, bErr := jidFromRemoteID(b)
+	if aErr != nil || bErr != nil {
+		return false, true
+	}
+	if aJID.Server == bJID.Server {
+		// Same kind of id, different value: never the same person.
+		return false, true
+	}
+
+	return mappedSameSender(ctx, dev, remoteIdentity{jid: aJID, raw: a}, remoteIdentity{jid: bJID, raw: b})
+}
+
+// remoteIdentity is one side of a sameSender comparison once it is
+// confirmed to parse as a JID: the JID itself, to map through
+// phoneFormOf or lidFormOf, and the exact raw string it came from, to
+// compare the other side's own mapped result against.
+type remoteIdentity struct {
+	jid types.JID
+	raw string
+}
+
+// mappedSameSender is sameSender's own last step, once a and b are
+// confirmed to parse as JIDs of two different kinds (one a phone JID,
+// one a LID): same is true the moment either direction's mapping,
+// through phoneFormOf or lidFormOf, resolves one to the other; ok is
+// false when neither does, since that leaves no way to tell a genuine,
+// not-yet-mapped pair apart from two different people.
+func mappedSameSender(ctx context.Context, dev device, a, b remoteIdentity) (same, ok bool) {
+	if remoteID(phoneFormOf(ctx, dev, a.jid)) == b.raw || remoteID(phoneFormOf(ctx, dev, b.jid)) == a.raw {
+		return true, true
+	}
+	if remoteID(lidFormOf(ctx, dev, a.jid)) == b.raw || remoteID(lidFormOf(ctx, dev, b.jid)) == a.raw {
+		return true, true
+	}
+
+	return false, false
+}
+
+// messageLocation is where a message lives, the two fields nearly
+// every lookup in this file needs together; bundling them keeps each
+// such function's own argument count within this codebase's limit
+// (see sendTarget and fetchRequest for the same pattern elsewhere).
+type messageLocation struct {
+	conversationRemoteID string
+	messageRemoteID      string
+}
+
+// reusesAnotherSendersID reports whether loc already names a
+// message_keys row for a different identity than key. A lookup failure,
+// or two differently-formed identities sameSender cannot resolve either
+// way, both count as a reuse, the safer default for a check that only
+// ever refuses a save or a download, never destroys anything already
+// stored (see docs/decisions.md).
+func reusesAnotherSendersID(ctx context.Context, dev device, media *mediaStore, loc messageLocation, key messageKey) bool {
 	if media == nil {
 		return false
 	}
 
-	existing, found, err := media.messageKeyFor(ctx, conversationRemoteID, messageRemoteID)
-	if err != nil {
-		return true
+	existing, found, err := media.messageKeyFor(ctx, loc.conversationRemoteID, loc.messageRemoteID)
+	if err != nil || !found {
+		return err != nil
 	}
 
-	return found && (existing.senderID != key.senderID || existing.fromMe != key.fromMe)
+	same, ok := sameSender(ctx, dev, keyIdentity(existing), keyIdentity(key))
+
+	return !same || !ok
 }
 
 // incomingKeyedMessage bundles what saveIncomingKeyedData needs to save one
@@ -186,8 +279,8 @@ type incomingKeyedMessage struct {
 // saveIncomingKeyedData saves m's media reference, message key and poll,
 // unless m's id already names a different sender's message. It reports
 // whether the save went ahead.
-func saveIncomingKeyedData(ctx context.Context, media *mediaStore, m incomingKeyedMessage) bool {
-	if reusesAnotherSendersID(ctx, media, m.conversationRemoteID, m.messageRemoteID, m.key) {
+func saveIncomingKeyedData(ctx context.Context, dev device, media *mediaStore, m incomingKeyedMessage) bool {
+	if reusesAnotherSendersID(ctx, dev, media, messageLocation{conversationRemoteID: m.conversationRemoteID, messageRemoteID: m.messageRemoteID}, m.key) {
 		logDropped(reasonReusedMessageID)
 		return false
 	}
@@ -287,10 +380,19 @@ func targetKey(chat types.JID, key messageKey, messageRemoteID string) *waCommon
 	return built
 }
 
-// targetKeyAs is targetKey, but preferring messageSenderID over key's
-// own cached sender (see trustedSender).
-func targetKeyAs(chat types.JID, key messageKey, messageRemoteID, messageSenderID string) *waCommon.MessageKey {
-	return targetKey(chat, trustedSender(key, messageSenderID), messageRemoteID)
+// asMessage bundles the message id and the app's own sender identity
+// for it, the two fields targetKeyAs needs alongside chat and key,
+// keeping its own argument count within this codebase's limit (see
+// messageLocation for the same pattern elsewhere).
+type asMessage struct {
+	messageRemoteID string
+	messageSenderID string
+}
+
+// targetKeyAs is targetKey, but preferring m.messageSenderID over
+// key's own cached sender (see trustedSender).
+func targetKeyAs(ctx context.Context, dev device, chat types.JID, key messageKey, m asMessage) *waCommon.MessageKey {
+	return targetKey(chat, trustedSender(ctx, dev, key, m.messageSenderID), m.messageRemoteID)
 }
 
 // trustedSender returns key as is, or, when messageSenderID is
@@ -298,10 +400,19 @@ func targetKeyAs(chat types.JID, key messageKey, messageRemoteID, messageSenderI
 // ("self" for one of this account's own) - a key built from that
 // instead: it is trusted over key's own cached sender when the two
 // disagree, since a reused message id can have poisoned the cache (see
-// docs/decisions.md). An empty messageSenderID leaves key's own cached
-// sender in charge, for a caller with none to give.
-func trustedSender(key messageKey, messageSenderID string) messageKey {
+// docs/decisions.md). key is kept unchanged, rather than rebuilt from
+// messageSenderID, when sameSender finds the two agree: key's own form
+// is the one actually tied to this chat's live session, and
+// messageSenderID may simply be WhatsApp's other address form for the
+// same genuine person (see docs/decisions.md), which targetKey would
+// otherwise address by the wrong form for no reason. An empty
+// messageSenderID leaves key's own cached sender in charge, for a
+// caller with none to give.
+func trustedSender(ctx context.Context, dev device, key messageKey, messageSenderID string) messageKey {
 	if messageSenderID == "" {
+		return key
+	}
+	if same, _ := sameSender(ctx, dev, keyIdentity(key), messageSenderID); same {
 		return key
 	}
 
@@ -311,6 +422,31 @@ func trustedSender(key messageKey, messageSenderID string) messageKey {
 	}
 
 	return trusted
+}
+
+// actorIdentities lists every form this connector currently knows for
+// senderID, a raw, non-"self" sender identity: senderID itself, plus
+// whichever of its phone or hidden-id form whatsmeow's LID store
+// already maps it to, when that differs. The app-side checks this
+// feeds (connector.ActorDeleter, ActorPollUpdater, MediaSenderRepairer)
+// cannot resolve a LID themselves (see docs/decisions.md), so they
+// match if any of these equal their own stored sender instead. A
+// single-element result means the mapping is not known either way:
+// callers for which that matters, such as MediaSenderRepairer's own
+// destructive clear, say so in their own doc comment.
+func actorIdentities(ctx context.Context, dev device, senderID string) []string {
+	ids := []string{senderID}
+
+	jid, err := jidFromRemoteID(senderID)
+	if err != nil {
+		return ids
+	}
+
+	if alt := remoteID(dev.altJID(ctx, jid)); alt != "" && alt != senderID {
+		ids = append(ids, alt)
+	}
+
+	return ids
 }
 
 // boolp takes the address of a bool, for the generated protobuf structs

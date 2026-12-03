@@ -428,10 +428,16 @@ type PollUpdater interface {
 // instead of Deleted when it can.
 type ActorDeleter interface {
 	// DeletedBy reports messages removed from the service, the same as
-	// Sink.Deleted, but naming actorID: whoever performed the
-	// deletion, in the same form a message's own sender id is
-	// recorded ("self" for this account's own other device).
-	DeletedBy(ctx context.Context, accountID string, conversationRemoteIDs, remoteIDs []string, actorID string)
+	// Sink.Deleted, but naming actorIDs: every form the connector
+	// currently knows for whoever performed the deletion, in the same
+	// form a message's own sender id is recorded ("self" for this
+	// account's own other device). More than one form lets the sink
+	// match a genuine actor reported under a different address form
+	// than the message's own stored sender used, such as a phone JID
+	// against a hidden id for the same WhatsApp account (see
+	// docs/decisions.md); a connector with only one form to give
+	// passes a single-element slice.
+	DeletedBy(ctx context.Context, accountID string, conversationRemoteIDs, remoteIDs []string, actorIDs []string)
 }
 
 // ActorPollUpdater is a Sink that can also name who a poll update's
@@ -442,7 +448,7 @@ type ActorDeleter interface {
 // this and calls PollUpdatedBy instead of PollUpdated when it can.
 type ActorPollUpdater interface {
 	// PollUpdatedBy reports a poll changing, the same as
-	// PollUpdater.PollUpdated, but naming update.ActorID too.
+	// PollUpdater.PollUpdated, but naming update.ActorIDs too.
 	PollUpdatedBy(ctx context.Context, update PollActorUpdate)
 }
 
@@ -454,10 +460,11 @@ type PollActorUpdate struct {
 	ConversationRemoteID string
 	MessageRemoteID      string
 
-	// ActorID is whoever the connector currently believes owns the
-	// poll, in the same form a message's own sender id is recorded
-	// ("self" for this account).
-	ActorID string
+	// ActorIDs are every form the connector currently knows for
+	// whoever it believes owns the poll, in the same form a message's
+	// own sender id is recorded ("self" for this account); see
+	// ActorDeleter.DeletedBy's own doc comment for why more than one.
+	ActorIDs []string
 
 	Poll domain.Poll
 }
@@ -486,9 +493,30 @@ type BlockReporter interface {
 type MediaSenderRepairer interface {
 	// ClearMediaUnlessSender clears conversationRemoteID/messageRemoteID's
 	// stored media, within account, unless the message's own stored
-	// sender agrees with senderIdentity ("self" for this account's
-	// own, else a sender id). It reports whether anything changed.
-	ClearMediaUnlessSender(ctx context.Context, accountID, conversationRemoteID, messageRemoteID, senderIdentity string) (bool, error)
+	// sender matches sender (see SenderMatch's own doc comment). It
+	// reports whether anything changed.
+	ClearMediaUnlessSender(ctx context.Context, accountID, conversationRemoteID, messageRemoteID string, sender SenderMatch) (bool, error)
+}
+
+// SenderMatch is a connector's own evidence for who sent a message,
+// passed to MediaSenderRepairer.ClearMediaUnlessSender; it exists only
+// to keep that method's own argument count within this codebase's
+// limit, the same reason MediaDestination exists for FetchMediaAs.
+type SenderMatch struct {
+	// Identities are every form the connector currently knows for the
+	// sender ("self" for this account's own, else a sender id; see
+	// ActorDeleter.DeletedBy's own doc comment for why more than one
+	// form can agree). The stored message's own sender matching any one
+	// of them counts as agreement.
+	Identities []string
+
+	// Ambiguous is true when the connector could not confirm every
+	// form the sender might be known by: a mismatch is then left alone
+	// rather than cleared, since the one form on offer might simply be
+	// an unmapped address form of the very sender the stored message
+	// already agrees with, not a different sender at all (see
+	// docs/decisions.md).
+	Ambiguous bool
 }
 
 // DisappearingTimerReporter is a Sink that can also report a chat's

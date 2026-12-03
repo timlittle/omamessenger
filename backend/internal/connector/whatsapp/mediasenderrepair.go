@@ -33,7 +33,7 @@ func (c *Connector) repairMediaSenders(ctx context.Context) {
 		return
 	}
 
-	_, sink, err := c.session()
+	dev, sink, err := c.session()
 	if err != nil {
 		return
 	}
@@ -47,7 +47,7 @@ func (c *Connector) repairMediaSenders(ctx context.Context) {
 		return
 	}
 
-	cleared, completed := c.runMediaSenderRepairBatches(ctx, media, repairer)
+	cleared, completed := c.runMediaSenderRepairBatches(ctx, dev, media, repairer)
 	if !completed {
 		return
 	}
@@ -66,7 +66,7 @@ func (c *Connector) repairMediaSenders(ctx context.Context) {
 // one's message unless its sender agrees. completed is false when ctx
 // is cancelled or a batch could not be read, so the caller leaves the
 // pass unmarked and a later run retries from the start.
-func (c *Connector) runMediaSenderRepairBatches(ctx context.Context, media *mediaStore, repairer connector.MediaSenderRepairer) (cleared int, completed bool) {
+func (c *Connector) runMediaSenderRepairBatches(ctx context.Context, dev device, media *mediaStore, repairer connector.MediaSenderRepairer) (cleared int, completed bool) {
 	var after int64
 	for {
 		if ctx.Err() != nil {
@@ -82,7 +82,8 @@ func (c *Connector) runMediaSenderRepairBatches(ctx context.Context, media *medi
 		}
 
 		for _, cand := range batch {
-			changed, _ := repairer.ClearMediaUnlessSender(ctx, c.account.ID, cand.conversationRemoteID, cand.messageRemoteID, cand.senderIdentity)
+			sender := repairSenderMatch(ctx, dev, cand)
+			changed, _ := repairer.ClearMediaUnlessSender(ctx, c.account.ID, cand.conversationRemoteID, cand.messageRemoteID, sender)
 			if changed {
 				cleared++
 			}
@@ -93,4 +94,24 @@ func (c *Connector) runMediaSenderRepairBatches(ctx context.Context, media *medi
 			return cleared, true
 		}
 	}
+}
+
+// repairSenderMatch resolves every form the repair pass should accept
+// as agreeing with cand's own saved sender: "self" alone for one of
+// this account's own messages, or cand's raw sender id plus whichever
+// phone or hidden-id form whatsmeow's LID store already maps it to
+// (see actorIdentities). Ambiguous is true when cand names a real
+// sender but no such mapping was found: the one form on record might
+// simply be the unmapped counterpart of whatever the app itself stored
+// for the same genuine person, so a non-match must never be trusted to
+// clear anything (see connector.MediaSenderRepairer's own doc comment
+// and docs/decisions.md).
+func repairSenderMatch(ctx context.Context, dev device, cand repairCandidate) connector.SenderMatch {
+	if cand.senderIdentity == "self" {
+		return connector.SenderMatch{Identities: []string{"self"}}
+	}
+
+	ids := actorIdentities(ctx, dev, cand.senderIdentity)
+
+	return connector.SenderMatch{Identities: ids, Ambiguous: len(ids) == 1}
 }
