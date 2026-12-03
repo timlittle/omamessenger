@@ -768,6 +768,11 @@ Item {
   // none of them are ever lost to an answer reflecting an earlier state.
   property var _queuedEvents: []
 
+  // _syncScheduled is true while a batched model sync from a burst of
+  // conversation.updated or unread.changed events is already queued
+  // (see _scheduleSync).
+  property bool _syncScheduled: false
+
   // _loadAll fetches every conversation, run once the helper is ready.
   function _loadAll(): void {
     root._loadInFlight = true;
@@ -792,27 +797,67 @@ Item {
 
   // _dispatchEvent is onEvent's own handling of a conversation event,
   // shared with _replayQueuedEvents so a queued one runs exactly the
-  // same way a live one would.
+  // same way a live one would. conversation.updated and unread.changed
+  // can arrive in a flood (a hostile service adding many conversations
+  // at once), so their model sync is batched; account.removed is rare
+  // and runs at once.
   function _dispatchEvent(name: string, data: var): void {
-    if (name === "conversation.updated") root._applyConversationUpdated(data);
-    else if (name === "unread.changed") root._syncModel();
+    if (name === "conversation.updated") root._applyConversationUpdatedFromEvent(data);
+    else if (name === "unread.changed") root._scheduleSync();
     else if (name === "account.removed") root._dropAccount(data.accountId);
   }
 
   // _applyConversationUpdated upserts one conversation into the full list
   // and, while it is already part of the active search, into the search
   // results too, then folds it away at once if hiding or archiving just
-  // dropped it from the standard list.
+  // dropped it from the standard list. Used for a reply to the user's own
+  // request, so the model sync runs at once: the user is waiting on it.
   function _applyConversationUpdated(conversation: var): void {
     const beforeIds = root.visibleIds();
-    root._all = ListSync.upsertById(root._all, conversation, Rail.compareConversations);
+    root._upsertConversation(conversation);
+    root._syncModel();
+    root._foldIfNeeded(conversation.id, beforeIds);
+  }
+
+  // _upsertConversation inserts or replaces conversation in _all, and in
+  // _searchResults while it is already part of the active search, then
+  // applies the row cap (see ConversationCap.capConversations): a hostile
+  // service flooding the account with new conversations must never grow
+  // _all past _rowCap, however many events it takes to do it.
+  function _upsertConversation(conversation: var): void {
+    root._all = ConversationCap.capConversations(
+      ListSync.upsertById(root._all, conversation, Rail.compareConversations), root._rowCap);
 
     if (root.query.length > 0 && root._searchResults.some((c) => c.id === conversation.id)) {
       root._searchResults = ListSync.upsertById(root._searchResults, conversation, Rail.compareConversations);
     }
+  }
 
-    root._syncModel();
+  // _applyConversationUpdatedFromEvent is conversation.updated's own
+  // handling when the event comes from the helper rather than from a
+  // reply to this controller's own request: the list state updates at
+  // once, but the (expensive) model sync is batched with
+  // _scheduleSync, so a flood of events in one tick costs one sync.
+  function _applyConversationUpdatedFromEvent(conversation: var): void {
+    const beforeIds = root.visibleIds();
+    root._upsertConversation(conversation);
+    root._scheduleSync();
     root._foldIfNeeded(conversation.id, beforeIds);
+  }
+
+  // _scheduleSync coalesces _syncModel across a burst of events arriving
+  // in the same tick into one call, rather than one per event.
+  function _scheduleSync(): void {
+    if (root._syncScheduled) return;
+
+    root._syncScheduled = true;
+    Qt.callLater(root._flushSync);
+  }
+
+  // _flushSync runs the batched sync _scheduleSync queued.
+  function _flushSync(): void {
+    root._syncScheduled = false;
+    root._syncModel();
   }
 
   // _foldIfNeeded moves the highlight off id once its row has just
@@ -873,7 +918,12 @@ Item {
 
   // _syncModel brings the ListModel in line with the current visible set,
   // in place: structural changes through ListSync.planSync, then a field
-  // refresh so unread counts and previews stay current.
+  // refresh so unread counts, previews and the time-dependent fields
+  // _row computes (dimmed, dimLabel, reminderDue) stay current. Only a
+  // row whose own fields actually changed is written: listModel.set
+  // triggers every delegate bound to that row, so rewriting every
+  // visible row on every call, changed or not, is what made a flood of
+  // unrelated events cost O(visible) writes each.
   function _syncModel(): void {
     const visible = root._visible();
     const filtered = Rail.filter(root._all, root.railKey);
@@ -883,7 +933,21 @@ Item {
 
     const byId = ListSync.indexById(visible);
     for (const op of ListSync.planSync(oldIds, visible.map((c) => c.id))) root._applyOp(op, byId);
-    for (let i = 0; i < visible.length; i++) listModel.set(i, root._row(visible[i]));
+
+    for (let i = 0; i < visible.length; i++) {
+      const row = root._row(visible[i]);
+      if (!root._rowMatches(listModel.get(i), row)) listModel.set(i, row);
+    }
+  }
+
+  // _rowMatches reports whether modelRow already holds every field of
+  // row: a cheap field-by-field compare, done once per visible row, so
+  // _syncModel can skip the model write for a row nothing changed on.
+  function _rowMatches(modelRow: var, row: var): bool {
+    for (const key in row) {
+      if (modelRow[key] !== row[key]) return false;
+    }
+    return true;
   }
 
   // _row is a conversation as a list row; every field is filled since

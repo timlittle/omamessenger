@@ -27,6 +27,16 @@ import "Check.js" as Check
 ShellRoot {
   id: root
 
+  // stepper waits a tick for a server event's own model sync to land:
+  // conversation.updated and unread.changed are batched with
+  // Qt.callLater (see ListController._scheduleSync), so a check right
+  // after firing one needs to wait, unlike a check after a command the
+  // user is waiting on, which still applies at once.
+  Stepper {
+    id: stepper
+    intervalMs: 10
+  }
+
   QtObject {
     id: service
 
@@ -148,6 +158,73 @@ ShellRoot {
     id: rowCapList
     _rowCap: 2
     service: rowCapService
+  }
+
+  // changeService backs checkOnlyChangedRowWritten: three plain chats
+  // whose relative order a later update must not disturb, so the only
+  // model write it can cause is the one row that actually changed.
+  QtObject {
+    id: changeService
+
+    property string status: "ready"
+    property var accounts: []
+    property var uiState: ({ railKey: "all", selectedId: "", query: "", drafts: {} })
+    property var conversations: [
+      { id: "ch1", title: "Chat One", lastActivity: Date.now(), unread: 0, pinned: false, archived: false, hidden: false },
+      { id: "ch2", title: "Chat Two", lastActivity: Date.now() - 1000, unread: 0, pinned: false, archived: false, hidden: false },
+      { id: "ch3", title: "Chat Three", lastActivity: Date.now() - 2000, unread: 0, pinned: false, archived: false, hidden: false }
+    ]
+
+    signal event(string name, var data)
+
+    function request(method: string, params: var, callback: var): void {
+      if (method === "conversations.list") callback(null, changeService.conversations.map((c) => Object.assign({}, c)));
+    }
+  }
+
+  ListController {
+    id: changeList
+    service: changeService
+  }
+
+  // _rowWriteCount counts changeList.model's own dataChanged signal,
+  // which ListModel.set raises for the one row it touches: the proof
+  // that _syncModel skipped every row _row() would recompute the same.
+  property int _rowWriteCount: 0
+
+  Connections {
+    target: changeList.model
+
+    function onDataChanged(topLeft, bottomRight, roles) {
+      root._rowWriteCount++;
+    }
+  }
+
+  // floodService answers conversations.list with nothing, then takes
+  // conversation.updated events one at a time the way the helper's own
+  // event stream would; floodList's own _rowCap is shrunk so the test
+  // needs no thousands of fake rows to prove the cap holds under a
+  // flood of brand new, unread conversations - the worst case
+  // ConversationCap.capConversations has to evict from, since none of
+  // them are plain.
+  QtObject {
+    id: floodService
+
+    property string status: "ready"
+    property var accounts: []
+    property var uiState: ({ railKey: "all", selectedId: "", query: "", drafts: {} })
+
+    signal event(string name, var data)
+
+    function request(method: string, params: var, callback: var): void {
+      if (method === "conversations.list") callback(null, []);
+    }
+  }
+
+  ListController {
+    id: floodList
+    _rowCap: 50
+    service: floodService
   }
 
   // orderedService answers conversations.list with a mix of pinned,
@@ -755,6 +832,15 @@ ShellRoot {
     unreadService.uiState = Object.assign({}, unreadService.uiState, { activeId: "u2" });
     const u2 = unreadService.conversations.find((c) => c.id === "u2");
     unreadService.event("conversation.updated", Object.assign({}, u2, { unread: 0 }));
+
+    // Both events below are batched (see ListController._scheduleSync),
+    // so each check waits a tick before reading the model.
+    stepper.retry(() => root._checkUnreadViewAfterRead());
+  }
+
+  // _checkUnreadViewAfterRead is checkUnreadView's own continuation,
+  // run once the just-read event above has had a tick to reach the model.
+  function _checkUnreadViewAfterRead(): void {
     const afterRead = [];
     for (let i = 0; i < unreadList.model.count; i++) afterRead.push(unreadList.model.get(i).id);
     if (JSON.stringify(afterRead) !== '["u2","u1"]') {
@@ -765,6 +851,13 @@ ShellRoot {
     // Moving on to a different chat drops the now-read one at once.
     unreadService.uiState = Object.assign({}, unreadService.uiState, { activeId: "u1" });
     unreadService.event("unread.changed", {});
+
+    stepper.retry(() => root._checkUnreadViewAfterMoveOn());
+  }
+
+  // _checkUnreadViewAfterMoveOn is checkUnreadView's own continuation,
+  // run once the move-on event above has had a tick to reach the model.
+  function _checkUnreadViewAfterMoveOn(): void {
     const afterMoveOn = [];
     for (let i = 0; i < unreadList.model.count; i++) afterMoveOn.push(unreadList.model.get(i).id);
     if (JSON.stringify(afterMoveOn) !== '["u1"]') {
@@ -922,6 +1015,15 @@ ShellRoot {
     const snoozed = snoozeService.conversations.find((c) => c.id === "s1");
     snoozeService.event("conversation.updated", Object.assign({}, snoozed, { reminderAt: Date.now() - 1000 }));
 
+    // The event's own model sync is batched (see
+    // ListController._scheduleSync), so give it a tick to land before
+    // reading the model.
+    stepper.retry(() => root._checkSnoozeDue());
+  }
+
+  // _checkSnoozeDue is checkSnooze's own continuation, run once the
+  // reminder event above has had a tick to reach the model.
+  function _checkSnoozeDue(): void {
     const idsDue = [];
     const rowsById = {};
     for (let i = 0; i < snoozeList.model.count; i++) {
@@ -1231,6 +1333,67 @@ ShellRoot {
     archiveList.guardTyping("");
     if (!archiveList.guardTyping("chat.mute")) {
       Check.fail("a guarded action right after an unmatched key must still be suppressed");
+      return;
+    }
+
+    root.checkOnlyChangedRowWritten();
+  }
+
+  // checkOnlyChangedRowWritten confirms _syncModel's own write skip: of
+  // three unchanged chats, updating one leaves the other two rows
+  // untouched, which changeList.model's own dataChanged signal, counted
+  // by _rowWriteCount, is the one way to observe from here (see the
+  // Connections above).
+  function checkOnlyChangedRowWritten(): void {
+    root._rowWriteCount = 0;
+    const ch2 = changeService.conversations.find((c) => c.id === "ch2");
+    changeService.event("conversation.updated", Object.assign({}, ch2, { unread: 3 }));
+
+    stepper.retry(() => root._checkOnlyChangedRowWrittenResult());
+  }
+
+  // _checkOnlyChangedRowWrittenResult is checkOnlyChangedRowWritten's
+  // own continuation, run once that update has had a tick to land.
+  function _checkOnlyChangedRowWrittenResult(): void {
+    const row = changeList.findConversation("ch2");
+    if (!row || row.unread !== 3) {
+      Check.fail("the updated conversation's own data did not reach _all: " + JSON.stringify(row));
+      return;
+    }
+    if (root._rowWriteCount !== 1) {
+      Check.fail("updating one unchanged-order conversation should write exactly one model row, wrote "
+        + root._rowWriteCount);
+      return;
+    }
+
+    root.checkConversationFlood();
+  }
+
+  // checkConversationFlood fires 6000 conversation.updated events for
+  // 6000 brand new, unread conversations - the shape a hostile service
+  // flooding the account with chats would take - straight through the
+  // real controller, and checks both _all and the model stay at or
+  // under the row cap once the batched sync has had a tick to land.
+  function checkConversationFlood(): void {
+    for (let i = 0; i < 6000; i++) {
+      floodService.event("conversation.updated", {
+        id: "flood-" + i, title: "Flood " + i, lastActivity: Date.now() - i, unread: 1,
+        pinned: false, archived: false, hidden: false
+      });
+    }
+
+    stepper.retry(() => root._checkConversationFloodResult());
+  }
+
+  // _checkConversationFloodResult is checkConversationFlood's own
+  // continuation, run once the flood's batched sync has had a tick to land.
+  function _checkConversationFloodResult(): void {
+    if (floodList.all.length > 50) {
+      Check.fail("a flood of conversation.updated events grew _all past the row cap: " + floodList.all.length);
+      return;
+    }
+    if (floodList.model.count > 50) {
+      Check.fail("a flood of conversation.updated events grew the model past the row cap: " + floodList.model.count);
       return;
     }
 

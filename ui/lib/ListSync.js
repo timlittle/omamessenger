@@ -124,18 +124,34 @@ function indexById(list) {
 }
 
 // upsertById returns a new array: replaces the element with the same id,
-// or inserts the item if not found, then keeps the array sorted by compare.
-// compare is a function(a, b) that returns <0, 0, or >0. Does not mutate input.
+// or inserts the item if not found, then keeps the array sorted by
+// compare. compare is a function(a, b) that returns <0, 0, or >0. Input
+// must already be sorted by compare; a binary search finds where item
+// belongs so one call never re-sorts the whole array, which would cost
+// O(n log n) on every event against a list that barely changed. Does
+// not mutate input.
 function upsertById(list, item, compare) {
-  const result = list.slice();
-  const index = result.findIndex(el => el.id === item.id);
+  const index = list.findIndex(el => el.id === item.id);
+  const without = index < 0 ? list.slice()
+    : list.slice(0, index).concat(list.slice(index + 1));
 
-  if (index >= 0) {
-    result[index] = item;
-  } else {
-    result.push(item);
+  const at = _sortedInsertIndex(without, item, compare);
+  without.splice(at, 0, item);
+  return without;
+}
+
+// _sortedInsertIndex returns the position in sortedList, already in
+// compare order, where item belongs: the first index whose element
+// would sort after item.
+function _sortedInsertIndex(sortedList, item, compare) {
+  let lo = 0;
+  let hi = sortedList.length;
+
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (compare(sortedList[mid], item) <= 0) lo = mid + 1;
+    else hi = mid;
   }
 
-  result.sort(compare);
-  return result;
+  return lo;
 }

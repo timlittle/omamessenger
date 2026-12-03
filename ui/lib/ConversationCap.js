@@ -10,27 +10,47 @@
 // MAX_ROWS mirrors domain.MaxConversationsPageRows.
 var MAX_ROWS = 5000;
 
-// capConversations keeps at most maxRows of conversations, which is
-// already ordered pinned-first then newest-activity-first the way
-// conversations.list orders its own reply. A pinned conversation, or
-// one with unread messages, is always kept; the oldest, least recently
-// active plain (not pinned, not unread) ones are dropped first.
+// capConversations keeps at most maxRows of conversations: a hard cap,
+// applied the same way whether conversations is a freshly loaded page or
+// _all after a single event upsert, so a flood of attacker-made chats
+// can never grow the list past maxRows. conversations is already
+// ordered pinned-first then newest-activity-first, the way
+// conversations.list orders its own reply, which is also what a sorted
+// upsert preserves; within each tier below that order means "oldest
+// last", so dropping from the end of a tier drops its oldest first.
+// Plain (not pinned, not unread) conversations are dropped first, then
+// unread ones once every plain one is already gone - the oldest active
+// chats, even unread, are what a flood of new ones would otherwise be -
+// and pinned ones last of all, only once nothing else remains to drop.
 function capConversations(conversations, maxRows) {
-  if (conversations.length <= maxRows) return conversations;
+  const toDrop = conversations.length - maxRows;
+  if (toDrop <= 0) return conversations;
 
-  const essentialCount = conversations.filter(isEssential).length;
-  const plainBudget = Math.max(0, maxRows - essentialCount);
+  const pinned = [];
+  const unread = [];
+  const plain = [];
+  for (const c of conversations) {
+    if (c.pinned) pinned.push(c);
+    else if ((c.unread ?? 0) > 0) unread.push(c);
+    else plain.push(c);
+  }
 
-  let plainSeen = 0;
-  return conversations.filter((c) => {
-    if (isEssential(c)) return true;
-    plainSeen += 1;
-    return plainSeen <= plainBudget;
-  });
+  const dropped = new Set();
+  let remaining = toDrop;
+  remaining = _dropOldest(plain, remaining, dropped);
+  remaining = _dropOldest(unread, remaining, dropped);
+  _dropOldest(pinned, remaining, dropped);
+
+  return conversations.filter((c) => !dropped.has(c));
 }
 
-// isEssential reports whether a conversation must never be dropped by
-// capConversations: pinned, or carrying unread messages.
-function isEssential(c) {
-  return !!(c.pinned || c.unread > 0);
+// _dropOldest marks up to count of tier's own last (oldest) entries as
+// dropped, and returns how many of count are still unused for the next
+// tier to try.
+function _dropOldest(tier, count, dropped) {
+  for (let i = tier.length - 1; i >= 0 && count > 0; i--) {
+    dropped.add(tier[i]);
+    count -= 1;
+  }
+  return count;
 }
