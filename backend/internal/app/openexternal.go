@@ -34,7 +34,9 @@ var errOpenerNotWired = errors.New("no uri opener wired in")
 // OpenLink asks the desktop portal to open url with the user's default
 // handler, rather than spawning a process whose argv would carry the
 // link itself (see docs/decisions.md). url is re-checked against the
-// same scheme allow-list the UI applies.
+// same scheme allow-list the UI applies, and, for tg: and mailto:,
+// against the same refusals Links.cannotOpenSafely applies before the
+// UI itself would ever offer to open one.
 func (c *Commands) OpenLink(ctx context.Context, url string) error {
 	if !domain.AllowedLinkURL(url) {
 		return fmt.Errorf("%w: link scheme not allowed", ErrInvalidInput)
@@ -42,6 +44,10 @@ func (c *Commands) OpenLink(ctx context.Context, url string) error {
 
 	if hasPercentEncodedAuthority(url) {
 		return fmt.Errorf("%w: link authority is percent-encoded", ErrInvalidInput)
+	}
+
+	if isTgOrMailto(url) && (len(url) > maxLinkSummaryLength || tgOrMailtoQueryUnsafe(url)) {
+		return fmt.Errorf("%w: link is too long to show in full or carries an unsafe query key", ErrInvalidInput)
 	}
 
 	if c.opener == nil {
@@ -126,6 +132,57 @@ func cutHTTPScheme(url string) (rest string, ok bool) {
 	}
 
 	return rest, true
+}
+
+// maxLinkSummaryLength caps a tg: or mailto: link OpenLink will open.
+// This must stay equal to MAX_SUMMARY_LENGTH in ui/lib/Links.js: the
+// UI only ever offers to open a link short enough for its dialog to
+// show in full, and the helper must refuse exactly what the UI would.
+const maxLinkSummaryLength = 300
+
+// isTgOrMailto reports whether url's scheme is "tg" or "mailto".
+func isTgOrMailto(url string) bool {
+	scheme, _, found := strings.Cut(url, ":")
+	if !found {
+		return false
+	}
+
+	scheme = strings.ToLower(scheme)
+	return scheme == "tg" || scheme == "mailto"
+}
+
+// tgOrMailtoQueryUnsafe reports whether url's query string carries a
+// key written with its own "%" escape, or a key repeated once
+// lower-cased: a real tg: or mailto: client resolves whichever the
+// decoded, case-folded key actually matches, which may not be the one
+// shown first (mirrors Links.js tgKeysUnsafe and mailtoKeysUnsafe).
+func tgOrMailtoQueryUnsafe(url string) bool {
+	mark := strings.IndexByte(url, '?')
+	if mark < 0 {
+		return false
+	}
+
+	query, _, _ := strings.Cut(url[mark+1:], "#")
+	seen := make(map[string]bool)
+	for _, part := range strings.Split(query, "&") {
+		if part == "" {
+			continue
+		}
+
+		rawKey, _, _ := strings.Cut(part, "=")
+		if strings.Contains(rawKey, "%") {
+			return true
+		}
+
+		key := strings.ToLower(rawKey)
+		if seen[key] {
+			return true
+		}
+
+		seen[key] = true
+	}
+
+	return false
 }
 
 // openPathAllowed reports whether resolved names the key-bindings file

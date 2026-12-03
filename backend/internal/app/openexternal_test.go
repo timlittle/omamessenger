@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -129,6 +130,92 @@ func TestOpenLink_RefusesAPercentEncodedAuthority(t *testing.T) {
 	}
 	if got := f.opener.lastURI(); got != "" {
 		t.Errorf("Open was called with %q despite the percent-encoded authority", got)
+	}
+}
+
+// TestOpenLink_OpensAnOrdinaryTgLink confirms a short tg: link with no
+// unsafe query key still reaches the opener, so the new checks refuse
+// only what Links.cannotOpenSafely would, not every tg: link.
+func TestOpenLink_OpensAnOrdinaryTgLink(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, false)
+
+	if err := f.commands.OpenLink(t.Context(), "tg://resolve?domain=durov"); err != nil {
+		t.Fatalf("OpenLink: %v", err)
+	}
+	if got := f.opener.lastURI(); got != "tg://resolve?domain=durov" {
+		t.Errorf("Open was given %q, want the url passed through unchanged", got)
+	}
+}
+
+// TestOpenLink_RefusesATgLinkWithAPercentEncodedQueryKey confirms a
+// tg: link whose query key carries its own "%" escape never reaches
+// the opener: a real client decodes the key before matching it, so it
+// can resolve to a different parameter than the one shown.
+func TestOpenLink_RefusesATgLinkWithAPercentEncodedQueryKey(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, false)
+
+	err := f.commands.OpenLink(t.Context(), "tg://resolve?domain=durov&%64omain=evilbot")
+	if !errors.Is(err, app.ErrInvalidInput) {
+		t.Fatalf("err = %v, want app.ErrInvalidInput", err)
+	}
+	if got := f.opener.lastURI(); got != "" {
+		t.Errorf("Open was called with %q despite the percent-encoded query key", got)
+	}
+}
+
+// TestOpenLink_RefusesATgLinkWithARepeatedQueryKey confirms a tg: link
+// whose query key repeats, once case-folded, never reaches the
+// opener: whichever the client actually uses might not be the one
+// shown first.
+func TestOpenLink_RefusesATgLinkWithARepeatedQueryKey(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, false)
+
+	err := f.commands.OpenLink(t.Context(), "tg://resolve?domain=durov&Domain=evilbot")
+	if !errors.Is(err, app.ErrInvalidInput) {
+		t.Fatalf("err = %v, want app.ErrInvalidInput", err)
+	}
+	if got := f.opener.lastURI(); got != "" {
+		t.Errorf("Open was called with %q despite the repeated query key", got)
+	}
+}
+
+// TestOpenLink_RefusesAMailtoLinkWithAPercentEncodedQueryKey confirms
+// the same refusal applies to mailto:, not only tg:.
+func TestOpenLink_RefusesAMailtoLinkWithAPercentEncodedQueryKey(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, false)
+
+	err := f.commands.OpenLink(t.Context(), "mailto:person@example.com?%62cc=secret@evil.example")
+	if !errors.Is(err, app.ErrInvalidInput) {
+		t.Fatalf("err = %v, want app.ErrInvalidInput", err)
+	}
+	if got := f.opener.lastURI(); got != "" {
+		t.Errorf("Open was called with %q despite the percent-encoded query key", got)
+	}
+}
+
+// TestOpenLink_RefusesATgOrMailtoLinkOverTheLengthCap confirms a tg:
+// or mailto: link longer than the dialog can ever show in full never
+// reaches the opener, matching Links.cannotOpenSafely.
+func TestOpenLink_RefusesATgOrMailtoLinkOverTheLengthCap(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, false)
+	tooLong := "tg://resolve?text=" + strings.Repeat("a", 400)
+
+	err := f.commands.OpenLink(t.Context(), tooLong)
+	if !errors.Is(err, app.ErrInvalidInput) {
+		t.Fatalf("err = %v, want app.ErrInvalidInput", err)
+	}
+	if got := f.opener.lastURI(); got != "" {
+		t.Errorf("Open was called with %q despite the length cap", got)
 	}
 }
 
