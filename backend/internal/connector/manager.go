@@ -288,11 +288,19 @@ func (m *Manager) LoadOlder(ctx context.Context, conv domain.Conversation, befor
 }
 
 // FetchMedia asks the conversation's connector to download a message's
-// media to path; see MediaFetcher.FetchMedia for what auto means.
-func (m *Manager) FetchMedia(ctx context.Context, conv domain.Conversation, messageRemoteID, path string, auto bool) error {
+// media; see MediaFetcher.FetchMedia for what dest's fields mean.
+// messageSenderID is the app's own record of who sent the message,
+// passed on to a connector that asked for it through
+// SenderMediaFetcher, to check against its own cached key (see
+// Manager.React's own doc comment).
+func (m *Manager) FetchMedia(ctx context.Context, conv domain.Conversation, messageRemoteID, messageSenderID string, dest MediaDestination) error {
 	c, err := m.connectorFor(conv.AccountID)
 	if err != nil {
 		return err
+	}
+
+	if sf, ok := c.(SenderMediaFetcher); ok {
+		return sf.FetchMediaAs(ctx, conv, messageRemoteID, messageSenderID, dest)
 	}
 
 	fetcher, ok := c.(MediaFetcher)
@@ -300,7 +308,7 @@ func (m *Manager) FetchMedia(ctx context.Context, conv domain.Conversation, mess
 		return fmt.Errorf("connector: %w: %q", ErrNoMedia, conv.AccountID)
 	}
 
-	return fetcher.FetchMedia(ctx, conv, messageRemoteID, path, auto)
+	return fetcher.FetchMedia(ctx, conv, messageRemoteID, dest.Path, dest.Auto)
 }
 
 // RefreshMessages asks the conversation's connector to re-report the

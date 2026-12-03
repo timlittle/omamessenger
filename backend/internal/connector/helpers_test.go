@@ -214,6 +214,20 @@ func (c *withSenderVoter) VoteAs(_ context.Context, _ domain.Conversation, messa
 	return nil
 }
 
+// withSenderMediaFetcher is withSenderReactor's own counterpart for
+// fetching media, recording what it was asked for so Manager.FetchMedia's
+// test can confirm it reached FetchMediaAs, not FetchMedia.
+type withSenderMediaFetcher struct {
+	withMedia
+	fetchedAs []string
+}
+
+func (c *withSenderMediaFetcher) FetchMediaAs(_ context.Context, _ domain.Conversation, messageRemoteID, messageSenderID string, dest connector.MediaDestination) error {
+	c.fetchedAs = append(c.fetchedAs, messageRemoteID+" "+messageSenderID+" "+dest.Path)
+
+	return nil
+}
+
 // withDeleter is a connector that deletes messages, recording what it
 // was asked to delete.
 type withDeleter struct {

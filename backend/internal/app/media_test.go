@@ -103,6 +103,37 @@ func TestFetchMedia_CachesEveryVideoWithAnMp4Extension(t *testing.T) {
 	}
 }
 
+// TestFetchMedia_PassesTheStoredSenderToTheConnector confirms FetchMedia
+// gives the connector the app's own record of who sent the message
+// ("self" for one of this account's own, otherwise its stored sender
+// id), so a connector that checks it against its own cached key can
+// catch a reused message id (see docs/decisions.md).
+func TestFetchMedia_PassesTheStoredSenderToTheConnector(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, false)
+	ctx := t.Context()
+	chat := f.conversation(t, "chat", "Chat", domain.KindDirect)
+	for _, m := range []domain.Message{
+		{ID: "incoming", ConversationID: chat.ID, RemoteID: "40", SenderID: "alex", Text: "[File]", Created: 1, Media: &domain.Media{Kind: domain.MediaFile}},
+		{ID: "outgoing", ConversationID: chat.ID, RemoteID: "41", Outgoing: true, Text: "[File]", Created: 2, Media: &domain.Media{Kind: domain.MediaFile}},
+	} {
+		if _, _, err := f.store.AddMessage(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, id := range []string{"incoming", "outgoing"} {
+		if _, _, _, _, _, _, err := f.commands.FetchMedia(ctx, id, false, false); err != nil {
+			t.Fatalf("FetchMedia(%q): %v", id, err)
+		}
+	}
+
+	if !slices.Equal(f.media.senders, []string{"alex", "self"}) {
+		t.Errorf("senders = %v, want the stored sender identity for each message", f.media.senders)
+	}
+}
+
 func TestFetchMedia_Rejects(t *testing.T) {
 	t.Parallel()
 

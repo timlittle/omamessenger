@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/timlittle/omamessenger/backend/internal/app/policy"
+	"github.com/timlittle/omamessenger/backend/internal/connector"
 	"github.com/timlittle/omamessenger/backend/internal/domain"
 	"github.com/timlittle/omamessenger/backend/internal/portal"
 	"github.com/timlittle/omamessenger/backend/internal/spell"
@@ -43,10 +44,15 @@ type HistoryLoader interface {
 }
 
 // MediaFetcher downloads a message's photo, video or file from its
-// service. auto is true for a fetch the UI made on its own, with no
-// click from the user - see Commands.FetchMedia.
+// service, to dest's path, auto marking a fetch the UI made on its own
+// with no click from the user - see Commands.FetchMedia. messageSenderID
+// is the app's own record of who sent the message ("self" for one of
+// this account's own, "" when unresolved), for a connector that checks
+// it against its own cached key before trusting a saved reference: a
+// reused message id can have poisoned that cache (see
+// docs/decisions.md).
 type MediaFetcher interface {
-	FetchMedia(ctx context.Context, conv domain.Conversation, messageRemoteID, path string, auto bool) error
+	FetchMedia(ctx context.Context, conv domain.Conversation, messageRemoteID, messageSenderID string, dest connector.MediaDestination) error
 }
 
 // MessageRefresher re-reports messages already stored, so the store can

@@ -59,19 +59,36 @@ type fetchRequest struct {
 	auto            bool
 }
 
+var _ connector.SenderMediaFetcher = (*Connector)(nil)
+
 // FetchMedia downloads and decrypts the photo, video, voice note or
-// file of the message conv/messageRemoteID names, writing it to path.
-// A reference that was never saved is reported as domain.ErrNotFound,
-// which the UI already shows as "photo unavailable"; a link WhatsApp's
-// CDN no longer recognises is retried once through the primary phone
-// (see retry.go) before failing the same way, as domain.ErrMediaExpired.
-// auto is true for a fetch the UI made on its own, with no click from
-// the user - a photo, sticker or voice note shown as a message's row
-// comes into view, or an animated "GIF" video autoplaying - which
-// bounds the download to connector.AutoFetchMaxBytes rather than the
-// far larger limit a deliberate click is trusted with (see
-// connector.MaxBytes and imageFetchCap).
+// file of the message conv/messageRemoteID names, the same as
+// FetchMediaAs with no sender to check against, for a caller that has
+// none to give.
 func (c *Connector) FetchMedia(ctx context.Context, conv domain.Conversation, messageRemoteID, path string, auto bool) error {
+	return c.FetchMediaAs(ctx, conv, messageRemoteID, "", connector.MediaDestination{Path: path, Auto: auto})
+}
+
+// FetchMediaAs is FetchMedia, except messageSenderID is the app's own
+// record of who sent the message ("self" for one of this account's
+// own, "" when unresolved), checked against message_keys' own cached
+// sender for the same id before the reference is trusted: media_refs
+// itself carries no sender of its own to protect it the way
+// message_keys is (see docs/decisions.md), so a group member reusing
+// a message's id in a version before the message-key fix shipped can
+// still have swapped the file this downloads for that id. A reference
+// that was never saved, or whose id a disagreeing sender has claimed,
+// is reported as domain.ErrNotFound, which the UI already shows as
+// "photo unavailable"; a link WhatsApp's CDN no longer recognises is
+// retried once through the primary phone (see retry.go) before failing
+// the same way, as domain.ErrMediaExpired. auto is true for a fetch the
+// UI made on its own, with no click from the user - a photo, sticker or
+// voice note shown as a message's row comes into view, or an animated
+// "GIF" video autoplaying - which bounds the download to
+// connector.AutoFetchMaxBytes rather than the far larger limit a
+// deliberate click is trusted with (see connector.MaxBytes and
+// imageFetchCap).
+func (c *Connector) FetchMediaAs(ctx context.Context, conv domain.Conversation, messageRemoteID, messageSenderID string, dest connector.MediaDestination) error {
 	dev, _, err := c.session()
 	if err != nil {
 		return err
@@ -82,6 +99,10 @@ func (c *Connector) FetchMedia(ctx context.Context, conv domain.Conversation, me
 		return errNotConnected
 	}
 
+	if err := refuseMismatchedMediaSender(ctx, media, conv.RemoteID, messageRemoteID, messageSenderID); err != nil {
+		return err
+	}
+
 	ref, ok, err := media.get(ctx, conv.RemoteID, messageRemoteID)
 	if err != nil {
 		return fmt.Errorf("whatsapp: fetch media: %w", err)
@@ -90,13 +111,34 @@ func (c *Connector) FetchMedia(ctx context.Context, conv domain.Conversation, me
 		return fmt.Errorf("whatsapp: fetch media: %w", domain.ErrNotFound)
 	}
 
-	req := fetchRequest{conv: conv, messageRemoteID: messageRemoteID, ref: ref, path: path, auto: auto}
+	req := fetchRequest{conv: conv, messageRemoteID: messageRemoteID, ref: ref, path: dest.Path, auto: dest.Auto}
 
 	if _, isImage := imageProfile(ref); isImage {
 		return c.fetchImage(ctx, dev, media, req)
 	}
 
 	return c.fetchFile(ctx, dev, media, req)
+}
+
+// refuseMismatchedMediaSender reports domain.ErrNotFound, the same way
+// an unsaved reference is refused, when message_keys names a different
+// identity than messageSenderID for messageRemoteID. An empty
+// messageSenderID (no app-side record to check) or no saved key at all
+// (nothing on record to disagree with, such as a message from before
+// this connector tracked keys) both let the fetch proceed.
+func refuseMismatchedMediaSender(ctx context.Context, media *mediaStore, conversationRemoteID, messageRemoteID, messageSenderID string) error {
+	if messageSenderID == "" {
+		return nil
+	}
+
+	claimed := trustedSender(messageKey{}, messageSenderID)
+	if !reusesAnotherSendersID(ctx, media, conversationRemoteID, messageRemoteID, claimed) {
+		return nil
+	}
+
+	logDropped(reasonReusedMessageID)
+
+	return fmt.Errorf("whatsapp: fetch media: %w", domain.ErrNotFound)
 }
 
 // fetchImage downloads a photo, sticker or real GIF file to a

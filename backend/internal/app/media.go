@@ -321,7 +321,7 @@ func (c *Commands) failDecodeCheck(ctx context.Context, m domain.Message, err er
 func (c *Commands) download(ctx context.Context, conv domain.Conversation, m domain.Message, auto bool) (string, error) {
 	var connectorErr error
 	path, err := c.fetchIntoCache(ctx, m, func(ctx context.Context, path string) error {
-		connectorErr = c.media.FetchMedia(ctx, conv, m.RemoteID, path, auto)
+		connectorErr = c.media.FetchMedia(ctx, conv, m.RemoteID, senderIdentity(m), connector.MediaDestination{Path: path, Auto: auto})
 		return connectorErr
 	})
 	if err == nil {

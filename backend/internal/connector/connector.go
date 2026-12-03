@@ -99,6 +99,32 @@ type MediaFetcher interface {
 	FetchMedia(ctx context.Context, conv domain.Conversation, messageRemoteID, path string, auto bool) error
 }
 
+// MediaDestination is where FetchMediaAs writes a message's media, and
+// whether this is an automatic fetch (see MediaFetcher.FetchMedia for
+// what auto means). It exists only to keep FetchMediaAs's own argument
+// count within this codebase's limit once messageSenderID joined it.
+type MediaDestination struct {
+	Path string
+	Auto bool
+}
+
+// SenderMediaFetcher is a MediaFetcher whose saved reference a reused
+// message id can poison (see docs/decisions.md): media_refs itself
+// carries no sender column to protect the same way message_keys is,
+// so the message's own key - the same cache a SenderReactor or
+// SenderVoter already checks - is what this verifies against the
+// app's own record before the file it names is handed back. Only
+// WhatsApp needs this today; see SenderReactor for why it is a
+// capability rather than a change to MediaFetcher itself.
+type SenderMediaFetcher interface {
+	MediaFetcher
+
+	// FetchMediaAs is FetchMedia, except messageSenderID is the app's
+	// own record of who sent the message ("self" for one of this
+	// account's own, "" when unresolved).
+	FetchMediaAs(ctx context.Context, conv domain.Conversation, messageRemoteID, messageSenderID string, dest MediaDestination) error
+}
+
 // MessageRefresher is a Connector that can re-report messages already
 // stored, for when they were saved before the connector could report
 // their media or a link preview.

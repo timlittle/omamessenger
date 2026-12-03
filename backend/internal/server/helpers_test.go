@@ -17,6 +17,7 @@ import (
 
 	"github.com/timlittle/omamessenger/backend/internal/app"
 	"github.com/timlittle/omamessenger/backend/internal/cache"
+	"github.com/timlittle/omamessenger/backend/internal/connector"
 	"github.com/timlittle/omamessenger/backend/internal/domain"
 	"github.com/timlittle/omamessenger/backend/internal/portal"
 	"github.com/timlittle/omamessenger/backend/internal/server"
@@ -352,7 +353,7 @@ func onePlayableMP4() []byte {
 // cares how the server reports that failure to the UI.
 type fakeMediaFetcher struct{ err error }
 
-func (m fakeMediaFetcher) FetchMedia(context.Context, domain.Conversation, string, string, bool) error {
+func (m fakeMediaFetcher) FetchMedia(context.Context, domain.Conversation, string, string, connector.MediaDestination) error {
 	return m.err
 }
 
@@ -361,9 +362,9 @@ func (m fakeMediaFetcher) FetchMedia(context.Context, domain.Conversation, strin
 // cache rather than only exercising its failure path.
 type fakeMediaWriter struct{ content []byte }
 
-// FetchMedia writes w's content to path and reports no error.
-func (w fakeMediaWriter) FetchMedia(_ context.Context, _ domain.Conversation, _, path string, _ bool) error {
-	return os.WriteFile(path, w.content, 0o600)
+// FetchMedia writes w's content to dest.Path and reports no error.
+func (w fakeMediaWriter) FetchMedia(_ context.Context, _ domain.Conversation, _, _ string, dest connector.MediaDestination) error {
+	return os.WriteFile(dest.Path, w.content, 0o600)
 }
 
 // fakeMediaAutoRecorder writes a fixed byte to whatever path it is
@@ -375,13 +376,13 @@ type fakeMediaAutoRecorder struct {
 	auto []bool
 }
 
-// FetchMedia records auto and writes a single byte to path.
-func (w *fakeMediaAutoRecorder) FetchMedia(_ context.Context, _ domain.Conversation, _, path string, auto bool) error {
+// FetchMedia records dest.Auto and writes a single byte to dest.Path.
+func (w *fakeMediaAutoRecorder) FetchMedia(_ context.Context, _ domain.Conversation, _, _ string, dest connector.MediaDestination) error {
 	w.mu.Lock()
-	w.auto = append(w.auto, auto)
+	w.auto = append(w.auto, dest.Auto)
 	w.mu.Unlock()
 
-	return os.WriteFile(path, []byte("x"), 0o600)
+	return os.WriteFile(dest.Path, []byte("x"), 0o600)
 }
 
 // fakeHistory answers every LoadOlder with err, for a test that only

@@ -16,7 +16,9 @@ import (
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waMmsRetry"
+	"go.mau.fi/whatsmeow/types"
 
+	"github.com/timlittle/omamessenger/backend/internal/connector"
 	"github.com/timlittle/omamessenger/backend/internal/domain"
 	"github.com/timlittle/omamessenger/backend/internal/imagesafe"
 )
@@ -401,6 +403,111 @@ func TestFetchMedia_WrapsADownloadError(t *testing.T) {
 	err := c.FetchMedia(t.Context(), directChat, "msg-1", filepath.Join(t.TempDir(), "x"), false)
 	if !errors.Is(err, dev.downloadErr) {
 		t.Errorf("FetchMedia = %v, want it to wrap the device's error", err)
+	}
+}
+
+// TestFetchMedia_RefusesWhenTheSavedKeyNamesADifferentSender confirms
+// FetchMediaAs refuses a reference whose message id names a different
+// sender in message_keys than the app's own record: a group member
+// reusing a message's id in a version before the message-key fix
+// shipped could have swapped both media_refs and message_keys for that
+// id, and media_refs itself carries no sender of its own to check (see
+// docs/decisions.md). This is reported the same way an unsaved
+// reference already is, not as a new error class.
+func TestFetchMedia_RefusesWhenTheSavedKeyNamesADifferentSender(t *testing.T) {
+	t.Parallel()
+
+	dev, _, c, media := connectedMediaFixture(t)
+	bob := types.NewJID("15551112222", types.DefaultUserServer)
+	if err := media.put(t.Context(), groupChat.RemoteID, "msg-1", savedRef()); err != nil {
+		t.Fatal(err)
+	}
+	if err := media.putMessageKey(t.Context(), groupChat.RemoteID, "msg-1", messageKey{senderID: remoteID(bob), fromMe: false, timestamp: 1000}); err != nil {
+		t.Fatal(err)
+	}
+
+	err := c.FetchMediaAs(t.Context(), groupChat, "msg-1", "mallory", connector.MediaDestination{Path: filepath.Join(t.TempDir(), "x")})
+	if !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("FetchMediaAs = %v, want domain.ErrNotFound for a reused id's own media", err)
+	}
+	if len(dev.downloadCalls) != 0 {
+		t.Errorf("downloadCalls = %+v, want nothing downloaded for a mismatched sender", dev.downloadCalls)
+	}
+}
+
+// TestFetchMedia_WorksWhenTheSavedKeyNamesTheSameSender confirms a
+// fetch proceeds once the app's own record agrees with message_keys:
+// the ordinary case for any message received from someone else.
+func TestFetchMedia_WorksWhenTheSavedKeyNamesTheSameSender(t *testing.T) {
+	t.Parallel()
+
+	dev, _, c, media := connectedMediaFixture(t)
+	dev.downloadData = []byte("decrypted bytes")
+	bob := types.NewJID("15551112222", types.DefaultUserServer)
+	if err := media.put(t.Context(), groupChat.RemoteID, "msg-1", savedRef()); err != nil {
+		t.Fatal(err)
+	}
+	if err := media.putMessageKey(t.Context(), groupChat.RemoteID, "msg-1", messageKey{senderID: remoteID(bob), fromMe: false, timestamp: 1000}); err != nil {
+		t.Fatal(err)
+	}
+
+	path := filepath.Join(t.TempDir(), "x")
+	if err := c.FetchMediaAs(t.Context(), groupChat, "msg-1", remoteID(bob), connector.MediaDestination{Path: path}); err != nil {
+		t.Fatalf("FetchMediaAs: %v", err)
+	}
+	if len(dev.downloadCalls) != 1 {
+		t.Errorf("downloadCalls = %+v, want one download for an agreeing sender", dev.downloadCalls)
+	}
+}
+
+// TestFetchMedia_WorksForOwnMedia confirms "self" (this account's own
+// outgoing message) matches a key saved as fromMe, so a user can
+// always fetch their own media back regardless of any poisoned key
+// recorded for someone else's id.
+func TestFetchMedia_WorksForOwnMedia(t *testing.T) {
+	t.Parallel()
+
+	dev, _, c, media := connectedMediaFixture(t)
+	dev.downloadData = []byte("decrypted bytes")
+	if err := media.put(t.Context(), directChat.RemoteID, "msg-1", savedRef()); err != nil {
+		t.Fatal(err)
+	}
+	if err := media.putMessageKey(t.Context(), directChat.RemoteID, "msg-1", messageKey{fromMe: true, timestamp: 1000}); err != nil {
+		t.Fatal(err)
+	}
+
+	path := filepath.Join(t.TempDir(), "x")
+	if err := c.FetchMediaAs(t.Context(), directChat, "msg-1", "self", connector.MediaDestination{Path: path}); err != nil {
+		t.Fatalf("FetchMediaAs: %v", err)
+	}
+	if len(dev.downloadCalls) != 1 {
+		t.Errorf("downloadCalls = %+v, want one download for this account's own message", dev.downloadCalls)
+	}
+}
+
+// TestFetchMedia_IgnoresTheKeyWhenTheAppGivesNoSender confirms a plain
+// FetchMedia call - no app-side record to check against - still works
+// even against a key naming someone else entirely, the same as before
+// this connector could check at all.
+func TestFetchMedia_IgnoresTheKeyWhenTheAppGivesNoSender(t *testing.T) {
+	t.Parallel()
+
+	dev, _, c, media := connectedMediaFixture(t)
+	dev.downloadData = []byte("decrypted bytes")
+	mallory := types.NewJID("15557654321", types.DefaultUserServer)
+	if err := media.put(t.Context(), groupChat.RemoteID, "msg-1", savedRef()); err != nil {
+		t.Fatal(err)
+	}
+	if err := media.putMessageKey(t.Context(), groupChat.RemoteID, "msg-1", messageKey{senderID: remoteID(mallory), fromMe: false, timestamp: 1000}); err != nil {
+		t.Fatal(err)
+	}
+
+	path := filepath.Join(t.TempDir(), "x")
+	if err := c.FetchMedia(t.Context(), groupChat, "msg-1", path, false); err != nil {
+		t.Fatalf("FetchMedia: %v", err)
+	}
+	if len(dev.downloadCalls) != 1 {
+		t.Errorf("downloadCalls = %+v, want one download when the app gives no sender to check", dev.downloadCalls)
 	}
 }
 

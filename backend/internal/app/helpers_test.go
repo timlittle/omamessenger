@@ -13,6 +13,7 @@ import (
 
 	"github.com/timlittle/omamessenger/backend/internal/app"
 	"github.com/timlittle/omamessenger/backend/internal/cache"
+	"github.com/timlittle/omamessenger/backend/internal/connector"
 	"github.com/timlittle/omamessenger/backend/internal/domain"
 	"github.com/timlittle/omamessenger/backend/internal/spell"
 	"github.com/timlittle/omamessenger/backend/internal/store"
@@ -432,14 +433,16 @@ func (h *fakeHistory) LoadOlder(ctx context.Context, conv domain.Conversation, b
 // it (to drive the cache's own size limit, say), or failing with err.
 type fakeMedia struct {
 	fetched []string
+	senders []string
 	paths   []string
 	err     error
 	data    []byte
 }
 
-func (m *fakeMedia) FetchMedia(_ context.Context, _ domain.Conversation, messageRemoteID, path string, _ bool) error {
+func (m *fakeMedia) FetchMedia(_ context.Context, _ domain.Conversation, messageRemoteID, messageSenderID string, dest connector.MediaDestination) error {
 	m.fetched = append(m.fetched, messageRemoteID)
-	m.paths = append(m.paths, path)
+	m.senders = append(m.senders, messageSenderID)
+	m.paths = append(m.paths, dest.Path)
 	if m.err != nil {
 		return m.err
 	}
@@ -449,7 +452,7 @@ func (m *fakeMedia) FetchMedia(_ context.Context, _ domain.Conversation, message
 		content = []byte(messageRemoteID)
 	}
 
-	return os.WriteFile(path, content, 0o600)
+	return os.WriteFile(dest.Path, content, 0o600)
 }
 
 // fakeLogger records every diagnostic line FetchMedia writes, so a test

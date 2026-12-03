@@ -419,7 +419,7 @@ func TestFetchMedia_AsksConnectorsThatDownloadMedia(t *testing.T) {
 		m, _ := startManager(t, ctx, tg, &fakeConnector{id: "plain"})
 		stopManager(t, cancel, m)
 
-		if err := m.FetchMedia(ctx, domain.Conversation{AccountID: "tg"}, "40", "/tmp/x.part", false); err != nil {
+		if err := m.FetchMedia(ctx, domain.Conversation{AccountID: "tg"}, "40", "alex", connector.MediaDestination{Path: "/tmp/x.part"}); err != nil {
 			t.Fatal(err)
 		}
 
@@ -427,12 +427,36 @@ func TestFetchMedia_AsksConnectorsThatDownloadMedia(t *testing.T) {
 			t.Errorf("fetched %v", tg.fetched)
 		}
 
-		if err := m.FetchMedia(ctx, domain.Conversation{AccountID: "plain"}, "40", "/tmp/x", false); !errors.Is(err, connector.ErrNoMedia) {
+		if err := m.FetchMedia(ctx, domain.Conversation{AccountID: "plain"}, "40", "alex", connector.MediaDestination{Path: "/tmp/x"}); !errors.Is(err, connector.ErrNoMedia) {
 			t.Errorf("FetchMedia from a connector without media = %v, want ErrNoMedia", err)
 		}
 
-		if err := m.FetchMedia(ctx, domain.Conversation{AccountID: "nobody"}, "40", "/tmp/x", false); !errors.Is(err, connector.ErrNoConnector) {
+		if err := m.FetchMedia(ctx, domain.Conversation{AccountID: "nobody"}, "40", "alex", connector.MediaDestination{Path: "/tmp/x"}); !errors.Is(err, connector.ErrNoConnector) {
 			t.Errorf("FetchMedia for an unknown account = %v", err)
+		}
+	})
+}
+
+// TestFetchMedia_PrefersFetchMediaAsOverFetchMedia confirms a connector
+// that needs the app's own record of a message's sender to check
+// against its own cached key (see SenderMediaFetcher) is asked through
+// FetchMediaAs, not the plain FetchMedia every MediaFetcher implements.
+func TestFetchMedia_PrefersFetchMediaAsOverFetchMedia(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		wa := &withSenderMediaFetcher{withMedia: withMedia{fakeConnector: fakeConnector{id: "wa"}}}
+		m, _ := startManager(t, ctx, wa)
+		stopManager(t, cancel, m)
+
+		if err := m.FetchMedia(ctx, domain.Conversation{AccountID: "wa"}, "40", "alex", connector.MediaDestination{Path: "/tmp/x"}); err != nil {
+			t.Fatal(err)
+		}
+
+		if !slices.Equal(wa.fetchedAs, []string{"40 alex /tmp/x"}) {
+			t.Errorf("fetchedAs = %v, want FetchMediaAs to have been called", wa.fetchedAs)
+		}
+		if len(wa.fetched) != 0 {
+			t.Errorf("fetched = %v, want FetchMedia never called", wa.fetched)
 		}
 	})
 }
