@@ -177,15 +177,20 @@ func (c *Commands) tryDisplayCopy(ctx context.Context, m domain.Message, origina
 }
 
 // removeIncomingMedia drops a received message's own downloaded file
-// and any display copy made from it, once the message itself is gone -
-// swept away for having expired, the same as removeAttachment does for
-// an outgoing message's own attachment, which never shares this cache.
+// and every copy derived from it - its display copy and its play copy
+// - once the message itself is gone: swept away for having expired, or
+// cleared by a sender-mismatch repair (see mediarepair.go). Without
+// removing the play copy too, a cleared or expired message's old play
+// copy could still sit in the cache under a slot a later message
+// reusing the same id and kind would then play back under the wrong
+// sender. This never touches an outgoing message's own attachment,
+// which is a different cache (see removeAttachment).
 func removeIncomingMedia(ctx context.Context, cache MediaCache, logger Logger, m domain.Message) {
 	if m.Outgoing || m.Media == nil || cache == nil {
 		return
 	}
 
-	for _, id := range []string{cacheIdentity(m), displayCopyID(m)} {
+	for _, id := range []string{cacheIdentity(m), displayCopyID(m), playCopyID(m)} {
 		if err := cache.RemoveByID(ctx, id); err != nil && logger != nil {
 			logger.Printf("media: remove expired download failed")
 		}

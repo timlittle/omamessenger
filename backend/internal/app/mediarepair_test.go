@@ -6,6 +6,7 @@ package app_test
 // message under a reused remote id (see docs/decisions.md).
 
 import (
+	"os"
 	"testing"
 
 	"github.com/timlittle/omamessenger/backend/internal/connector"
@@ -211,6 +212,45 @@ func TestClearMediaUnlessSender_ClearsOurOwnMessageEvenWhenTheKeyIsAmbiguous(t *
 	got, err := f.store.MessageByRemote(ctx, chat.ID, "r1")
 	if err != nil || got.Media != nil {
 		t.Errorf("message = %+v, %v; want media cleared", got, err)
+	}
+}
+
+// TestClearMediaUnlessSender_RemovesThePlayCopyToo reproduces the
+// security finding directly: a poisoned message's own play copy must
+// be removed along with its original and display copy, so a later
+// message that reuses the same id and kind can never have its own
+// video or voice note play back under the stale copy's bytes.
+func TestClearMediaUnlessSender_RemovesThePlayCopyToo(t *testing.T) {
+	t.Parallel()
+
+	f, ctx := freshFixture(t)
+	chat := f.conversation(t, "chat", "Alice", domain.KindDirect)
+	video := &domain.Media{Kind: domain.MediaVideo, FileName: "evil.mp4", Size: 10}
+	f.ingest.Incoming(ctx, "wa", chat.RemoteID, domain.Message{
+		RemoteID: "r1", SenderID: "alice", SenderName: "Alice", Text: "hi, it's Alice", Created: 1, Media: video,
+	})
+	f.published.take()
+
+	m, err := f.store.MessageByRemote(ctx, chat.ID, "r1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, playPath, _, _, _, _, err := f.commands.FetchMedia(ctx, m.ID, false, true)
+	if err != nil || playPath == "" {
+		t.Fatalf("FetchMedia(play=true) = playPath %q, %v; want a real path, nil", playPath, err)
+	}
+	if _, err := os.Stat(playPath); err != nil {
+		t.Fatalf("play copy %q: %v; want it to exist before the clear", playPath, err)
+	}
+
+	changed, _, err := f.ingest.ClearMediaUnlessSender(ctx, "wa", chat.RemoteID, "r1", connector.SenderMatch{Identities: []string{"mallory"}, Ambiguous: false})
+	if err != nil || !changed {
+		t.Fatalf("ClearMediaUnlessSender = changed %t, %v; want true, nil", changed, err)
+	}
+
+	if _, err := os.Stat(playPath); err == nil || !os.IsNotExist(err) {
+		t.Errorf("play copy %q still exists after the clear, want it removed", playPath)
 	}
 }
 
