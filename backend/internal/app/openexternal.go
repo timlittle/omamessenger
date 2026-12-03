@@ -140,14 +140,19 @@ func cutHTTPScheme(url string) (rest string, ok bool) {
 // show in full, and the helper must refuse exactly what the UI would.
 const maxLinkSummaryLength = 300
 
-// isTgOrMailto reports whether url's scheme is "tg" or "mailto".
-func isTgOrMailto(url string) bool {
+// urlScheme returns url's lowercase scheme, or "" when it has none.
+func urlScheme(url string) string {
 	scheme, _, found := strings.Cut(url, ":")
 	if !found {
-		return false
+		return ""
 	}
 
-	scheme = strings.ToLower(scheme)
+	return strings.ToLower(scheme)
+}
+
+// isTgOrMailto reports whether url's scheme is "tg" or "mailto".
+func isTgOrMailto(url string) bool {
+	scheme := urlScheme(url)
 	return scheme == "tg" || scheme == "mailto"
 }
 
@@ -155,14 +160,22 @@ func isTgOrMailto(url string) bool {
 // key written with its own "%" escape, or a key repeated once
 // lower-cased: a real tg: or mailto: client resolves whichever the
 // decoded, case-folded key actually matches, which may not be the one
-// shown first (mirrors Links.js tgKeysUnsafe and mailtoKeysUnsafe).
+// shown first (mirrors Links.js queryKeysUnsafe). A mailto: link has
+// no fragment, so its own query runs to the end of url, with a literal
+// "#" as part of it; cutting it there, as tg:'s own fragment allows,
+// once let a key planted after a "#" slip past this check (the review's
+// own "boss@corp.com?body=…#&bcc=attacker@evil.example" case).
 func tgOrMailtoQueryUnsafe(url string) bool {
 	mark := strings.IndexByte(url, '?')
 	if mark < 0 {
 		return false
 	}
 
-	query, _, _ := strings.Cut(url[mark+1:], "#")
+	query := url[mark+1:]
+	if urlScheme(url) != "mailto" {
+		query, _, _ = strings.Cut(query, "#")
+	}
+
 	seen := make(map[string]bool)
 	for _, part := range strings.Split(query, "&") {
 		if part == "" {

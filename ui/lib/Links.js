@@ -242,8 +242,33 @@ function hostForDisplay(host) {
 // and mailtoDestinationSummary), so there is no cut point left for a
 // planted parameter to hide behind. 300 comfortably fits a real tg:
 // link or a handful of real recipients while staying well short of
-// what a message bubble would wrap across many lines.
+// what a message bubble would wrap across many lines. Measured in
+// UTF-8 bytes (see byteLength), matching the helper's own len(url) in
+// Go, so the two sides never disagree on what is too long to open.
 var MAX_SUMMARY_LENGTH = 300;
+
+// byteLength returns text's length in UTF-8 bytes, not UTF-16 code
+// units: the helper counts len(url) in Go, which is bytes, so a link
+// right at MAX_SUMMARY_LENGTH must be judged the same way on both
+// sides or a non-ASCII link short enough for one becomes too long for
+// the other. QML's JS engine has no TextEncoder to measure this with.
+function byteLength(text) {
+  let bytes = 0;
+  for (const ch of text) {
+    const code = ch.codePointAt(0);
+    if (code <= 0x7f) {
+      bytes += 1;
+    } else if (code <= 0x7ff) {
+      bytes += 2;
+    } else if (code <= 0xffff) {
+      bytes += 3;
+    } else {
+      bytes += 4;
+    }
+  }
+
+  return bytes;
+}
 
 // escapeUnprintable makes every character that is not visible,
 // printable ASCII (0x21-0x7e) show as "\u{codepoint}" instead of its
@@ -269,13 +294,24 @@ function decodePercent(text) {
 }
 
 // queryOf cuts rest (everything after a URI's scheme) down to its
-// query string, dropping any path and fragment: shared by the tg: and
-// mailto: summaries, which both only need a query's own keys checked.
+// query string, dropping any path and fragment: used for tg:, which
+// can carry a real "#" fragment after its own query.
 function queryOf(rest) {
   const hash = rest.indexOf('#');
   const noFragment = hash < 0 ? rest : rest.slice(0, hash);
   const mark = noFragment.indexOf('?');
   return mark < 0 ? '' : noFragment.slice(mark + 1);
+}
+
+// mailtoQueryOf returns everything in rest after its own first "?": a
+// mailto: URI has no fragment, so cutting at "#" first, as queryOf
+// does for tg:, once let a bcc planted after a "#" hide from the
+// query-key checks entirely, while the helper's own check (everything
+// after the first "?") still caught it - letting the window offer
+// "Open anyway" for a link the helper then refused outright.
+function mailtoQueryOf(rest) {
+  const mark = rest.indexOf('?');
+  return mark < 0 ? '' : rest.slice(mark + 1);
 }
 
 // rawQueryKeys returns every key of a query string exactly as
@@ -293,21 +329,16 @@ function rawQueryKeys(query) {
   });
 }
 
-// tgKeysUnsafe reports whether url's own query string carries a
-// parameter name that could resolve differently than it reads: a real
-// tg: client decodes a query key before matching it, so a key written
+// queryKeysUnsafe reports whether query carries a parameter name that
+// could resolve differently than it reads: a real tg: or mailto:
+// client decodes a query key before matching it, so a key written
 // with its own %XX escape can quietly resolve to a different, real
-// parameter than the one shown (see the review's own
-// "%64omain" case), and two keys that only differ by escaping or
-// letter case point at the same real parameter, so whichever the
-// client actually uses might not be the one shown first.
-function tgKeysUnsafe(url) {
-  const mark = url.indexOf('?');
-  if (mark < 0) {
-    return false;
-  }
-
-  const query = queryOf(url.slice(mark));
+// parameter than the one shown (see the review's own "%64omain"
+// case), and two keys that only differ by escaping or letter case
+// point at the same real parameter, so whichever the client actually
+// uses might not be the one shown first (the same risk the helper's
+// own tgOrMailtoQueryUnsafe checks for both schemes alike).
+function queryKeysUnsafe(query) {
   const seen = new Set();
   for (const rawKey of rawQueryKeys(query)) {
     if (rawKey.includes('%')) {
@@ -325,13 +356,20 @@ function tgKeysUnsafe(url) {
   return false;
 }
 
-// mailtoKeysUnsafe reports whether query carries a parameter name
-// written with its own %XX escape: whichever mail client resolves it
-// would decode the key first, so an escaped key is refused outright
-// rather than shown as though it reads the same, the same risk
-// tgKeysUnsafe guards against.
+// tgKeysUnsafe reports whether url's own query string (see queryOf)
+// is unsafe to trust (see queryKeysUnsafe).
+function tgKeysUnsafe(url) {
+  const mark = url.indexOf('?');
+  return mark < 0 ? false : queryKeysUnsafe(queryOf(url.slice(mark)));
+}
+
+// mailtoKeysUnsafe reports whether query, a mailto: link's own query
+// string (see mailtoQueryOf), is unsafe to trust (see
+// queryKeysUnsafe): a repeated key such as "?cc=a&cc=b", or "Bcc" and
+// "bcc" together, is refused the same as one written with its own %XX
+// escape, matching the helper's own check.
 function mailtoKeysUnsafe(query) {
-  return rawQueryKeys(query).some((rawKey) => rawKey.includes('%'));
+  return queryKeysUnsafe(query);
 }
 
 // tgDestinationSummary shows url, a whole tg: link exactly as
@@ -344,7 +382,7 @@ function mailtoKeysUnsafe(query) {
 // in full - the caller must refuse to open it rather than show any cut
 // or partial version.
 function tgDestinationSummary(url) {
-  if (url.length > MAX_SUMMARY_LENGTH || tgKeysUnsafe(url)) {
+  if (byteLength(url) > MAX_SUMMARY_LENGTH || tgKeysUnsafe(url)) {
     return { label: 'Opens', value: '', tooLong: true };
   }
 
@@ -360,8 +398,8 @@ function tgDestinationSummary(url) {
 // mailtoKeysUnsafe), since there is then no safe way to show it in
 // full.
 function mailtoDestinationSummary(url) {
-  const query = queryOf(url.slice(url.indexOf(':') + 1));
-  if (url.length > MAX_SUMMARY_LENGTH || mailtoKeysUnsafe(query)) {
+  const query = mailtoQueryOf(url.slice(url.indexOf(':') + 1));
+  if (byteLength(url) > MAX_SUMMARY_LENGTH || mailtoKeysUnsafe(query)) {
     return { label: 'Opens', value: '', tooLong: true };
   }
 

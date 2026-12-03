@@ -704,6 +704,58 @@ test('linkDestinationSummary refuses a mailto: link whose own key is percent-enc
   assert.deepEqual(summary, { label: 'Opens', value: '', tooLong: true });
 });
 
+// A mailto: link whose own query key repeats carries the same risk a
+// repeated tg: key does: whichever a real mail client resolves may
+// not be the one shown first. The helper's own tgOrMailtoQueryUnsafe
+// already refused this; the window did not, so it offered "Open
+// anyway" for a link the helper then refused outright.
+
+test('linkDestinationSummary refuses a mailto: link whose key is simply repeated', () => {
+  const summary = Links.linkDestinationSummary('mailto:?cc=a@example.com&cc=b@example.com');
+  assert.deepEqual(summary, { label: 'Opens', value: '', tooLong: true });
+});
+
+test('linkDestinationSummary refuses a mailto: link whose key repeats under a different letter case', () => {
+  const summary = Links.linkDestinationSummary('mailto:?Bcc=a@example.com&bcc=b@example.com');
+  assert.deepEqual(summary, { label: 'Opens', value: '', tooLong: true });
+});
+
+test('cannotOpenSafely is true for a mailto: link whose own query key is repeated', () => {
+  assert.strictEqual(Links.cannotOpenSafely('mailto:?cc=a@example.com&cc=b@example.com'), true);
+});
+
+// A mailto: link has no fragment, so a "#" inside its query is just a
+// literal character: cutting the query there first, as tg:'s own
+// queryOf does, once hid a repeated key planted after it from this
+// check entirely, even though the helper's own check (everything
+// after the first "?") still caught it.
+
+test('linkDestinationSummary refuses a mailto: link whose repeated key is planted after a literal "#"', () => {
+  const summary = Links.linkDestinationSummary('mailto:boss@corp.com?cc=a@example.com#&cc=b@example.com');
+  assert.deepEqual(summary, { label: 'Opens', value: '', tooLong: true });
+});
+
+// MAX_SUMMARY_LENGTH is measured in UTF-8 bytes, matching the
+// helper's own len(url) in Go, not UTF-16 code units: a link just
+// under the cap once read as short enough here while the helper, with
+// its own byte count, refused it as too long.
+
+test('linkDestinationSummary refuses a tg: link whose multi-byte characters push it over the byte cap, though under it in code units', () => {
+  // Each "é" is one UTF-16 code unit but two UTF-8 bytes: 200 of them,
+  // plus the 19-character prefix, total 219 code units (under 300)
+  // but 419 bytes (over it).
+  const url = 'tg://resolve?text=' + 'é'.repeat(200);
+  const summary = Links.linkDestinationSummary(url);
+  assert.deepEqual(summary, { label: 'Opens', value: '', tooLong: true });
+});
+
+test('linkDestinationSummary shows a tg: link whole when it is short enough in bytes, even with multi-byte characters', () => {
+  const url = 'tg://resolve?text=' + 'é'.repeat(50);
+  const summary = Links.linkDestinationSummary(url);
+  assert.strictEqual(summary.tooLong, false);
+  assert.ok(summary.value.includes('\\u{e9}'), 'the accented character was not escaped: ' + summary.value);
+});
+
 test('cannotOpenSafely is true for a tg: link whose own query key is percent-encoded or repeated', () => {
   assert.strictEqual(Links.cannotOpenSafely('tg://resolve?domain=good_bot&%64omain=evil_bot'), true);
   assert.strictEqual(Links.cannotOpenSafely('tg://resolve?domain=good_bot&domain=evil_bot'), true);

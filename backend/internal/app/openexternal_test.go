@@ -201,6 +201,60 @@ func TestOpenLink_RefusesAMailtoLinkWithAPercentEncodedQueryKey(t *testing.T) {
 	}
 }
 
+// TestOpenLink_RefusesAMailtoLinkWithARepeatedQueryKey confirms the
+// same refusal as a repeated tg: key applies to mailto:, matching
+// Links.js mailtoKeysUnsafe: the window used to check this only for
+// tg:, so a repeated mailto: key reached here and refused silently
+// after the window had already offered "Open anyway".
+func TestOpenLink_RefusesAMailtoLinkWithARepeatedQueryKey(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, false)
+
+	err := f.commands.OpenLink(t.Context(), "mailto:?cc=a@example.com&cc=b@example.com")
+	if !errors.Is(err, app.ErrInvalidInput) {
+		t.Fatalf("err = %v, want app.ErrInvalidInput", err)
+	}
+	if got := f.opener.lastURI(); got != "" {
+		t.Errorf("Open was called with %q despite the repeated query key", got)
+	}
+}
+
+// TestOpenLink_RefusesAMailtoLinkWithARepeatedQueryKeyUnderADifferentCase
+// confirms the case-folded match applies to mailto: too ("Bcc" and
+// "bcc" name the same real header).
+func TestOpenLink_RefusesAMailtoLinkWithARepeatedQueryKeyUnderADifferentCase(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, false)
+
+	err := f.commands.OpenLink(t.Context(), "mailto:?Bcc=a@example.com&bcc=b@example.com")
+	if !errors.Is(err, app.ErrInvalidInput) {
+		t.Fatalf("err = %v, want app.ErrInvalidInput", err)
+	}
+	if got := f.opener.lastURI(); got != "" {
+		t.Errorf("Open was called with %q despite the repeated query key", got)
+	}
+}
+
+// TestOpenLink_RefusesAMailtoLinkWithARepeatedQueryKeyPlantedAfterAHash
+// confirms a mailto: link's query runs to the end of the url, with a
+// literal "#" as part of it rather than a fragment boundary: a key
+// repeated only after a "#" must still be caught.
+func TestOpenLink_RefusesAMailtoLinkWithARepeatedQueryKeyPlantedAfterAHash(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, false)
+
+	err := f.commands.OpenLink(t.Context(), "mailto:boss@corp.com?cc=a@example.com#&cc=b@example.com")
+	if !errors.Is(err, app.ErrInvalidInput) {
+		t.Fatalf("err = %v, want app.ErrInvalidInput", err)
+	}
+	if got := f.opener.lastURI(); got != "" {
+		t.Errorf("Open was called with %q despite the repeated query key", got)
+	}
+}
+
 // TestOpenLink_RefusesATgOrMailtoLinkOverTheLengthCap confirms a tg:
 // or mailto: link longer than the dialog can ever show in full never
 // reaches the opener, matching Links.cannotOpenSafely.
