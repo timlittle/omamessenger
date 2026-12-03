@@ -41,6 +41,19 @@ var riskyContentTypes = map[string]bool{
 	"application/java-archive": true, "application/x-desktop": true,
 	"application/javascript": true, "text/javascript": true,
 	"application/x-mswinurl": true,
+	playlistContentType:      true,
+}
+
+// fixedKindContentPrefix maps the fixed cache extension a photo or
+// video is always named with (see fixedMediaName) to the sniffed
+// content type prefix that confirms the bytes are really that kind of
+// media, not whatever else they turned out to be: the original is
+// always cached under that name regardless of its real content, so a
+// mismatch here is the only way to catch a planted file that neither
+// riskyExtensions nor riskyContentTypes names on its own.
+var fixedKindContentPrefix = map[string]string{
+	".jpg": "image/",
+	".mp4": "video/",
 }
 
 // MediaRisk reports whether the file at path is active or executable
@@ -60,7 +73,9 @@ func MediaRisk(path string) bool {
 		return true
 	}
 
-	return isRiskyContent(filepath.Ext(path), contentType)
+	ext := filepath.Ext(path)
+
+	return isRiskyContent(ext, contentType) || mismatchesFixedKind(ext, contentType)
 }
 
 // isRiskyContent reports whether ext (without its leading dot, any
@@ -71,4 +86,18 @@ func MediaRisk(path string) bool {
 // together, since either one alone can miss a case the other catches.
 func isRiskyContent(ext, contentType string) bool {
 	return riskyExtensions[strings.ToLower(strings.TrimPrefix(ext, "."))] || riskyContentTypes[contentType]
+}
+
+// mismatchesFixedKind reports whether ext is one of the fixed cache
+// extensions fixedMediaName always uses for a photo or video, and
+// contentType is not the family of media that name promises - the
+// case the fixed naming itself (deliberately blind to the real bytes,
+// see fixedMediaName) can never catch on its own.
+func mismatchesFixedKind(ext, contentType string) bool {
+	prefix, ok := fixedKindContentPrefix[strings.ToLower(ext)]
+	if !ok {
+		return false
+	}
+
+	return !strings.HasPrefix(contentType, prefix)
 }

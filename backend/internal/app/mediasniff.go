@@ -24,6 +24,11 @@ const svgzContentType = "image/svg+xml+gzip"
 // http.DetectContentType has no sniff rule for.
 const mhtmlContentType = "application/x-mimearchive"
 
+// playlistContentType names a media playlist (M3U, PLS, ASX or XSPF):
+// a player opens one by streaming from whatever server it points at,
+// so it is risky regardless of what cache name it is kept under.
+const playlistContentType = "application/x-media-playlist"
+
 // extensionByContentType is the fixed allow-list a downloaded file
 // whose kind has no fixed extension of its own (see fixedMediaName) is
 // named from: keyed by the base MIME type sniffContentType reports,
@@ -120,6 +125,8 @@ func activeContentType(data []byte) (string, bool) {
 		return svgzContentType, true
 	case looksLikeMHTML(data):
 		return mhtmlContentType, true
+	case looksLikePlaylist(data):
+		return playlistContentType, true
 	default:
 		return "", false
 	}
@@ -158,4 +165,17 @@ func looksLikeMHTML(data []byte) bool {
 	lower := strings.ToLower(string(data))
 
 	return strings.Contains(lower, "mime-version:") && strings.Contains(lower, "multipart/related")
+}
+
+// looksLikePlaylist reports whether data opens as one of the playlist
+// formats a media player resolves by streaming from whatever URL is
+// inside, rather than playing the bytes themselves: M3U, PLS or ASX,
+// checked at the very start the way a player itself would, since
+// those formats have no other signature http.DetectContentType knows.
+func looksLikePlaylist(data []byte) bool {
+	lower := strings.ToLower(strings.TrimSpace(string(data)))
+
+	return strings.HasPrefix(lower, "#extm3u") ||
+		strings.HasPrefix(lower, "[playlist]") ||
+		strings.HasPrefix(lower, "<asx")
 }
