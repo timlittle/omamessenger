@@ -410,6 +410,32 @@ func (s *Store) EditMessage(ctx context.Context, conversationID, remoteID string
 	return m, true, nil
 }
 
+// ClearMessageMedia clears a stored message's media, found by its
+// conversation and the service's id for it, used to undo media an
+// older release merged into another sender's message under a reused
+// id (see docs/decisions.md). before is the message as it stood
+// first, so the caller can still name its cached files by the id and
+// kind that are about to be cleared. cleared is false for a message
+// not stored, or one with no media to begin with.
+func (s *Store) ClearMessageMedia(ctx context.Context, conversationID, remoteID string) (before domain.Message, cleared bool, _ error) {
+	m, err := s.MessageByRemote(ctx, conversationID, remoteID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return domain.Message{}, false, nil
+	}
+	if err != nil {
+		return m, false, err
+	}
+	if m.Media == nil {
+		return m, false, nil
+	}
+
+	if _, err := s.db.ExecContext(ctx, `UPDATE messages SET media=? WHERE id=?`, "", m.ID); err != nil {
+		return m, false, wrap("clear message media", err)
+	}
+
+	return m, true, nil
+}
+
 // OldestRemoteID returns the service's id for the conversation's oldest
 // message that has one, or "" when none does. A connector fetches older
 // history from there.

@@ -29,6 +29,7 @@ type Sink struct {
 	deleted       map[string]map[string]bool
 	polls         map[string]domain.Poll
 	blocked       map[string]bool
+	clearedMedia  []string
 }
 
 // organizedFlags is a conversation's last reported pinned and archived
@@ -51,6 +52,7 @@ var (
 	_ connector.BlockReporter             = (*Sink)(nil)
 	_ connector.ActorDeleter              = (*Sink)(nil)
 	_ connector.ActorPollUpdater          = (*Sink)(nil)
+	_ connector.MediaSenderRepairer       = (*Sink)(nil)
 )
 
 // record adds one line, without trailing spaces from empty fields.
@@ -364,6 +366,29 @@ func (s *Sink) Blocked(_ context.Context, _, remote string, blocked bool) {
 		s.blocked = map[string]bool{}
 	}
 	s.blocked[remote] = blocked
+}
+
+// ClearMediaUnlessSender records a repair pass's request to clear a
+// message's stored media, and always reports that it cleared it: a
+// test scripts which keys it feeds in, so there is nothing here for it
+// to script back.
+func (s *Sink) ClearMediaUnlessSender(_ context.Context, _, remote, messageRemoteID, senderIdentity string) (bool, error) {
+	s.record("clearmedia %s %s %s", remote, messageRemoteID, senderIdentity)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.clearedMedia = append(s.clearedMedia, remote+"/"+messageRemoteID)
+
+	return true, nil
+}
+
+// ClearedMedia returns the "conversation/message" remote ids
+// ClearMediaUnlessSender was called for, in order.
+func (s *Sink) ClearedMedia() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return slices.Clone(s.clearedMedia)
 }
 
 // BlockedFor returns the last blocked state reported for remote, and

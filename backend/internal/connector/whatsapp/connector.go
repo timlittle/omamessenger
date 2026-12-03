@@ -233,6 +233,7 @@ func (c *Connector) waitForStop(ctx context.Context, dev device, stopped <-chan 
 
 	var wg sync.WaitGroup
 	wg.Go(func() { c.runOrganizeHealthCheck(runCtx, dev) })
+	wg.Go(func() { c.repairMediaSenders(runCtx) })
 
 	var result error
 	select {

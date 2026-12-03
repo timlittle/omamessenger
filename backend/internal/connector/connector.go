@@ -474,6 +474,23 @@ type BlockReporter interface {
 	Blocked(ctx context.Context, accountID, conversationRemoteID string, blocked bool)
 }
 
+// MediaSenderRepairer is a Sink that can also clear a message's
+// stored media once a connector's own repair pass finds that an older
+// release merged a different sender's media into it under a reused id
+// (see docs/decisions.md): a database poisoned before that merge was
+// guarded still shows the wrong sender's photo, sticker, poll or file
+// in the victim's bubble, with nothing a live write touches to notice.
+// Optional, like SenderNamer: a connector that runs this repair
+// type-asserts the Sink it was given for this, and skips the repair
+// when it is not implemented, such as by a test fake.
+type MediaSenderRepairer interface {
+	// ClearMediaUnlessSender clears conversationRemoteID/messageRemoteID's
+	// stored media, within account, unless the message's own stored
+	// sender agrees with senderIdentity ("self" for this account's
+	// own, else a sender id). It reports whether anything changed.
+	ClearMediaUnlessSender(ctx context.Context, accountID, conversationRemoteID, messageRemoteID, senderIdentity string) (bool, error)
+}
+
 // DisappearingTimerReporter is a Sink that can also report a chat's
 // disappearing-message period changing: the ephemeral setting a
 // service reports for the whole chat, separately from any one
