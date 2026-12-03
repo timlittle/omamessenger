@@ -493,9 +493,13 @@ type BlockReporter interface {
 type MediaSenderRepairer interface {
 	// ClearMediaUnlessSender clears conversationRemoteID/messageRemoteID's
 	// stored media, within account, unless the message's own stored
-	// sender matches sender (see SenderMatch's own doc comment). It
-	// reports whether anything changed.
-	ClearMediaUnlessSender(ctx context.Context, accountID, conversationRemoteID, messageRemoteID string, sender SenderMatch) (bool, error)
+	// sender matches sender, or the disagreement cannot yet be told
+	// apart from a genuine, not-yet-mapped address form (see
+	// SenderMatch's own doc comment). It reports whether anything
+	// changed, and whether the message is still too ambiguous to
+	// decide either way, so the repair pass knows to retry it on a
+	// later run rather than treat it as settled.
+	ClearMediaUnlessSender(ctx context.Context, accountID, conversationRemoteID, messageRemoteID string, sender SenderMatch) (cleared, stillAmbiguous bool, err error)
 }
 
 // SenderMatch is a connector's own evidence for who sent a message,
@@ -515,8 +519,24 @@ type SenderMatch struct {
 	// rather than cleared, since the one form on offer might simply be
 	// an unmapped address form of the very sender the stored message
 	// already agrees with, not a different sender at all (see
-	// docs/decisions.md).
+	// docs/decisions.md). The app still overrides this for the one
+	// disagreement Ambiguous cannot account for: the stored message
+	// being this account's own outgoing one, which a sender id can
+	// never legitimately be (see Kind's own doc comment for the other
+	// one it can).
 	Ambiguous bool
+
+	// Kind is the connector's own address kind for the one identity in
+	// Identities a mismatch was found against, read only when Ambiguous
+	// is set: the opaque suffix of a sender id's own address form (for
+	// WhatsApp, its JID server, "lid" or "s.whatsapp.net"). The app
+	// compares it, as plain text, against the same suffix of the
+	// stored message's own sender id: an equal Kind but a different id
+	// is never the same person, no mapping needed to tell (see
+	// docs/decisions.md), so the app clears on that alone even while
+	// Ambiguous stays set for every other kind of disagreement. Empty
+	// when the connector has no such kind to offer.
+	Kind string
 }
 
 // DisappearingTimerReporter is a Sink that can also report a chat's

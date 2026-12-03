@@ -1,7 +1,7 @@
 package whatsapp
 
-// mediasenderrepair.go runs, once per account, ever, a repair pass
-// over every message_keys row this account has ever saved, asking the
+// mediasenderrepair.go runs, once per account, a repair pass over
+// every message_keys row this account has ever saved, asking the
 // app's own store to clear a message's media when its recorded sender
 // disagrees with this key's own: v0.3.0-v0.3.5's addMessage merged a
 // later message's media into an existing row by (conversation, remote
@@ -9,7 +9,12 @@ package whatsapp
 // still show one sender's photo, sticker, poll or file under another
 // sender's message (see docs/decisions.md). It runs as its own
 // goroutine, in batches, so a large table never blocks Run's own
-// startup or holds up a live write with one long transaction.
+// startup or holds up a live write with one long transaction. A row
+// left genuinely ambiguous - no known mapping, and not settled by kind
+// or by the row being this account's own outgoing message - is
+// retried on a later connect rather than the pass marking itself done,
+// since whatsmeow may still learn the missing mapping; see
+// mediaSenderRepairMaxAttempts for the cap on how long it keeps trying.
 
 import (
 	"context"
@@ -23,10 +28,23 @@ import (
 // read and one round of repair calls covers at a time.
 const mediaSenderRepairBatchSize = 200
 
-// repairMediaSenders runs this account's one-time media-sender repair
-// pass, if it has not already finished and the current sink can
-// perform it. Does nothing for a connector under test built without a
-// media store, or a sink fake that does not implement the capability.
+// mediaSenderRepairMaxAttempts caps how many separate connects the
+// repair pass retries rows it still finds ambiguous before giving up
+// on them for good, so a pair this account can never resolve (the
+// mapping whatsmeow would need is simply never going to arrive) does
+// not scan the whole table on every connect forever.
+const mediaSenderRepairMaxAttempts = 30
+
+// mediaSenderRepairMaxAge is the same cap, by elapsed time rather than
+// attempts, for a connector that reconnects far more often than
+// mediaSenderRepairMaxAttempts expects.
+const mediaSenderRepairMaxAge = 30 * 24 * time.Hour
+
+// repairMediaSenders runs this account's media-sender repair pass over
+// every message_keys row, if it has not already finished and the
+// current sink can perform it. Does nothing for a connector under
+// test built without a media store, or a sink fake that does not
+// implement the capability.
 func (c *Connector) repairMediaSenders(ctx context.Context) {
 	media := c.mediaFor()
 	if media == nil {
@@ -47,53 +65,89 @@ func (c *Connector) repairMediaSenders(ctx context.Context) {
 		return
 	}
 
-	cleared, completed := c.runMediaSenderRepairBatches(ctx, dev, media, repairer)
+	cleared, ambiguous, completed := c.runMediaSenderRepairBatches(ctx, dev, media, repairer)
 	if !completed {
-		return
-	}
-
-	if err := media.markMediaSenderRepairDone(ctx, time.Now().Unix()); err != nil {
-		log.Printf("whatsapp: media sender repair finished but its state was not saved, will retry")
 		return
 	}
 	if cleared > 0 {
 		log.Printf("whatsapp: media sender repair cleared %d message(s)", cleared)
 	}
+
+	finishMediaSenderRepairPass(ctx, media, ambiguous)
 }
 
 // runMediaSenderRepairBatches walks every message_keys row in
 // mediaSenderRepairBatchSize batches, asking repairer to clear each
-// one's message unless its sender agrees. completed is false when ctx
-// is cancelled or a batch could not be read, so the caller leaves the
-// pass unmarked and a later run retries from the start.
-func (c *Connector) runMediaSenderRepairBatches(ctx context.Context, dev device, media *mediaStore, repairer connector.MediaSenderRepairer) (cleared int, completed bool) {
+// one's message unless its sender agrees. ambiguous counts every row
+// repairer could not yet decide either way. completed is false when
+// ctx is cancelled or a batch could not be read, so the caller leaves
+// the pass unmarked and a later run retries from the start.
+func (c *Connector) runMediaSenderRepairBatches(ctx context.Context, dev device, media *mediaStore, repairer connector.MediaSenderRepairer) (cleared, ambiguous int, completed bool) {
 	var after int64
 	for {
 		if ctx.Err() != nil {
-			return cleared, false
+			return cleared, ambiguous, false
 		}
 
 		batch, err := media.mediaSenderRepairBatch(ctx, after, mediaSenderRepairBatchSize)
 		if err != nil {
-			return cleared, false
+			return cleared, ambiguous, false
 		}
 		if len(batch) == 0 {
-			return cleared, true
+			return cleared, ambiguous, true
 		}
 
 		for _, cand := range batch {
 			sender := repairSenderMatch(ctx, dev, cand)
-			changed, _ := repairer.ClearMediaUnlessSender(ctx, c.account.ID, cand.conversationRemoteID, cand.messageRemoteID, sender)
+			changed, stillAmbiguous, _ := repairer.ClearMediaUnlessSender(ctx, c.account.ID, cand.conversationRemoteID, cand.messageRemoteID, sender)
 			if changed {
 				cleared++
+			}
+			if stillAmbiguous {
+				ambiguous++
 			}
 			after = cand.rowID
 		}
 
 		if len(batch) < mediaSenderRepairBatchSize {
-			return cleared, true
+			return cleared, ambiguous, true
 		}
 	}
+}
+
+// finishMediaSenderRepairPass marks this run's outcome once a full
+// walk of message_keys has completed: done for good once nothing is
+// left ambiguous, or once mediaSenderRepairMaxAttempts or
+// mediaSenderRepairMaxAge is reached with ambiguous rows still
+// unresolved, logging how many were given up on; otherwise it records
+// one more attempt and leaves the pass to retry on a later connect.
+func finishMediaSenderRepairPass(ctx context.Context, media *mediaStore, ambiguous int) {
+	now := time.Now().Unix()
+
+	if ambiguous == 0 {
+		if err := media.markMediaSenderRepairDone(ctx, now); err != nil {
+			log.Printf("whatsapp: media sender repair finished but its state was not saved, will retry")
+		}
+		return
+	}
+
+	attempts, firstAttemptAt, err := media.recordMediaSenderRepairAttempt(ctx, now)
+	if err != nil {
+		log.Printf("whatsapp: media sender repair could not save its retry state, will retry")
+		return
+	}
+
+	age := time.Duration(now-firstAttemptAt) * time.Second
+	if attempts < mediaSenderRepairMaxAttempts && age < mediaSenderRepairMaxAge {
+		log.Printf("whatsapp: media sender repair left %d message(s) ambiguous, will retry", ambiguous)
+		return
+	}
+
+	if err := media.markMediaSenderRepairDone(ctx, now); err != nil {
+		log.Printf("whatsapp: media sender repair gave up but its state was not saved, will retry")
+		return
+	}
+	log.Printf("whatsapp: media sender repair gave up with %d message(s) still ambiguous", ambiguous)
 }
 
 // repairSenderMatch resolves every form the repair pass should accept
@@ -103,15 +157,31 @@ func (c *Connector) runMediaSenderRepairBatches(ctx context.Context, dev device,
 // (see actorIdentities). Ambiguous is true when cand names a real
 // sender but no such mapping was found: the one form on record might
 // simply be the unmapped counterpart of whatever the app itself stored
-// for the same genuine person, so a non-match must never be trusted to
-// clear anything (see connector.MediaSenderRepairer's own doc comment
-// and docs/decisions.md).
+// for the same genuine person, so a non-match must never be trusted on
+// its own to clear anything (see connector.MediaSenderRepairer's own
+// doc comment and docs/decisions.md). Kind, cand's own JID server,
+// goes with it so the app can still settle a plain mismatch within the
+// same address kind without any mapping at all.
 func repairSenderMatch(ctx context.Context, dev device, cand repairCandidate) connector.SenderMatch {
 	if cand.senderIdentity == "self" {
 		return connector.SenderMatch{Identities: []string{"self"}}
 	}
 
 	ids := actorIdentities(ctx, dev, cand.senderIdentity)
+	if len(ids) > 1 {
+		return connector.SenderMatch{Identities: ids}
+	}
 
-	return connector.SenderMatch{Identities: ids, Ambiguous: len(ids) == 1}
+	return connector.SenderMatch{Identities: ids, Ambiguous: true, Kind: senderKind(cand.senderIdentity)}
+}
+
+// senderKind is senderID's own JID server ("lid" or "s.whatsapp.net"),
+// or "" when senderID does not parse as a JID at all, such as "self".
+func senderKind(senderID string) string {
+	jid, err := jidFromRemoteID(senderID)
+	if err != nil {
+		return ""
+	}
+
+	return jid.Server
 }

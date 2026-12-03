@@ -1,12 +1,14 @@
 package whatsapp
 
-// mediasenderrepair_test.go covers the one-time pass over message_keys
-// that asks the sink to clear media an older release merged into
-// another sender's message under a reused id (see docs/decisions.md).
+// mediasenderrepair_test.go covers the pass over message_keys that
+// asks the sink to clear media an older release merged into another
+// sender's message under a reused id (see docs/decisions.md), and its
+// retry of a row the sink could not yet decide on.
 
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"go.mau.fi/whatsmeow/types"
 )
@@ -125,5 +127,127 @@ func TestRepairMediaSenders_DoesNothingWithoutAMediaStore(t *testing.T) {
 
 	if got := len(sink.ClearedMedia()); got != 0 {
 		t.Errorf("ClearedMedia = %d calls, want 0", got)
+	}
+}
+
+// TestRepairSenderMatch_SetsKindForAnAmbiguousID confirms an unmapped
+// sender id is offered with its own JID server as Kind, so the app can
+// still settle a plain mismatch within the same address kind without
+// any mapping at all (see connector.SenderMatch's own doc comment).
+func TestRepairSenderMatch_SetsKindForAnAmbiguousID(t *testing.T) {
+	t.Parallel()
+
+	dev := newFakeDevice()
+	lid := types.NewJID("999999", types.HiddenUserServer)
+
+	got := repairSenderMatch(t.Context(), dev, repairCandidate{senderIdentity: remoteID(lid)})
+
+	if !got.Ambiguous || got.Kind != "lid" {
+		t.Errorf("repairSenderMatch = %+v, want ambiguous with Kind \"lid\"", got)
+	}
+}
+
+// TestRepairMediaSenders_RetriesAnAmbiguousRowRatherThanFinishing
+// confirms a pass left with a row the sink could not yet decide on
+// does not mark itself done: a mapping found later might still settle
+// it, so a restart must not skip looking again.
+func TestRepairMediaSenders_RetriesAnAmbiguousRowRatherThanFinishing(t *testing.T) {
+	t.Parallel()
+
+	lid := types.NewJID("666666", types.HiddenUserServer)
+
+	_, sink, c, media := connectedMediaFixture(t)
+	seedMessageKey(t, media, "chat", "r1", messageKey{senderID: remoteID(lid)})
+
+	c.repairMediaSenders(t.Context())
+
+	if done, err := media.mediaSenderRepairDone(t.Context()); err != nil || done {
+		t.Fatalf("mediaSenderRepairDone = %t, %v; want false while a row stays ambiguous", done, err)
+	}
+	if got := len(sink.ClearedMedia()); got != 0 {
+		t.Errorf("ClearedMedia = %d calls, want 0", got)
+	}
+}
+
+// TestRepairMediaSenders_FinishesOnceTheSinkResolvesTheMapping
+// confirms a row the sink could not decide on a first pass is cleared,
+// and the pass marks itself done, once a later connect's own mapping
+// (simulated here through Sink.ResolveAmbiguity) settles it.
+func TestRepairMediaSenders_FinishesOnceTheSinkResolvesTheMapping(t *testing.T) {
+	t.Parallel()
+
+	lid := types.NewJID("777777", types.HiddenUserServer)
+
+	_, sink, c, media := connectedMediaFixture(t)
+	seedMessageKey(t, media, "chat", "r1", messageKey{senderID: remoteID(lid)})
+
+	c.repairMediaSenders(t.Context())
+	if done, _ := media.mediaSenderRepairDone(t.Context()); done {
+		t.Fatalf("mediaSenderRepairDone = true after the first pass, want false")
+	}
+
+	sink.ResolveAmbiguity("r1")
+	c.repairMediaSenders(t.Context())
+
+	if done, err := media.mediaSenderRepairDone(t.Context()); err != nil || !done {
+		t.Fatalf("mediaSenderRepairDone = %t, %v; want true once nothing is ambiguous", done, err)
+	}
+	if want := []string{"chat/r1"}; !slices.Equal(sink.ClearedMedia(), want) {
+		t.Errorf("ClearedMedia = %q, want %q", sink.ClearedMedia(), want)
+	}
+}
+
+// TestRepairMediaSenders_GivesUpAfterTheAttemptCap confirms a row that
+// stays ambiguous forever - the mapping it would need is simply never
+// coming - does not scan message_keys on every connect forever: once
+// mediaSenderRepairMaxAttempts is reached, the pass marks itself done
+// anyway, leaving that one row's media as is.
+func TestRepairMediaSenders_GivesUpAfterTheAttemptCap(t *testing.T) {
+	t.Parallel()
+
+	lid := types.NewJID("888888", types.HiddenUserServer)
+
+	_, sink, c, media := connectedMediaFixture(t)
+	seedMessageKey(t, media, "chat", "r1", messageKey{senderID: remoteID(lid)})
+
+	for range mediaSenderRepairMaxAttempts - 1 {
+		c.repairMediaSenders(t.Context())
+		if done, _ := media.mediaSenderRepairDone(t.Context()); done {
+			t.Fatalf("mediaSenderRepairDone = true before the attempt cap was reached")
+		}
+	}
+
+	c.repairMediaSenders(t.Context())
+
+	if done, err := media.mediaSenderRepairDone(t.Context()); err != nil || !done {
+		t.Fatalf("mediaSenderRepairDone = %t, %v; want true once the attempt cap is reached", done, err)
+	}
+	if got := len(sink.ClearedMedia()); got != 0 {
+		t.Errorf("ClearedMedia = %d calls, want 0: the row was given up on, not resolved", got)
+	}
+}
+
+// TestRepairMediaSenders_GivesUpAfterTheAgeCap confirms the same give-up
+// behaviour when enough time, rather than enough attempts, has passed
+// since the first one: a connector that reconnects far less often
+// than mediaSenderRepairMaxAttempts expects must still stop retrying
+// eventually.
+func TestRepairMediaSenders_GivesUpAfterTheAgeCap(t *testing.T) {
+	t.Parallel()
+
+	lid := types.NewJID("999991", types.HiddenUserServer)
+
+	_, _, c, media := connectedMediaFixture(t)
+	seedMessageKey(t, media, "chat", "r1", messageKey{senderID: remoteID(lid)})
+
+	longAgo := time.Now().Add(-mediaSenderRepairMaxAge - time.Hour).Unix()
+	if _, _, err := media.recordMediaSenderRepairAttempt(t.Context(), longAgo); err != nil {
+		t.Fatal(err)
+	}
+
+	c.repairMediaSenders(t.Context())
+
+	if done, err := media.mediaSenderRepairDone(t.Context()); err != nil || !done {
+		t.Fatalf("mediaSenderRepairDone = %t, %v; want true once the first attempt is old enough", done, err)
 	}
 }

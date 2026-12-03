@@ -1,14 +1,18 @@
 package whatsapp
 
 // mediasenderrepairstore.go remembers, once and for good, that this
-// account's one-time pass over message_keys clearing media an older
-// release let a reused id's sender swap in has finished (see
+// account's pass over message_keys clearing media an older release
+// let a reused id's sender swap in has finished (see
 // mediasenderrepair.go), so a restart never repeats a scan that can
-// only ever find what has already been repaired.
+// only ever find what has already been repaired; and, while rows
+// remain genuinely ambiguous, how many connects the pass has already
+// retried them over, so it eventually gives up rather than scanning
+// forever.
 
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 )
 
@@ -19,11 +23,25 @@ const mediaSenderRepairSchema = `CREATE TABLE IF NOT EXISTS media_sender_repair 
 	completed_at INTEGER NOT NULL
 )`
 
-// ensureMediaSenderRepairTable creates the media_sender_repair table
-// in db, if it does not already exist.
+// mediaSenderRepairProgressSchema creates the single-row table
+// mediaSenderRepairAttempts and recordMediaSenderRepairAttempt use to
+// track retries of a pass left with ambiguous rows, if it does not
+// already exist.
+const mediaSenderRepairProgressSchema = `CREATE TABLE IF NOT EXISTS media_sender_repair_progress (
+	id               INTEGER PRIMARY KEY CHECK (id = 1),
+	attempts         INTEGER NOT NULL,
+	first_attempt_at INTEGER NOT NULL
+)`
+
+// ensureMediaSenderRepairTable creates the media_sender_repair and
+// media_sender_repair_progress tables in db, if they do not already
+// exist.
 func ensureMediaSenderRepairTable(ctx context.Context, db *sql.DB) error {
 	if _, err := db.ExecContext(ctx, mediaSenderRepairSchema); err != nil {
 		return fmt.Errorf("whatsapp: prepare media sender repair store: %w", err)
+	}
+	if _, err := db.ExecContext(ctx, mediaSenderRepairProgressSchema); err != nil {
+		return fmt.Errorf("whatsapp: prepare media sender repair progress store: %w", err)
 	}
 
 	return nil
@@ -48,6 +66,46 @@ func (m *mediaStore) markMediaSenderRepairDone(ctx context.Context, completedAt 
 	}
 
 	return nil
+}
+
+// mediaSenderRepairAttempts returns how many connects this account's
+// repair pass has already retried its remaining ambiguous rows over,
+// and when the first of those retries happened. found is false before
+// the first row left ambiguous.
+func (m *mediaStore) mediaSenderRepairAttempts(ctx context.Context) (attempts int, firstAttemptAt int64, found bool, err error) {
+	row := m.db.QueryRowContext(ctx, `SELECT attempts, first_attempt_at FROM media_sender_repair_progress WHERE id = 1`)
+	err = row.Scan(&attempts, &firstAttemptAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, 0, false, nil
+	}
+	if err != nil {
+		return 0, 0, false, fmt.Errorf("whatsapp: load media sender repair progress: %w", err)
+	}
+
+	return attempts, firstAttemptAt, true, nil
+}
+
+// recordMediaSenderRepairAttempt records one more connect's attempt
+// at resolving this account's remaining ambiguous rows, starting the
+// count at the first one with firstAttemptAt set to now, and returns
+// the totals so the caller can decide whether to give up.
+func (m *mediaStore) recordMediaSenderRepairAttempt(ctx context.Context, now int64) (attempts int, firstAttemptAt int64, err error) {
+	attempts, firstAttemptAt, found, err := m.mediaSenderRepairAttempts(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	if !found {
+		firstAttemptAt = now
+	}
+	attempts++
+
+	const q = `INSERT INTO media_sender_repair_progress (id, attempts, first_attempt_at) VALUES (1, ?, ?)
+		ON CONFLICT (id) DO UPDATE SET attempts = excluded.attempts, first_attempt_at = excluded.first_attempt_at`
+	if _, err := m.db.ExecContext(ctx, q, attempts, firstAttemptAt); err != nil {
+		return 0, 0, fmt.Errorf("whatsapp: save media sender repair progress: %w", err)
+	}
+
+	return attempts, firstAttemptAt, nil
 }
 
 // repairCandidate is one message_keys row mediaSenderRepairBatch

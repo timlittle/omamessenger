@@ -30,6 +30,7 @@ type Sink struct {
 	polls         map[string]domain.Poll
 	blocked       map[string]bool
 	clearedMedia  []string
+	resolved      map[string]bool
 }
 
 // organizedFlags is a conversation's last reported pinned and archived
@@ -370,19 +371,40 @@ func (s *Sink) Blocked(_ context.Context, _, remote string, blocked bool) {
 
 // ClearMediaUnlessSender records a repair pass's request to clear a
 // message's stored media, and reports that it cleared it unless
-// sender.Ambiguous is set: a test scripts which keys and sender it
-// feeds in, so there is nothing else here for it to script back.
-func (s *Sink) ClearMediaUnlessSender(_ context.Context, _, remote, messageRemoteID string, sender connector.SenderMatch) (bool, error) {
+// sender.Ambiguous is set and messageRemoteID has not been told to
+// ResolveAmbiguity: a test scripts which keys and sender it feeds in,
+// plus which ambiguous ones a later pass should find resolved (as a
+// real connector would once it learns a mapping), so there is nothing
+// else here for it to decide on its own.
+func (s *Sink) ClearMediaUnlessSender(_ context.Context, _, remote, messageRemoteID string, sender connector.SenderMatch) (cleared, stillAmbiguous bool, err error) {
 	s.record("clearmedia %s %s %s %t", remote, messageRemoteID, strings.Join(sender.Identities, ","), sender.Ambiguous)
-	if sender.Ambiguous {
-		return false, nil
+
+	s.mu.Lock()
+	resolved := s.resolved[messageRemoteID]
+	s.mu.Unlock()
+
+	if sender.Ambiguous && !resolved {
+		return false, true, nil
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.clearedMedia = append(s.clearedMedia, remote+"/"+messageRemoteID)
 
-	return true, nil
+	return true, false, nil
+}
+
+// ResolveAmbiguity makes a later ClearMediaUnlessSender call for
+// messageRemoteID report resolved rather than still ambiguous, as if
+// the connector had since learned the sender mapping it was missing.
+func (s *Sink) ResolveAmbiguity(messageRemoteID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.resolved == nil {
+		s.resolved = map[string]bool{}
+	}
+	s.resolved[messageRemoteID] = true
 }
 
 // ClearedMedia returns the "conversation/message" remote ids
