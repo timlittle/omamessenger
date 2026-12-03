@@ -750,7 +750,7 @@ Item {
       if (!isCurrent()) return;
       if (error) { root.lastError = Rpc.errorText(error); return; }
       root.lastError = "";
-      root._searchResults = result?.conversations ?? [];
+      root._searchResults = result ?? [];
       root._syncModel();
     });
   }
@@ -775,7 +775,7 @@ Item {
       root._loadInFlight = false;
       if (error) { root.lastError = Rpc.errorText(error); return; }
       root.lastError = "";
-      root._all = ConversationCap.capConversations(result?.conversations ?? [], root._rowCap);
+      root._all = ConversationCap.capConversations(result ?? [], root._rowCap);
       if (root.query.length > 0) root._search();
       else root._syncModel();
       root._replayQueuedEvents();

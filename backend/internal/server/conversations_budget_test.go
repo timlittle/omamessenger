@@ -91,29 +91,26 @@ func TestConversationsList_WireBytesStayUnderBudget(t *testing.T) {
 	}
 
 	// The envelope around the conversations array - id, jsonrpc
-	// version, field names, truncated - is tiny and fixed; a few
-	// hundred bytes of headroom is generous for it, so this still
-	// proves the array itself stayed under budget.
+	// version, field names - is tiny and fixed; a few hundred bytes of
+	// headroom is generous for it, so this still proves the array
+	// itself stayed under budget.
 	const envelope = 512
 	if len(line) > domain.MaxConversationsPageBytes+envelope {
 		t.Fatalf("reply line is %d bytes, want <= budget (%d) plus a small envelope", len(line), domain.MaxConversationsPageBytes)
 	}
 
 	var reply struct {
-		Result struct {
-			Conversations []domain.Conversation `json:"conversations"`
-			Truncated     bool                  `json:"truncated"`
-		} `json:"result"`
+		Result []domain.Conversation `json:"result"`
 	}
 	if err := json.Unmarshal(line, &reply); err != nil {
 		t.Fatalf("unmarshal reply: %v", err)
 	}
-	if !reply.Result.Truncated {
-		t.Fatalf("truncated = false, want true for a flood of %d hostile conversations", count)
+	if len(reply.Result) >= count {
+		t.Fatalf("got all %d conversations back, want the flood actually trimmed", len(reply.Result))
 	}
 
 	kept := map[string]bool{}
-	for _, c := range reply.Result.Conversations {
+	for _, c := range reply.Result {
 		kept[c.ID] = true
 	}
 	for i := range count {

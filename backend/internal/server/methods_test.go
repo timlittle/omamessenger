@@ -49,10 +49,8 @@ func TestMethods_RoundTrip(t *testing.T) {
 		t.Errorf("conversations.open = %+v, %v", opened, err)
 	}
 
-	list, err := call[struct {
-		Conversations []domain.Conversation `json:"conversations"`
-	}](t, s, "conversations.list", map[string]string{"query": "ben"})
-	if err != nil || len(list.Conversations) != 1 {
+	list, err := call[[]domain.Conversation](t, s, "conversations.list", map[string]string{"query": "ben"})
+	if err != nil || len(list) != 1 {
 		t.Errorf("conversations.list = %v, %v", list, err)
 	}
 

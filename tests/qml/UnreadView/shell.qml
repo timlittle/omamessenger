@@ -30,7 +30,7 @@ ShellRoot {
 
     function request(method: string, params: var, callback: var): void {
       if (method === "conversations.list") {
-        callback(null, { conversations: [
+        callback(null, [
           {
             id: "c1", title: "Read Chat", kind: "direct", service: "whatsapp", accountId: "a1",
             unread: 0, muted: false, pinned: false, archived: false, hidden: false, lastActivity: Date.now(),
@@ -41,7 +41,7 @@ ShellRoot {
             unread: 2, muted: false, pinned: false, archived: false, hidden: false, lastActivity: Date.now() - 1000,
             preview: "", previewSender: "", previewOutgoing: false
           }
-        ] });
+        ]);
         return;
       }
       callback(null, {});

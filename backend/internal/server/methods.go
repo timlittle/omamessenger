@@ -125,22 +125,16 @@ type conversationsParams struct {
 	Query string `json:"query"`
 }
 
-// conversationsResult is a page of conversations, newest or best match
-// first. Truncated is set when more conversations existed than the
-// page's own byte and row budget allowed through (see
-// app.Commands.Conversations); an older UI that does not read this
-// field keeps working unchanged, since it only ever sees the page it
-// would have seen anyway.
-type conversationsResult struct {
-	Conversations []domain.Conversation `json:"conversations"`
-	Truncated     bool                  `json:"truncated,omitempty"`
-}
-
 // conversationsList lists conversations, newest or best match first.
+// The result stays a bare array (see protocol.md: never break an
+// existing method's result shape): a page cut down by the row cap or
+// byte budget (see app.Commands.Conversations) is simply the array the
+// caller gets, with nothing to tell it apart from a page that was
+// never cut, the same as before this budget existed.
 func conversationsList(c *app.Commands) func(context.Context, conversationsParams) (any, error) {
 	return func(ctx context.Context, p conversationsParams) (any, error) {
-		list, truncated, err := c.Conversations(ctx, p.Query)
-		return conversationsResult{Conversations: list, Truncated: truncated}, err
+		list, _, err := c.Conversations(ctx, p.Query)
+		return list, err
 	}
 }
 

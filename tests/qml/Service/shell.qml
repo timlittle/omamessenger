@@ -168,9 +168,8 @@ ShellRoot {
     service.request("conversations.list", {}, function(error, result) {
       if (error) return Check.fail("conversations.list failed: " + JSON.stringify(error));
 
-      const conversations = result ? result.conversations : null;
-      if (Array.isArray(conversations) && conversations.length === 13) {
-        root.conversations = conversations;
+      if (Array.isArray(result) && result.length === 13) {
+        root.conversations = result;
         root.checkReadReceiptsToggle();
         root.sendToMum();
         return;
@@ -178,7 +177,7 @@ ShellRoot {
 
       root.listAttempts++;
       if (root.listAttempts >= 50)
-        return Check.fail("got " + (conversations ? conversations.length : 0) + " conversations after retrying, want 13");
+        return Check.fail("got " + (result ? result.length : 0) + " conversations after retrying, want 13");
 
       retryTimer.start();
     });

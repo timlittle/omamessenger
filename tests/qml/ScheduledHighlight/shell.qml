@@ -88,7 +88,7 @@ ShellRoot {
         return;
       }
       if (method === "conversations.list") {
-        callback(null, { conversations: [] });
+        callback(null, []);
         return;
       }
 

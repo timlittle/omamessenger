@@ -43,10 +43,10 @@ ShellRoot {
 
     // request answers every call with an empty list, since this
     // fixture's whole point is having no accounts and no conversations.
-    // conversations.list answers with {conversations}, the same shape
-    // the real helper uses (see docs/api.md).
+    // conversations.list answers with the array directly, the same
+    // shape the real helper uses (see docs/api.md).
     function request(method: string, params: var, callback: var): void {
-      if (method === "conversations.list") { callback(null, { conversations: [] }); return; }
+      if (method === "conversations.list") { callback(null, []); return; }
       callback(null, {});
     }
   }

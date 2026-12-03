@@ -108,10 +108,10 @@ ShellRoot {
     signal event(string name, var data)
 
     function request(method: string, params: var, callback: var): void {
-      if (method === "conversations.list") callback(null, { conversations: [
+      if (method === "conversations.list") callback(null, [
         { id: "c1", title: "Alex Chen", lastActivity: Date.now(), unread: 0 },
         { id: "c2", title: "Old School Friend", lastActivity: Date.now() - 400 * 24 * 3600 * 1000, unread: 0 }
-      ] });
+      ]);
     }
   }
 
@@ -135,12 +135,12 @@ ShellRoot {
     signal event(string name, var data)
 
     function request(method: string, params: var, callback: var): void {
-      if (method === "conversations.list") callback(null, { conversations: [
+      if (method === "conversations.list") callback(null, [
         { id: "pinned", title: "Pinned", lastActivity: Date.now(), unread: 0, pinned: true },
         { id: "newest", title: "Newest", lastActivity: Date.now() - 1000, unread: 0, pinned: false },
         { id: "middle", title: "Middle", lastActivity: Date.now() - 2000, unread: 0, pinned: false },
         { id: "oldest", title: "Oldest", lastActivity: Date.now() - 3000, unread: 0, pinned: false }
-      ] });
+      ]);
     }
   }
 
@@ -165,13 +165,13 @@ ShellRoot {
     // first, then newest activity first; the stub mirrors that order so
     // the test exercises the controller's filtering, not its sorting.
     function request(method: string, params: var, callback: var): void {
-      if (method === "conversations.list") callback(null, { conversations: [
+      if (method === "conversations.list") callback(null, [
         { id: "c4", title: "Pinned", lastActivity: Date.now() - 1000, unread: 0, pinned: true, archived: false, hidden: false },
         { id: "c1", title: "Plain", lastActivity: Date.now(), unread: 0, pinned: false, archived: false, hidden: false },
         { id: "c3", title: "Filed Away", lastActivity: Date.now() - 500, unread: 0, pinned: false, archived: true, hidden: false },
         { id: "c2", title: "Old", lastActivity: Date.now() - 400 * 24 * 3600 * 1000, unread: 0, pinned: false, archived: false, hidden: false },
         { id: "c5", title: "Hidden Away", lastActivity: Date.now(), unread: 0, pinned: false, archived: false, hidden: true }
-      ] });
+      ]);
     }
   }
 
@@ -204,7 +204,7 @@ ShellRoot {
     // carry it, breaking the "was it visible before this change" check.
     function request(method: string, params: var, callback: var): void {
       if (method === "conversations.list") {
-        callback(null, { conversations: foldService.conversations.map((c) => Object.assign({}, c)) });
+        callback(null, foldService.conversations.map((c) => Object.assign({}, c)));
         return;
       }
       if (method === "conversations.setHidden") {
@@ -256,7 +256,7 @@ ShellRoot {
     signal event(string name, var data)
 
     function request(method: string, params: var, callback: var): void {
-      if (method === "conversations.list") callback(null, { conversations: unreadService.conversations.map((c) => Object.assign({}, c)) });
+      if (method === "conversations.list") callback(null, unreadService.conversations.map((c) => Object.assign({}, c)));
     }
   }
 
@@ -288,7 +288,7 @@ ShellRoot {
 
     function request(method: string, params: var, callback: var): void {
       if (method === "conversations.list") {
-        callback(null, { conversations: archiveService.conversations.map((c) => Object.assign({}, c)) });
+        callback(null, archiveService.conversations.map((c) => Object.assign({}, c)));
         return;
       }
       if (method === "conversations.markRead") {
@@ -327,7 +327,7 @@ ShellRoot {
 
     function request(method: string, params: var, callback: var): void {
       if (method === "conversations.list") {
-        callback(null, { conversations: snoozeService.conversations.map((c) => Object.assign({}, c)) });
+        callback(null, snoozeService.conversations.map((c) => Object.assign({}, c)));
         return;
       }
       if (method === "conversations.setReminder") {
@@ -361,7 +361,7 @@ ShellRoot {
 
     function request(method: string, params: var, callback: var): void {
       if (method === "conversations.list") {
-        callback(null, { conversations: blockService.conversations.map((c) => Object.assign({}, c)) });
+        callback(null, blockService.conversations.map((c) => Object.assign({}, c)));
         return;
       }
       if (method === "contacts.block" || method === "contacts.unblock") {
@@ -403,7 +403,7 @@ ShellRoot {
 
     function request(method: string, params: var, callback: var): void {
       if (method === "conversations.list") {
-        callback(null, { conversations: waSpamService.conversations.map((c) => Object.assign({}, c)) });
+        callback(null, waSpamService.conversations.map((c) => Object.assign({}, c)));
         return;
       }
       if (method === "conversations.reportSpam") {
@@ -443,7 +443,7 @@ ShellRoot {
 
     function request(method: string, params: var, callback: var): void {
       if (method === "conversations.list") {
-        callback(null, { conversations: pinService.conversations.map((c) => Object.assign({}, c)) });
+        callback(null, pinService.conversations.map((c) => Object.assign({}, c)));
         return;
       }
       if (method === "conversations.movePin") {
@@ -497,7 +497,7 @@ ShellRoot {
 
     function request(method: string, params: var, callback: var): void {
       if (method === "conversations.list") {
-        callback(null, { conversations: soundService.conversations.map((c) => Object.assign({}, c)) });
+        callback(null, soundService.conversations.map((c) => Object.assign({}, c)));
         return;
       }
       if (method === "files.pick") {
@@ -548,7 +548,7 @@ ShellRoot {
     raceService.event("conversation.updated",
       { id: "r1", title: "Later Update", lastActivity: Date.now(), unread: 0, pinned: false, archived: true, hidden: false });
 
-    loadReply(null, { conversations: [{ id: "r1", title: "Later Update", lastActivity: Date.now(), unread: 0, pinned: false, archived: false, hidden: false }] });
+    loadReply(null, [{ id: "r1", title: "Later Update", lastActivity: Date.now(), unread: 0, pinned: false, archived: false, hidden: false }]);
 
     const row = raceList.findConversation("r1");
     if (!row || !row.archived)
@@ -570,10 +570,10 @@ ShellRoot {
 
     raceService2.event("account.removed", { accountId: "acc-removed" });
 
-    loadReply(null, { conversations: [
+    loadReply(null, [
       { id: "r1", title: "Kept", lastActivity: Date.now(), unread: 0, pinned: false, archived: false, hidden: false, accountId: "acc-kept" },
       { id: "r2", title: "Stale", lastActivity: Date.now(), unread: 0, pinned: false, archived: false, hidden: false, accountId: "acc-removed" }
-    ] });
+    ]);
 
     if (raceList2.findConversation("r2"))
       return Check.fail("a removed account's chat from a stale reply was still listed: " + JSON.stringify(raceList2.all));
@@ -617,8 +617,8 @@ ShellRoot {
     controller.setQuery("t");
     controller.setQuery("ticket");
 
-    service.pending["ticket"](null, { conversations: [{ id: "c1", title: "Alex Chen", lastActivity: Date.now() }] });
-    service.pending["t"](null, { conversations: [{ id: "c1", title: "Alex Chen", lastActivity: Date.now() }, { id: "c2", title: "Mum", lastActivity: Date.now() }] });
+    service.pending["ticket"](null, [{ id: "c1", title: "Alex Chen", lastActivity: Date.now() }]);
+    service.pending["t"](null, [{ id: "c1", title: "Alex Chen", lastActivity: Date.now() }, { id: "c2", title: "Mum", lastActivity: Date.now() }]);
 
     if (controller.model.count !== 1) {
       Check.fail("a late reply for an earlier search replaced the results: " + controller.model.count + " rows");

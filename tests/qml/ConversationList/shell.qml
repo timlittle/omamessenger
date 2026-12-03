@@ -84,7 +84,7 @@ ShellRoot {
     signal event(string name, var data)
 
     function request(method: string, params: var, callback: var): void {
-      if (method === "conversations.list") callback(null, { conversations: [
+      if (method === "conversations.list") callback(null, [
         {
           id: "p1", title: "Already Pinned", kind: "direct", service: "whatsapp", accountId: "a1",
           unread: 0, muted: false, pinned: true, archived: false, hidden: false, lastActivity: root.now - 5000,
@@ -95,7 +95,7 @@ ShellRoot {
           unread: 0, muted: false, pinned: false, archived: false, hidden: false, lastActivity: root.now,
           preview: "", previewSender: "", previewOutgoing: false
         }
-      ] });
+      ]);
     }
   }
 
