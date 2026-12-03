@@ -176,6 +176,25 @@ test('needsConfirmation still asks when a bare label\'s "scheme" is followed by 
   assert.strictEqual(Links.needsConfirmation('example.com:8080abc', 'https://example.com'), true);
 });
 
+// targetParts' own digits-then-boundary shape (a host:port) once won
+// over a scheme this app recognises, so "mailto:25/x@evil.com" read
+// "mailto" as a host and "25" as its port, matching
+// "https://mailto:25/x@evil.com" with no question asked - and the same
+// the other way for a label that stated the scheme and a url that
+// wrote it as a bare "https://" host:port, and for "tg:" too.
+
+test('needsConfirmation is true for a mailto: url that also parses as a bare host:port label', () => {
+  assert.strictEqual(Links.needsConfirmation('mailto:25/x@evil.com', 'https://mailto:25/x@evil.com'), true);
+});
+
+test('needsConfirmation is true for a mailto: label that also parses as a bare host:port url', () => {
+  assert.strictEqual(Links.needsConfirmation('mailto:25/x', 'https://mailto:25/x'), true);
+});
+
+test('needsConfirmation is true for a tg: label that also parses as a bare host:port url', () => {
+  assert.strictEqual(Links.needsConfirmation('http://tg:8080/resolve', 'tg:8080/resolve'), true);
+});
+
 test('needsConfirmation is true for a non-ASCII host even when the visible text is the url itself', () => {
   // hostForDisplay already escapes the lookalike glyphs for display,
   // but a plain autolink whose own text equals its href would

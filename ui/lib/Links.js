@@ -60,16 +60,22 @@ function trimTrailingSlashes(text) {
 // question. A scheme with no "//" authority (mailto:, or tg: written
 // without one) has no host to extract, so its whole remainder becomes
 // the path instead. A "name:" prefix is not treated as a scheme at
-// all when what follows is only digits then the end, "/", "?" or "#":
-// that shape is a bare host:port ("example.com:8080/page",
-// "localhost:3000"), not a real scheme, and reading it as one stopped
-// such a label from ever matching its own "https://" url. normalizeTarget
+// all when what follows is only digits then the end, "/", "?" or "#",
+// AND name is not one of Format.LINK_SCHEMES: that shape is a bare
+// host:port ("example.com:8080/page", "localhost:3000"), not a real
+// scheme, and reading it as one stopped such a label from ever
+// matching its own "https://" url. A scheme this app recognises, such
+// as "mailto:25" or "tg:8080", is always a scheme even when digits
+// follow it the same way a port would: otherwise "mailto:25/x@evil.com"
+// and "https://mailto:25/x@evil.com" folded to the same host:port and
+// matched each other's label with no question asked. normalizeTarget
 // and previewTarget share this so a host or path comparison never
 // drifts from how the two whole targets are compared.
 function targetParts(text) {
   const trimmed = (text || '').trim();
   const match = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(trimmed);
-  const isPort = match !== null && /^\d+($|[/?#])/.test(trimmed.slice(match[0].length));
+  const isKnownScheme = match !== null && Format.LINK_SCHEMES.includes(match[1].toLowerCase() + ':');
+  const isPort = match !== null && !isKnownScheme && /^\d+($|[/?#])/.test(trimmed.slice(match[0].length));
   const rawScheme = (match && !isPort) ? match[1].toLowerCase() : '';
   const afterScheme = (match && !isPort) ? trimmed.slice(match[0].length) : trimmed;
   const web = rawScheme === '' || rawScheme === 'http' || rawScheme === 'https';
