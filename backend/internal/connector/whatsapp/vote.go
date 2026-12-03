@@ -23,7 +23,7 @@ import (
 	"github.com/timlittle/omamessenger/backend/internal/domain"
 )
 
-var _ connector.Voter = (*Connector)(nil)
+var _ connector.SenderVoter = (*Connector)(nil)
 
 // voteTimeout bounds how long Vote waits for WhatsApp to accept the
 // vote, matching Send's and React's own timeouts.
@@ -39,11 +39,20 @@ var errUnknownVoteTarget = errors.New("whatsapp: vote: unknown poll")
 // with.
 var errUnknownPollOption = errors.New("whatsapp: vote: unknown option")
 
-// Vote casts the signed-in user's choice in a poll and reports the
-// poll's resulting tally through the sink at once, the way React
-// echoes its own response rather than waiting for a matching live
-// update.
+// Vote casts the signed-in user's choice in a poll, the same as VoteAs
+// with no sender to check against, for a caller that has none to give,
+// such as the Voter interface's own tests.
 func (c *Connector) Vote(ctx context.Context, conv domain.Conversation, messageRemoteID string, optionIDs []string) error {
+	return c.VoteAs(ctx, conv, messageRemoteID, "", optionIDs)
+}
+
+// VoteAs is Vote, except messageSenderID is the app's own record of
+// who created the poll ("self" for one of this account's own, "" when
+// unresolved), checked against this connector's own cached key: a
+// group member reusing another message's id can have poisoned it (see
+// docs/decisions.md), and acting on the wrong message's key would
+// target whichever poll that id now collides with instead.
+func (c *Connector) VoteAs(ctx context.Context, conv domain.Conversation, messageRemoteID, messageSenderID string, optionIDs []string) error {
 	dev, sink, err := c.session()
 	if err != nil {
 		return err
@@ -54,7 +63,7 @@ func (c *Connector) Vote(ctx context.Context, conv domain.Conversation, messageR
 		return errNotConnected
 	}
 
-	pollInfo, err := votePollInfo(ctx, media, conv.RemoteID, messageRemoteID)
+	pollInfo, err := votePollInfo(ctx, media, conv.RemoteID, messageRemoteID, messageSenderID)
 	if err != nil {
 		return fmt.Errorf("whatsapp: vote: %w", err)
 	}
@@ -84,8 +93,9 @@ func (c *Connector) Vote(ctx context.Context, conv domain.Conversation, messageR
 // votePollInfo rebuilds the message info BuildPollVote needs to
 // identify the poll: the chat, the poll's own sender and message id,
 // read back from the key saved when the poll creation message first
-// arrived (see keys.go).
-func votePollInfo(ctx context.Context, media *mediaStore, conversationRemoteID, messageRemoteID string) (*types.MessageInfo, error) {
+// arrived (see keys.go), preferring messageSenderID over that cached
+// key when it disagrees (see trustedSender).
+func votePollInfo(ctx context.Context, media *mediaStore, conversationRemoteID, messageRemoteID, messageSenderID string) (*types.MessageInfo, error) {
 	chat, err := jidFromRemoteID(conversationRemoteID)
 	if err != nil {
 		return nil, err
@@ -98,6 +108,7 @@ func votePollInfo(ctx context.Context, media *mediaStore, conversationRemoteID, 
 	if !found {
 		return nil, errUnknownVoteTarget
 	}
+	key = trustedSender(key, messageSenderID)
 
 	sender := chat
 	if !key.fromMe {

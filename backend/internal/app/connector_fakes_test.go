@@ -123,11 +123,11 @@ type fakeReactor struct {
 	err     error
 }
 
-func (r *fakeReactor) React(_ context.Context, _ domain.Conversation, messageRemoteID, emoji string) error {
+func (r *fakeReactor) React(_ context.Context, _ domain.Conversation, messageRemoteID, messageSenderID, emoji string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	r.reacted = append(r.reacted, messageRemoteID+" "+emoji)
+	r.reacted = append(r.reacted, messageRemoteID+" "+messageSenderID+" "+emoji)
 
 	return r.err
 }
@@ -140,11 +140,11 @@ type fakeVoter struct {
 	err   error
 }
 
-func (v *fakeVoter) Vote(_ context.Context, _ domain.Conversation, messageRemoteID string, optionIDs []string) error {
+func (v *fakeVoter) Vote(_ context.Context, _ domain.Conversation, messageRemoteID, messageSenderID string, optionIDs []string) error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 
-	v.voted = append(v.voted, fmt.Sprintf("%s %v", messageRemoteID, optionIDs))
+	v.voted = append(v.voted, fmt.Sprintf("%s %s %v", messageRemoteID, messageSenderID, optionIDs))
 
 	return v.err
 }

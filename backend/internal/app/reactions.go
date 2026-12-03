@@ -33,11 +33,23 @@ func (c *Commands) React(ctx context.Context, messageID, emoji string) (domain.M
 		return domain.Message{}, err
 	}
 
-	if err := c.reactor.React(ctx, conv, m.RemoteID, emoji); err != nil {
+	if err := c.reactor.React(ctx, conv, m.RemoteID, senderIdentity(m), emoji); err != nil {
 		return domain.Message{}, reactError(err)
 	}
 
 	return c.store.Message(ctx, messageID)
+}
+
+// senderIdentity is the identity actorMatchesSender would need to match
+// m, for a connector to check its own cached sender against: "self" for
+// one of this account's own messages, otherwise its stored sender id
+// (possibly "" when never resolved).
+func senderIdentity(m domain.Message) string {
+	if m.Outgoing {
+		return "self"
+	}
+
+	return m.SenderID
 }
 
 // reactError turns a connector failure the user can fix into

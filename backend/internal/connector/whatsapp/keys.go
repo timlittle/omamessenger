@@ -287,6 +287,32 @@ func targetKey(chat types.JID, key messageKey, messageRemoteID string) *waCommon
 	return built
 }
 
+// targetKeyAs is targetKey, but preferring messageSenderID over key's
+// own cached sender (see trustedSender).
+func targetKeyAs(chat types.JID, key messageKey, messageRemoteID, messageSenderID string) *waCommon.MessageKey {
+	return targetKey(chat, trustedSender(key, messageSenderID), messageRemoteID)
+}
+
+// trustedSender returns key as is, or, when messageSenderID is
+// non-empty - the app's own record of who sent or created the message
+// ("self" for one of this account's own) - a key built from that
+// instead: it is trusted over key's own cached sender when the two
+// disagree, since a reused message id can have poisoned the cache (see
+// docs/decisions.md). An empty messageSenderID leaves key's own cached
+// sender in charge, for a caller with none to give.
+func trustedSender(key messageKey, messageSenderID string) messageKey {
+	if messageSenderID == "" {
+		return key
+	}
+
+	trusted := messageKey{fromMe: messageSenderID == "self", timestamp: key.timestamp}
+	if !trusted.fromMe {
+		trusted.senderID = messageSenderID
+	}
+
+	return trusted
+}
+
 // boolp takes the address of a bool, for the generated protobuf structs
 // that hold every optional field as a pointer.
 func boolp(b bool) *bool { return &b }

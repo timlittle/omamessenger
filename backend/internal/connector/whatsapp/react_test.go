@@ -110,6 +110,78 @@ func TestReact_ClearingSendsAnEmptyReactionAndLowersTheTally(t *testing.T) {
 	}
 }
 
+// TestReactAs_PrefersTheAppsSenderOverAPoisonedKey confirms a reaction
+// targets the group member the app itself stored as M2's sender, not a
+// stale cached one left behind by a reused message id (see
+// docs/decisions.md): the attack React's own stale-key checks did not
+// cover before this.
+func TestReactAs_PrefersTheAppsSenderOverAPoisonedKey(t *testing.T) {
+	t.Parallel()
+
+	dev, _, c, media := connectedMediaFixture(t)
+
+	mallory := types.NewJID("15557654321", types.DefaultUserServer)
+	alice := types.NewJID("15551112222", types.DefaultUserServer)
+	if err := media.putMessageKey(t.Context(), groupChat.RemoteID, "M2", messageKey{senderID: remoteID(mallory), fromMe: false, timestamp: 1000}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := c.ReactAs(t.Context(), groupChat, "M2", remoteID(alice), "❤️"); err != nil {
+		t.Fatal(err)
+	}
+
+	r := dev.sent[0].msg.GetReactionMessage()
+	if r.GetKey().GetParticipant() != remoteID(alice) {
+		t.Errorf("participant = %q, want the app's own sender %q, not the cached one", r.GetKey().GetParticipant(), remoteID(alice))
+	}
+}
+
+// TestReactAs_PrefersTheAppsSenderOfSelfOverAPoisonedKey confirms the
+// same preference for the app recording the message as one of this
+// account's own, overriding a cached key that disagrees.
+func TestReactAs_PrefersTheAppsSenderOfSelfOverAPoisonedKey(t *testing.T) {
+	t.Parallel()
+
+	dev, _, c, media := connectedMediaFixture(t)
+
+	mallory := types.NewJID("15557654321", types.DefaultUserServer)
+	if err := media.putMessageKey(t.Context(), groupChat.RemoteID, "M2", messageKey{senderID: remoteID(mallory), fromMe: false, timestamp: 1000}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := c.ReactAs(t.Context(), groupChat, "M2", "self", "❤️"); err != nil {
+		t.Fatal(err)
+	}
+
+	r := dev.sent[0].msg.GetReactionMessage()
+	if !r.GetKey().GetFromMe() || r.GetKey().GetParticipant() != "" {
+		t.Errorf("key = %+v, want fromMe with no participant, from the app's own record", r.GetKey())
+	}
+}
+
+// TestReactAs_UsesTheCachedKeyWhenTheAppGivesNoSender confirms a
+// connector asked through the plain Reactor interface, with nothing to
+// check against, keeps working exactly as before.
+func TestReactAs_UsesTheCachedKeyWhenTheAppGivesNoSender(t *testing.T) {
+	t.Parallel()
+
+	dev, _, c, media := connectedMediaFixture(t)
+
+	sender := types.NewJID("15557654321", types.DefaultUserServer)
+	if err := media.putMessageKey(t.Context(), groupChat.RemoteID, "M2", messageKey{senderID: remoteID(sender), fromMe: false, timestamp: 1000}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := c.ReactAs(t.Context(), groupChat, "M2", "", "❤️"); err != nil {
+		t.Fatal(err)
+	}
+
+	r := dev.sent[0].msg.GetReactionMessage()
+	if r.GetKey().GetParticipant() != remoteID(sender) {
+		t.Errorf("participant = %q, want the cached sender when the app gives none", r.GetKey().GetParticipant())
+	}
+}
+
 func TestReact_UnknownTargetFailsSafely(t *testing.T) {
 	t.Parallel()
 

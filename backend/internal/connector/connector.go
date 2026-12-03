@@ -117,12 +117,42 @@ type Reactor interface {
 	React(ctx context.Context, conv domain.Conversation, messageRemoteID, emoji string) error
 }
 
+// SenderReactor is a Reactor whose own cached record of a message's
+// sender a reused message id can poison (see docs/decisions.md), so it
+// needs the app's own record too, to check the two agree before
+// building the key that names the reaction's target. Only WhatsApp
+// needs this today: a new optional capability, rather than a change to
+// Reactor itself, keeps every other connector compiling unchanged.
+type SenderReactor interface {
+	Reactor
+
+	// ReactAs is React, except messageSenderID is the app's own record
+	// of who sent the message ("self" for one of this account's own,
+	// "" when unresolved).
+	ReactAs(ctx context.Context, conv domain.Conversation, messageRemoteID, messageSenderID, emoji string) error
+}
+
 // Voter is a Connector that can cast the signed-in user's vote in a
 // poll.
 type Voter interface {
 	// Vote sets the user's chosen options in the poll the service knows
 	// as messageRemoteID, replacing any previous vote.
 	Vote(ctx context.Context, conv domain.Conversation, messageRemoteID string, optionIDs []string) error
+}
+
+// SenderVoter is a Voter whose own cached record of a poll's creator a
+// reused message id can poison (see docs/decisions.md), so it needs the
+// app's own record too, to check the two agree before building the key
+// that names the poll the vote targets. Only WhatsApp needs this today;
+// see SenderReactor for why it is a capability rather than a change to
+// Voter itself.
+type SenderVoter interface {
+	Voter
+
+	// VoteAs is Vote, except messageSenderID is the app's own record of
+	// who created the poll ("self" for one of this account's own, ""
+	// when unresolved).
+	VoteAs(ctx context.Context, conv domain.Conversation, messageRemoteID, messageSenderID string, optionIDs []string) error
 }
 
 // ErrPinLimit reports a pin an Organizer's service refuses because the

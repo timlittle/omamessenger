@@ -186,6 +186,34 @@ func (c *withVoter) Vote(_ context.Context, _ domain.Conversation, messageRemote
 	return nil
 }
 
+// withSenderReactor is a connector that needs the app's own record of a
+// message's sender to react to it, recording what it was asked for so
+// Manager.React's test can confirm it reached ReactAs, not React.
+type withSenderReactor struct {
+	withReactor
+	reactedAs []string
+}
+
+func (c *withSenderReactor) ReactAs(_ context.Context, _ domain.Conversation, messageRemoteID, messageSenderID, emoji string) error {
+	c.reactedAs = append(c.reactedAs, messageRemoteID+" "+messageSenderID+" "+emoji)
+
+	return nil
+}
+
+// withSenderVoter is withSenderReactor's own counterpart for voting,
+// recording what it was asked for so Manager.Vote's test can confirm it
+// reached VoteAs, not Vote.
+type withSenderVoter struct {
+	withVoter
+	votedAs []string
+}
+
+func (c *withSenderVoter) VoteAs(_ context.Context, _ domain.Conversation, messageRemoteID, messageSenderID string, optionIDs []string) error {
+	c.votedAs = append(c.votedAs, fmt.Sprintf("%s %s %v", messageRemoteID, messageSenderID, optionIDs))
+
+	return nil
+}
+
 // withDeleter is a connector that deletes messages, recording what it
 // was asked to delete.
 type withDeleter struct {

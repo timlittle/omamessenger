@@ -371,10 +371,17 @@ func (m *Manager) ArchiveUnpins(accountID string) bool {
 // React asks the conversation's connector to set or clear the user's
 // reaction to a message, failing with ErrNoReactions when it does not
 // support them.
-func (m *Manager) React(ctx context.Context, conv domain.Conversation, messageRemoteID, emoji string) error {
+// messageSenderID is the app's own record of who sent the message,
+// passed on to a connector that asked for it through SenderReactor or
+// SenderVoter, to check against its own cached key.
+func (m *Manager) React(ctx context.Context, conv domain.Conversation, messageRemoteID, messageSenderID, emoji string) error {
 	c, err := m.connectorFor(conv.AccountID)
 	if err != nil {
 		return err
+	}
+
+	if sr, ok := c.(SenderReactor); ok {
+		return sr.ReactAs(ctx, conv, messageRemoteID, messageSenderID, emoji)
 	}
 
 	reactor, ok := c.(Reactor)
@@ -387,10 +394,16 @@ func (m *Manager) React(ctx context.Context, conv domain.Conversation, messageRe
 
 // Vote asks the conversation's connector to cast the user's vote in a
 // poll, failing with ErrNoVoter when it does not support polls.
-func (m *Manager) Vote(ctx context.Context, conv domain.Conversation, messageRemoteID string, optionIDs []string) error {
+// messageSenderID is the app's own record of who created the poll, see
+// React's own doc comment.
+func (m *Manager) Vote(ctx context.Context, conv domain.Conversation, messageRemoteID, messageSenderID string, optionIDs []string) error {
 	c, err := m.connectorFor(conv.AccountID)
 	if err != nil {
 		return err
+	}
+
+	if sv, ok := c.(SenderVoter); ok {
+		return sv.VoteAs(ctx, conv, messageRemoteID, messageSenderID, optionIDs)
 	}
 
 	voter, ok := c.(Voter)

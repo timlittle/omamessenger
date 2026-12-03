@@ -57,8 +57,8 @@ func TestVote_TellsTheServiceAndReturnsTheUpdatedMessage(t *testing.T) {
 		t.Fatalf("Vote = %+v, %v", got, err)
 	}
 
-	if !slices.Equal(f.voter.voted, []string{"40 [a]"}) {
-		t.Errorf("voter saw %v, want [40 [a]]", f.voter.voted)
+	if !slices.Equal(f.voter.voted, []string{"40  [a]"}) {
+		t.Errorf("voter saw %v, want [40  [a]]", f.voter.voted)
 	}
 }
 

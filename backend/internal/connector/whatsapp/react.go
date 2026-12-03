@@ -15,14 +15,14 @@ import (
 	"slices"
 	"time"
 
+	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waE2E"
-	"go.mau.fi/whatsmeow/types"
 
 	"github.com/timlittle/omamessenger/backend/internal/connector"
 	"github.com/timlittle/omamessenger/backend/internal/domain"
 )
 
-var _ connector.Reactor = (*Connector)(nil)
+var _ connector.SenderReactor = (*Connector)(nil)
 
 // reactTimeout bounds how long React waits for WhatsApp to accept the
 // reaction, matching Send's own send timeout.
@@ -55,9 +55,20 @@ const maxReactorsPerMessage = domain.MaxGroupMembers
 // credit it to.
 var errUnknownReactionTarget = errors.New("whatsapp: react: unknown message")
 
-// React sets or clears this account's own reaction to a message and
-// reports the message's resulting tally through the sink.
+// React sets or clears this account's own reaction to a message, the
+// same as ReactAs with no sender to check against, for a caller that
+// has none to give, such as the Reactor interface's own tests.
 func (c *Connector) React(ctx context.Context, conv domain.Conversation, messageRemoteID, emoji string) error {
+	return c.ReactAs(ctx, conv, messageRemoteID, "", emoji)
+}
+
+// ReactAs is React, except messageSenderID is the app's own record of
+// who sent the message ("self" for one of this account's own, "" when
+// unresolved), checked against this connector's own cached key: a
+// group member reusing another message's id can have poisoned it (see
+// docs/decisions.md), and acting on the wrong message's key would
+// react to whichever message that id now collides with instead.
+func (c *Connector) ReactAs(ctx context.Context, conv domain.Conversation, messageRemoteID, messageSenderID, emoji string) error {
 	dev, sink, err := c.session()
 	if err != nil {
 		return err
@@ -84,7 +95,7 @@ func (c *Connector) React(ctx context.Context, conv domain.Conversation, message
 	reactCtx, cancel := context.WithTimeout(ctx, reactTimeout)
 	defer cancel()
 
-	msg := reactionMessage(chat, key, messageRemoteID, emoji)
+	msg := reactionMessage(targetKeyAs(chat, key, messageRemoteID, messageSenderID), emoji)
 	if _, err := dev.sendMessage(reactCtx, chat, msg, dev.generateMessageID()); err != nil {
 		return fmt.Errorf("whatsapp: react: %w", err)
 	}
@@ -163,10 +174,10 @@ func (c *Connector) forgetReactionTarget(key string) {
 }
 
 // reactionMessage builds the WhatsApp message that sets, or with ""
-// clears, this account's own reaction to the message key identifies.
-func reactionMessage(chat types.JID, key messageKey, messageRemoteID, emoji string) *waE2E.Message {
+// clears, this account's own reaction to the message target identifies.
+func reactionMessage(target *waCommon.MessageKey, emoji string) *waE2E.Message {
 	return &waE2E.Message{ReactionMessage: &waE2E.ReactionMessage{
-		Key:               targetKey(chat, key, messageRemoteID),
+		Key:               target,
 		Text:              strp(emoji),
 		SenderTimestampMS: int64p(time.Now().UnixMilli()),
 	}}

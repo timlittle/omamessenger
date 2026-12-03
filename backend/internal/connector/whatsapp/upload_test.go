@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/types"
 
 	"github.com/timlittle/omamessenger/backend/internal/domain"
 )
@@ -181,6 +182,37 @@ func TestSend_QuotesAReplyWhenSendingAnAttachment(t *testing.T) {
 	ctxInfo := dev.sent[0].msg.GetDocumentMessage().GetContextInfo()
 	if ctxInfo.GetStanzaID() != "quoted-1" {
 		t.Errorf("context = %+v, want it to quote quoted-1", ctxInfo)
+	}
+}
+
+// TestSend_QuotesAnAttachmentReplyWithTheAppsSenderOverAPoisonedKey
+// confirms the same preference reply_test.go checks for a plain text
+// reply also holds for an attachment's own ContextInfo, since both
+// build it through quoteContext (see reply.go).
+func TestSend_QuotesAnAttachmentReplyWithTheAppsSenderOverAPoisonedKey(t *testing.T) {
+	t.Parallel()
+
+	dev, _, c, media := connectedMediaFixture(t)
+
+	mallory := types.NewJID("15557654321", types.DefaultUserServer)
+	alice := types.NewJID("15551112222", types.DefaultUserServer)
+	if err := media.putMessageKey(t.Context(), groupChat.RemoteID, "quoted-9", messageKey{senderID: remoteID(mallory), fromMe: false, timestamp: 1000}); err != nil {
+		t.Fatal(err)
+	}
+
+	path := writeAttachment(t, "report.pdf", []byte("fake"))
+	m := domain.Message{
+		ID: "local-9", Text: "see attached", ReplyTo: &domain.Reply{RemoteID: "quoted-9", SenderID: remoteID(alice)},
+		Media: &domain.Media{Kind: domain.MediaFile, Path: path, FileName: "report.pdf"},
+	}
+
+	if err := c.Send(t.Context(), groupChat, m); err != nil {
+		t.Fatal(err)
+	}
+
+	ctxInfo := dev.sent[0].msg.GetDocumentMessage().GetContextInfo()
+	if ctxInfo.GetParticipant() != remoteID(alice) {
+		t.Errorf("participant = %q, want the app's own sender %q, not the cached one", ctxInfo.GetParticipant(), remoteID(alice))
 	}
 }
 

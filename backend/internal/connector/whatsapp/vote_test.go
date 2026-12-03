@@ -78,6 +78,61 @@ func TestVote_SendsTheEncryptedMessageAndReportsTheTally(t *testing.T) {
 	}
 }
 
+// TestVoteAs_PrefersTheAppsSenderOverAPoisonedKey confirms a vote
+// targets the poll creation message the app itself stored M1's sender
+// for, not a stale cached one left behind by a reused message id (see
+// docs/decisions.md).
+func TestVoteAs_PrefersTheAppsSenderOverAPoisonedKey(t *testing.T) {
+	t.Parallel()
+
+	dev, _, c, media := connectedMediaFixture(t)
+	dev.buildVoteResp = &waE2E.Message{PollUpdateMessage: &waE2E.PollUpdateMessage{}}
+
+	mallory := types.NewJID("15557654321", types.DefaultUserServer)
+	alice := types.NewJID("15551112222", types.DefaultUserServer)
+	if err := media.putMessageKey(t.Context(), groupChat.RemoteID, "M1", messageKey{senderID: remoteID(mallory), fromMe: false, timestamp: 1000}); err != nil {
+		t.Fatal(err)
+	}
+	if err := media.putPoll(t.Context(), groupChat.RemoteID, "M1", lunchPoll()); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := c.VoteAs(t.Context(), groupChat, "M1", remoteID(alice), []string{pollOptionID("Pizza")}); err != nil {
+		t.Fatal(err)
+	}
+
+	call := dev.buildVoteCalls[0]
+	if call.pollInfo.Sender != alice {
+		t.Errorf("pollInfo.Sender = %v, want the app's own sender %v, not the cached one", call.pollInfo.Sender, alice)
+	}
+}
+
+// TestVoteAs_UsesTheCachedKeyWhenTheAppGivesNoSender confirms a
+// connector asked through the plain Voter interface, with nothing to
+// check against, keeps working exactly as before.
+func TestVoteAs_UsesTheCachedKeyWhenTheAppGivesNoSender(t *testing.T) {
+	t.Parallel()
+
+	dev, _, c, media := connectedMediaFixture(t)
+	dev.buildVoteResp = &waE2E.Message{PollUpdateMessage: &waE2E.PollUpdateMessage{}}
+
+	if err := media.putMessageKey(t.Context(), directChat.RemoteID, "M1", messageKey{senderID: remoteID(directPeer), fromMe: false, timestamp: 1000}); err != nil {
+		t.Fatal(err)
+	}
+	if err := media.putPoll(t.Context(), directChat.RemoteID, "M1", lunchPoll()); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := c.Vote(t.Context(), directChat, "M1", []string{pollOptionID("Pizza")}); err != nil {
+		t.Fatal(err)
+	}
+
+	call := dev.buildVoteCalls[0]
+	if call.pollInfo.Sender != directPeer {
+		t.Errorf("pollInfo.Sender = %v, want the cached sender when the app gives none", call.pollInfo.Sender)
+	}
+}
+
 func TestVote_UnknownTargetFailsSafely(t *testing.T) {
 	t.Parallel()
 

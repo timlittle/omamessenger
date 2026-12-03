@@ -71,14 +71,19 @@ type ArchiveUnpinner interface {
 }
 
 // Reactor sets or clears the signed-in user's own reaction to a message,
-// through its service.
+// through its service. messageSenderID is the message's stored sender
+// ("self" for one of this account's own, "" when unresolved), for a
+// connector to check against its own cached key before it acts (see
+// docs/decisions.md).
 type Reactor interface {
-	React(ctx context.Context, conv domain.Conversation, messageRemoteID, emoji string) error
+	React(ctx context.Context, conv domain.Conversation, messageRemoteID, messageSenderID, emoji string) error
 }
 
 // Voter casts the signed-in user's vote in a poll, through its service.
+// messageSenderID is the poll creation message's stored sender, see
+// Reactor's own doc comment.
 type Voter interface {
-	Vote(ctx context.Context, conv domain.Conversation, messageRemoteID string, optionIDs []string) error
+	Vote(ctx context.Context, conv domain.Conversation, messageRemoteID, messageSenderID string, optionIDs []string) error
 }
 
 // Deleter deletes messages from a conversation, through its service.

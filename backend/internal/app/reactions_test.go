@@ -23,8 +23,34 @@ func TestReact_TellsTheServiceAndReturnsTheUpdatedMessage(t *testing.T) {
 		t.Fatalf("React = %+v, %v", got, err)
 	}
 
-	if !slices.Equal(f.reactor.reacted, []string{"40 👍"}) {
-		t.Errorf("reactor saw %v, want [40 👍]", f.reactor.reacted)
+	if !slices.Equal(f.reactor.reacted, []string{"40  👍"}) {
+		t.Errorf("reactor saw %v, want [40  👍]", f.reactor.reacted)
+	}
+}
+
+// TestReact_PassesTheStoredSenderIdentity confirms React tells the
+// connector who it stored as the message's sender, "self" for one of
+// this account's own, so a connector such as WhatsApp's can check that
+// against its own cached key before it acts (see docs/decisions.md).
+func TestReact_PassesTheStoredSenderIdentity(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, false)
+	ctx := t.Context()
+	chat := f.conversation(t, "chat", "Chat", domain.KindDirect)
+	m, _, err := f.store.AddMessage(ctx, domain.Message{
+		ConversationID: chat.ID, RemoteID: "41", SenderID: "alice", Text: "hi", Created: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := f.commands.React(ctx, m.ID, "👍"); err != nil {
+		t.Fatal(err)
+	}
+
+	if !slices.Equal(f.reactor.reacted, []string{"41 alice 👍"}) {
+		t.Errorf("reactor saw %v, want [41 alice 👍]", f.reactor.reacted)
 	}
 }
 

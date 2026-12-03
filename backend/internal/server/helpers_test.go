@@ -436,10 +436,14 @@ func (acceptAll) SetArchived(context.Context, domain.Conversation, bool) error {
 func (acceptAll) ArchiveUnpins(string) bool { return false }
 
 // React accepts any reaction change.
-func (acceptAll) React(context.Context, domain.Conversation, string, string) error { return nil }
+func (acceptAll) React(context.Context, domain.Conversation, string, string, string) error {
+	return nil
+}
 
 // Vote accepts any poll vote.
-func (acceptAll) Vote(context.Context, domain.Conversation, string, []string) error { return nil }
+func (acceptAll) Vote(context.Context, domain.Conversation, string, string, []string) error {
+	return nil
+}
 
 // DeleteMessages accepts any delete.
 func (acceptAll) DeleteMessages(context.Context, domain.Conversation, []string, bool) error {

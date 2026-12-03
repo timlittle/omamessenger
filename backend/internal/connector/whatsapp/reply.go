@@ -61,7 +61,10 @@ func plainOrMentionedMessage(text string, mentionedJIDs []string, expireAfter ui
 // none): the stanza id always, and, when message_keys has a record of
 // who sent it, the participant to credit it to in a group and its
 // text, so the recipient's client can render the quote even before it
-// has the original cached.
+// has the original cached. The participant comes from reply.SenderID,
+// the app's own record of who sent the quoted message, in preference
+// to this connector's own cached key: a group member reusing another
+// message's id can have poisoned the cache (see docs/decisions.md).
 func quoteContext(ctx context.Context, target sendTarget, reply *domain.Reply, expireAfter uint32) *waE2E.ContextInfo {
 	info := &waE2E.ContextInfo{StanzaID: strp(reply.RemoteID)}
 	if expireAfter > 0 {
@@ -76,12 +79,47 @@ func quoteContext(ctx context.Context, target sendTarget, reply *domain.Reply, e
 		return info
 	}
 
-	if !key.fromMe && target.chat.Server == types.GroupServer && key.senderID != "" {
-		info.Participant = strp(key.senderID)
+	includeQuote := true
+	if target.chat.Server == types.GroupServer {
+		var participant string
+		participant, includeQuote = quoteParticipant(key, reply.SenderID)
+		if participant != "" {
+			info.Participant = strp(participant)
+		}
 	}
-	if reply.Text != "" {
+	if includeQuote && reply.Text != "" {
 		info.QuotedMessage = &waE2E.Message{Conversation: strp(reply.Text)}
 	}
 
 	return info
+}
+
+// quoteParticipant decides who a group reply's quote is credited to,
+// preferring replySenderID - what the app itself stored for the quoted
+// message's sender ("self" for one of this account's own, "" when
+// unresolved) - over key's own cached sender when the two disagree,
+// since a reused message id can have poisoned the cache (see
+// docs/decisions.md). includeQuote is false only when neither side
+// gives a JID to credit the quote to, such as the app recording the
+// message as its own while the cache disagrees: showing someone else's
+// words under no name, or the wrong one, is worse than showing only the
+// stanza id, which still threads the reply correctly on its own.
+func quoteParticipant(key messageKey, replySenderID string) (participant string, includeQuote bool) {
+	cached := ""
+	if !key.fromMe {
+		cached = key.senderID
+	}
+	cachedIdentity := cached
+	if key.fromMe {
+		cachedIdentity = "self"
+	}
+
+	switch {
+	case replySenderID == "" || replySenderID == cachedIdentity:
+		return cached, true
+	case replySenderID != "self":
+		return replySenderID, true
+	default:
+		return "", false
+	}
 }

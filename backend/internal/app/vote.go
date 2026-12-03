@@ -40,7 +40,7 @@ func (c *Commands) Vote(ctx context.Context, messageID string, optionIDs []strin
 		return domain.Message{}, err
 	}
 
-	if err := c.voter.Vote(ctx, conv, m.RemoteID, optionIDs); err != nil {
+	if err := c.voter.Vote(ctx, conv, m.RemoteID, senderIdentity(m), optionIDs); err != nil {
 		return domain.Message{}, voteError(err)
 	}
 

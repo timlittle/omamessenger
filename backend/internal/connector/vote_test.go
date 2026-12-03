@@ -23,7 +23,7 @@ func TestVote_AsksConnectorsThatSupportVoting(t *testing.T) {
 		tg := &withVoter{fakeConnector: fakeConnector{id: "tg"}}
 		m, _ := startManager(t, ctx, tg, &fakeConnector{id: "plain"})
 
-		if err := m.Vote(ctx, domain.Conversation{AccountID: "tg"}, "40", []string{"a"}); err != nil {
+		if err := m.Vote(ctx, domain.Conversation{AccountID: "tg"}, "40", "alice", []string{"a"}); err != nil {
 			t.Fatal(err)
 		}
 
@@ -31,15 +31,41 @@ func TestVote_AsksConnectorsThatSupportVoting(t *testing.T) {
 			t.Errorf("voted %v, want [40 [a]]", tg.voted)
 		}
 
-		if err := m.Vote(ctx, domain.Conversation{AccountID: "plain"}, "40", []string{"a"}); !errors.Is(err, connector.ErrNoVoter) {
+		if err := m.Vote(ctx, domain.Conversation{AccountID: "plain"}, "40", "alice", []string{"a"}); !errors.Is(err, connector.ErrNoVoter) {
 			t.Errorf("Vote on a connector without polls = %v, want ErrNoVoter", err)
 		}
 
-		if err := m.Vote(ctx, domain.Conversation{AccountID: "nobody"}, "40", []string{"a"}); !errors.Is(err, connector.ErrNoConnector) {
+		if err := m.Vote(ctx, domain.Conversation{AccountID: "nobody"}, "40", "alice", []string{"a"}); !errors.Is(err, connector.ErrNoConnector) {
 			t.Errorf("Vote for an unknown account = %v", err)
 		}
 
 		cancel()
 		m.Wait()
+	})
+}
+
+// TestVote_PrefersSenderVoter confirms Vote reaches VoteAs, with the
+// app's own sender identity, rather than plain Vote, for a connector
+// that implements the optional capability.
+func TestVote_PrefersSenderVoter(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		wa := &withSenderVoter{withVoter: withVoter{fakeConnector: fakeConnector{id: "wa"}}}
+		m, _ := startManager(t, ctx, wa)
+		defer func() {
+			cancel()
+			m.Wait()
+		}()
+
+		if err := m.Vote(ctx, domain.Conversation{AccountID: "wa"}, "40", "alice", []string{"a"}); err != nil {
+			t.Fatal(err)
+		}
+
+		if !slices.Equal(wa.votedAs, []string{"40 alice [a]"}) {
+			t.Errorf("voted as %v, want [40 alice [a]]", wa.votedAs)
+		}
+		if len(wa.voted) != 0 {
+			t.Errorf("plain Vote was also called: %v", wa.voted)
+		}
 	})
 }
