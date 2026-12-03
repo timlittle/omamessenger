@@ -108,7 +108,7 @@ func TestConversations_CapsMatchSenderOnRead(t *testing.T) {
 	huge := strings.Repeat("x", domain.MaxDisplayNameLength+1)
 	addMessages(t, s, domain.Message{ID: "m1", ConversationID: "chat", SenderName: huge, Text: "ticket opened", Created: 1})
 
-	got, err := s.Conversations(t.Context(), "ticket")
+	got, _, err := s.Conversations(t.Context(), "ticket")
 	if err != nil {
 		t.Fatal(err)
 	}

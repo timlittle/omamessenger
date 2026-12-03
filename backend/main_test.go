@@ -216,13 +216,15 @@ func exercise(t *testing.T, client *jsonrpc2.Conn, updates chan domain.Account) 
 func findConversation(t *testing.T, client *jsonrpc2.Conn, title string) domain.Conversation {
 	t.Helper()
 
-	var list []domain.Conversation
-	call(t, client, "conversations.list", map[string]string{"query": title}, &list)
-	if len(list) == 0 {
+	var page struct {
+		Conversations []domain.Conversation `json:"conversations"`
+	}
+	call(t, client, "conversations.list", map[string]string{"query": title}, &page)
+	if len(page.Conversations) == 0 {
 		t.Fatalf("conversation %q not found", title)
 	}
 
-	return list[0]
+	return page.Conversations[0]
 }
 
 // awaitAccountStatus waits for an account.updated notification reporting

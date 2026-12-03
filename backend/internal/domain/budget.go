@@ -65,3 +65,96 @@ func TrimMessagesToBudget(page []Message, maxBytes int) (trimmed []Message, cut 
 
 	return page[drop:], drop > 0
 }
+
+// MaxConversationsPageBytes bounds the encoded size of
+// conversations.list's own conversations array, measured and enforced
+// the same way MaxMessagesPageBytes is (see this file's header).
+const MaxConversationsPageBytes = MaxMessagesPageBytes
+
+// MaxConversationsPageRows bounds how many conversations
+// conversations.list ever returns, and how many the store query behind
+// it ever loads: a remote contact can add the user to many groups, and
+// a hostile service can report unlimited conversations, so this is the
+// one limit that is never attacker-controlled.
+const MaxConversationsPageRows = 5000
+
+// TrimConversationsToBudget drops conversations from page until what
+// remains encodes under maxBytes. page is already ordered most
+// important first - pinned, then newest activity (see
+// store.Conversations) - so the drop reaches for the least important
+// conversation still present: a plain, read one, oldest first, since
+// those sort towards the tail of page. Only once every plain
+// conversation is gone does it start dropping an unread one, and only
+// once every unread one is gone too does it reach a pinned one - so a
+// pinned or unread conversation is never dropped while an older, plain
+// one remains to go first instead. cut reports whether anything was
+// dropped.
+func TrimConversationsToBudget(page []Conversation, maxBytes int) (trimmed []Conversation, cut bool) {
+	if len(page) <= 1 {
+		return page, false
+	}
+
+	size, _ := EncodedSize(page)
+	if size <= maxBytes {
+		return page, false
+	}
+
+	order := conversationDropOrder(page)
+	lo, hi := 0, len(order)-1 // always keep at least the single most important conversation
+	drop := hi + 1
+	for lo <= hi {
+		mid := (lo + hi) / 2
+
+		size, _ := EncodedSize(dropConversations(page, order[:mid+1]))
+		if size <= maxBytes {
+			drop, hi = mid+1, mid-1
+			continue
+		}
+		lo = mid + 1
+	}
+
+	return dropConversations(page, order[:drop]), drop > 0
+}
+
+// conversationDropOrder lists page's own indexes from least to most
+// important to keep: every plain, read conversation first (oldest,
+// least recently active last, since page is itself newest first),
+// then every unread one, then every pinned one.
+func conversationDropOrder(page []Conversation) []int {
+	var plain, unread, pinned []int
+	for i := len(page) - 1; i >= 0; i-- {
+		switch c := page[i]; {
+		case c.Pinned:
+			pinned = append(pinned, i)
+		case c.Unread > 0:
+			unread = append(unread, i)
+		default:
+			plain = append(plain, i)
+		}
+	}
+
+	order := make([]int, 0, len(page))
+	order = append(order, plain...)
+	order = append(order, unread...)
+	order = append(order, pinned...)
+
+	return order
+}
+
+// dropConversations returns page without the conversations at drop's
+// indexes, keeping every other one in its original order.
+func dropConversations(page []Conversation, drop []int) []Conversation {
+	gone := make(map[int]bool, len(drop))
+	for _, i := range drop {
+		gone[i] = true
+	}
+
+	kept := make([]Conversation, 0, len(page)-len(drop))
+	for i, c := range page {
+		if !gone[i] {
+			kept = append(kept, c)
+		}
+	}
+
+	return kept
+}

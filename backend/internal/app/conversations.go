@@ -9,10 +9,24 @@ import (
 	"github.com/timlittle/omamessenger/backend/internal/domain"
 )
 
-// Conversations lists conversations, newest first, optionally filtered by a
-// search query over titles and messages.
-func (c *Commands) Conversations(ctx context.Context, query string) ([]domain.Conversation, error) {
-	return c.store.Conversations(ctx, query)
+// Conversations lists conversations, newest first, optionally filtered
+// by a search query over titles and messages. A reply that would still
+// encode past domain.MaxConversationsPageBytes, after the store's own
+// row cap (see store.Conversations), is cut down further, keeping the
+// most important conversations - pinned and unread ones, then the
+// newest - so a flood of hostile conversations can never produce the
+// multi-megabyte line that stalls the UI's single-threaded JSON parse
+// (see domain.TrimConversationsToBudget). truncated reports whether
+// anything was left out either way.
+func (c *Commands) Conversations(ctx context.Context, query string) (conversations []domain.Conversation, truncated bool, _ error) {
+	page, rowCapped, err := c.store.Conversations(ctx, query)
+	if err != nil {
+		return nil, false, err
+	}
+
+	page, byteCut := domain.TrimConversationsToBudget(page, domain.MaxConversationsPageBytes)
+
+	return page, rowCapped || byteCut, nil
 }
 
 // OpenConversation returns the direct conversation with a contact,

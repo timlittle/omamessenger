@@ -39,7 +39,7 @@ func TestConversations_SearchesTitlesAndMessages(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		got, err := s.Conversations(t.Context(), tt.query)
+		got, _, err := s.Conversations(t.Context(), tt.query)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -63,7 +63,7 @@ func TestConversations_MatchesWordPrefixes(t *testing.T) {
 	addMessages(t, s, domain.Message{ID: "m1", ConversationID: "chat", Text: "a ticket arrived", Created: 1})
 
 	for _, query := range []string{"tick", "ticket", "TICK"} {
-		got, err := s.Conversations(t.Context(), query)
+		got, _, err := s.Conversations(t.Context(), query)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -73,7 +73,7 @@ func TestConversations_MatchesWordPrefixes(t *testing.T) {
 		}
 	}
 
-	if got, err := s.Conversations(t.Context(), "ticke z"); err != nil || len(got) != 0 {
+	if got, _, err := s.Conversations(t.Context(), "ticke z"); err != nil || len(got) != 0 {
 		t.Errorf("Conversations(%q) = %v, %v, want no match for an unmatched extra word", "ticke z", got, err)
 	}
 }
@@ -85,7 +85,7 @@ func TestConversations_MatchesCaseAndAccentInsensitively(t *testing.T) {
 	addMessages(t, s, domain.Message{ID: "m1", ConversationID: "chat", Text: "let's meet at the café", Created: 1})
 
 	for _, query := range []string{"cafe", "CAFE", "café", "Café"} {
-		got, err := s.Conversations(t.Context(), query)
+		got, _, err := s.Conversations(t.Context(), query)
 		if err != nil || len(got) != 1 || got[0].ID != "chat" {
 			t.Errorf("Conversations(%q) = %v, %v, want [chat]", query, got, err)
 		}
@@ -105,7 +105,7 @@ func TestConversations_SearchReportsTheMatchedMessageIDAndSender(t *testing.T) {
 		domain.Message{ID: "m2", ConversationID: "chat", SenderName: "Priya", Text: "ticket closed", Created: 2},
 	)
 
-	got, err := s.Conversations(t.Context(), "ticket")
+	got, _, err := s.Conversations(t.Context(), "ticket")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestConversations_SearchReportsTheMatchedMessageIDAndSender(t *testing.T) {
 	}
 
 	// A title-only match, or no match at all, names no message.
-	titleOnly, err := s.Conversations(t.Context(), "Chat")
+	titleOnly, _, err := s.Conversations(t.Context(), "Chat")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestConversations_RanksBestOrMostRecentMatchFirst(t *testing.T) {
 		domain.Message{ID: "m3", ConversationID: "new", Text: "ticket updated again", Created: 200},
 	)
 
-	got, err := s.Conversations(t.Context(), "ticket")
+	got, _, err := s.Conversations(t.Context(), "ticket")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +171,7 @@ func TestConversations_BoundsAMatchedMessagesSnippet(t *testing.T) {
 	huge := strings.Repeat("filler ", 2000) + "ticket " + strings.Repeat("more ", 2000)
 	addMessages(t, s, domain.Message{ID: "m1", ConversationID: "chat", Text: huge, Created: 1})
 
-	got, err := s.Conversations(t.Context(), "ticket")
+	got, _, err := s.Conversations(t.Context(), "ticket")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +202,7 @@ func TestConversations_CapsAnOversizedSingleWordMatch(t *testing.T) {
 	huge := "ticket" + strings.Repeat("x", domain.MaxPreviewLength*2)
 	addMessages(t, s, domain.Message{ID: "m1", ConversationID: "chat", Text: huge, Created: 1})
 
-	got, err := s.Conversations(t.Context(), "ticket")
+	got, _, err := s.Conversations(t.Context(), "ticket")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -230,12 +230,12 @@ func TestConversations_IgnoresHostileQuerySyntax(t *testing.T) {
 		`"" OR 1=1`, `conversation_id:1`,
 	}
 	for _, query := range queries {
-		if _, err := s.Conversations(t.Context(), query); err != nil {
+		if _, _, err := s.Conversations(t.Context(), query); err != nil {
 			t.Errorf("Conversations(%q) = %v, want no error", query, err)
 		}
 	}
 
-	if got, err := s.Conversations(t.Context(), "AND"); err != nil || len(got) != 1 || got[0].ID != "chat" {
+	if got, _, err := s.Conversations(t.Context(), "AND"); err != nil || len(got) != 1 || got[0].ID != "chat" {
 		t.Errorf(`Conversations("AND") = %v, %v, want [chat] (literal word, not the FTS5 operator)`, got, err)
 	}
 }
@@ -264,7 +264,7 @@ func FuzzConversations(f *testing.F) {
 	}
 
 	f.Fuzz(func(t *testing.T, query string) {
-		if _, err := s.Conversations(t.Context(), query); err != nil {
+		if _, _, err := s.Conversations(t.Context(), query); err != nil {
 			t.Errorf("Conversations(%q) = %v, want no error", query, err)
 		}
 	})
@@ -282,7 +282,7 @@ func TestConversations_SearchFollowsEditsAndDeletes(t *testing.T) {
 	}
 
 	for query, want := range map[string]int{"lunch": 0, "dinner": 1} {
-		if got, err := s.Conversations(ctx, query); err != nil || len(got) != want {
+		if got, _, err := s.Conversations(ctx, query); err != nil || len(got) != want {
 			t.Errorf("after the edit, search %q found %d chats (%v), want %d", query, len(got), err, want)
 		}
 	}
@@ -291,7 +291,7 @@ func TestConversations_SearchFollowsEditsAndDeletes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got, err := s.Conversations(ctx, "dinner"); err != nil || len(got) != 0 {
+	if got, _, err := s.Conversations(ctx, "dinner"); err != nil || len(got) != 0 {
 		t.Errorf("after the delete, search found %d chats (%v), want none", len(got), err)
 	}
 }

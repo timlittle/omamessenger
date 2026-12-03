@@ -30,7 +30,7 @@ func TestConversations_SearchUsesTheFTSIndex(t *testing.T) {
 	s := seedSearchStore(t, 2000)
 
 	rows, err := s.db.QueryContext(t.Context(), `EXPLAIN QUERY PLAN `+conversationsByTitleOrMessage,
-		sql.Named("fts", `"ticket"*`), sql.Named("pattern", "%nomatch%"))
+		sql.Named("fts", `"ticket"*`), sql.Named("pattern", "%nomatch%"), sql.Named("limit", domain.MaxConversationsPageRows+1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,12 +69,62 @@ func TestConversations_SearchScalesToThousandsOfMessages(t *testing.T) {
 
 	s := seedSearchStore(t, 5000)
 
-	got, err := s.Conversations(t.Context(), "ticket")
+	got, _, err := s.Conversations(t.Context(), "ticket")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(got) == 0 {
 		t.Error("Conversations(ticket) found no match, want the seeded messages to match")
+	}
+}
+
+// TestConversations_CapsRowsAtTheRowLimit checks that Conversations
+// itself never loads more than domain.MaxConversationsPageRows rows
+// from the database, the row cap store.Conversations' own LIMIT
+// enforces against a remote contact adding the account to unlimited
+// groups, or a hostile service reporting unlimited conversations
+// (see this file's own doc comment). Rows are inserted directly with
+// SQL, bypassing EnsureConversation, since this test only needs rows
+// to count, not conversations a connector would ever actually report.
+func TestConversations_CapsRowsAtTheRowLimit(t *testing.T) {
+	t.Parallel()
+
+	s, err := Open(t.Context(), filepath.Join(t.TempDir(), "data", "messages.db"), nil)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+
+	account := domain.Account{ID: "wa", Service: domain.ServiceWhatsApp, Name: "wa"}
+	if err := s.UpsertAccount(t.Context(), account); err != nil {
+		t.Fatalf("UpsertAccount: %v", err)
+	}
+
+	tx, err := s.db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatalf("BeginTx: %v", err)
+	}
+	const over = domain.MaxConversationsPageRows + 1
+	for i := range over {
+		id := fmt.Sprintf("c%d", i)
+		if _, err := tx.ExecContext(t.Context(), `INSERT INTO conversations(id,account_id,remote_id,kind,title) VALUES(?,'wa',?,'direct',?)`,
+			id, id, id); err != nil {
+			t.Fatalf("insert %s: %v", id, err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("Commit: %v", err)
+	}
+
+	got, truncated, err := s.Conversations(t.Context(), "")
+	if err != nil {
+		t.Fatalf("Conversations: %v", err)
+	}
+	if !truncated {
+		t.Fatalf("truncated = false, want true for %d conversations over the row cap", over)
+	}
+	if len(got) != domain.MaxConversationsPageRows {
+		t.Fatalf("Conversations returned %d rows, want exactly the row cap (%d)", len(got), domain.MaxConversationsPageRows)
 	}
 }
 

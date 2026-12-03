@@ -51,7 +51,7 @@ func TestSetPinned_AssignsOrderToTheBottomOfThePinnedGroup(t *testing.T) {
 		}
 	}
 
-	got, err := s.Conversations(ctx, "")
+	got, _, err := s.Conversations(ctx, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestSetPinned_RepinningLeavesItsOrderAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := s.Conversations(ctx, "")
+	got, _, err := s.Conversations(ctx, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestMovePin_SwapsAdjacentPinnedConversations(t *testing.T) {
 		t.Fatalf("MovePin(second, up) = %q, %v; want first, nil", neighbor, err)
 	}
 
-	got, err := s.Conversations(ctx, "")
+	got, _, err := s.Conversations(ctx, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +165,7 @@ func TestMovePin_SwapsAdjacentPinnedConversations(t *testing.T) {
 		t.Fatalf("MovePin(first, down) = %q, %v; want third, nil", neighbor, err)
 	}
 
-	got, err = s.Conversations(ctx, "")
+	got, _, err = s.Conversations(ctx, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +201,7 @@ func TestMovePin_NoopAtEitherEdge(t *testing.T) {
 		t.Errorf("MovePin(second, down) at the bottom = %q, %v; want \"\", nil", neighbor, err)
 	}
 
-	got, err := s.Conversations(ctx, "")
+	got, _, err := s.Conversations(ctx, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +258,7 @@ func TestConversations_OrdersPinnedFirst(t *testing.T) {
 	// leads (see TestSetPinned_AssignsOrderToTheBottomOfThePinnedGroup),
 	// not their own last activity; among the unpinned ones, the newest
 	// activity leads.
-	got, err := s.Conversations(ctx, "")
+	got, _, err := s.Conversations(ctx, "")
 	if err != nil {
 		t.Fatal(err)
 	}

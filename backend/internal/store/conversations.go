@@ -106,7 +106,8 @@ func (s *Store) ConversationByRemote(ctx context.Context, accountID, remoteID st
 const conversationsByTitle = `SELECT ` + conversationColumns + `, NULL AS match, NULL AS match_message_id, NULL AS match_sender
 	` + conversationFrom + `
 	WHERE :query = '' OR c.title LIKE :pattern ESCAPE '\'
-	ORDER BY c.pinned DESC, c.pin_order ASC, c.last_activity DESC, c.id`
+	ORDER BY c.pinned DESC, c.pin_order ASC, c.last_activity DESC, c.id
+	LIMIT :limit`
 
 // conversationsByTitleOrMessage lists conversations whose title matches
 // pattern or that have a message matching fts. A title match ranks above
@@ -139,31 +140,50 @@ const conversationsByTitleOrMessage = `WITH matched AS (
 		CASE WHEN c.title LIKE :pattern ESCAPE '\' THEN 0 ELSE 1 END,
 		COALESCE(hits.created, -1) DESC,
 		hits.rank,
-		c.last_activity DESC, c.id`
+		c.last_activity DESC, c.id
+	LIMIT :limit`
 
-// Conversations lists conversations, newest or best match first. A
-// non-empty query keeps those whose title contains it, or that have a
-// message matching it word by word as a prefix, case and accent
-// insensitively; Match holds the newest matching message, or "" when only
-// the title matched.
-func (s *Store) Conversations(ctx context.Context, query string) ([]domain.Conversation, error) {
+// Conversations lists conversations, newest or best match first, up to
+// domain.MaxConversationsPageRows of them: a remote contact can add the
+// account to many groups, and a hostile service can report unlimited
+// conversations, so the query itself never loads more rows than that,
+// whatever a caller's own further budget trims off on top (see
+// app.Commands.Conversations). A non-empty query keeps those whose
+// title contains it, or that have a message matching it word by word
+// as a prefix, case and accent insensitively; Match holds the newest
+// matching message, or "" when only the title matched. truncated
+// reports whether more conversations existed than the row cap allowed
+// through.
+func (s *Store) Conversations(ctx context.Context, query string) (conversations []domain.Conversation, truncated bool, _ error) {
 	query = strings.TrimSpace(query)
 	pattern := likePattern(query)
 	fts := ftsQuery(query)
 
-	stmt, args := conversationsByTitle, []any{sql.Named("query", query), sql.Named("pattern", pattern)}
+	// One row past the cap is asked for, purely so a result sitting
+	// exactly at the cap can be told apart from one actually cut; it is
+	// never part of what is returned.
+	limit := sql.Named("limit", domain.MaxConversationsPageRows+1)
+
+	stmt, args := conversationsByTitle, []any{sql.Named("query", query), sql.Named("pattern", pattern), limit}
 	if fts != "" {
-		stmt, args = conversationsByTitleOrMessage, []any{sql.Named("fts", fts), sql.Named("pattern", pattern)}
+		stmt, args = conversationsByTitleOrMessage, []any{sql.Named("fts", fts), sql.Named("pattern", pattern), limit}
 	}
 
 	rows, err := s.db.QueryContext(ctx, stmt, args...)
 	if err != nil {
-		return nil, wrap("conversations", err)
+		return nil, false, wrap("conversations", err)
 	}
 
-	conversations, err := scanAll(rows, scanConversationMatch)
+	conversations, err = scanAll(rows, scanConversationMatch)
+	if err != nil {
+		return nil, false, wrap("conversations", err)
+	}
 
-	return conversations, wrap("conversations", err)
+	if len(conversations) > domain.MaxConversationsPageRows {
+		return conversations[:domain.MaxConversationsPageRows], true, nil
+	}
+
+	return conversations, false, nil
 }
 
 // queryWord matches a run of letters or digits in any script, the unit

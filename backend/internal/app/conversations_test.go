@@ -18,7 +18,7 @@ func TestConversations_Searches(t *testing.T) {
 	f.conversation(t, "a", "Alex", domain.KindDirect)
 	f.conversation(t, "b", "Bea", domain.KindDirect)
 
-	got, err := f.commands.Conversations(t.Context(), "bea")
+	got, _, err := f.commands.Conversations(t.Context(), "bea")
 	if err != nil || len(got) != 1 || got[0].ID != "b" {
 		t.Fatalf("Conversations = %+v, %v", got, err)
 	}

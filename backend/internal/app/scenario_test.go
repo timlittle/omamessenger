@@ -48,7 +48,7 @@ func TestIngest_SurvivesAHelperRestart(t *testing.T) {
 		ingest1.Incoming(ctx, "wa", "r-chat", incoming("in-1", "first"))
 		ingest1.Incoming(ctx, "wa", "r-chat", incoming("in-2", "second"))
 
-		before, err := commands1.Conversations(ctx, "")
+		before, _, err := commands1.Conversations(ctx, "")
 		if err != nil || len(before) != 1 {
 			t.Fatalf("conversations before restart = %+v, %v", before, err)
 		}
@@ -71,7 +71,7 @@ func TestIngest_SurvivesAHelperRestart(t *testing.T) {
 		t.Cleanup(func() { _ = db2.Close() })
 		commands2, ingest2, dispatcher2, _ := appOver(t, db2)
 
-		after, err := commands2.Conversations(ctx, "")
+		after, _, err := commands2.Conversations(ctx, "")
 		if err != nil || len(after) != 1 {
 			t.Fatalf("conversations after restart = %+v, %v", after, err)
 		}
@@ -269,7 +269,7 @@ func TestTwoAccounts_OfTheSameServiceStayAttributedIndependently(t *testing.T) {
 			}
 		}
 
-		convs, err := f.commands.Conversations(ctx, "")
+		convs, _, err := f.commands.Conversations(ctx, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -294,7 +294,7 @@ func TestTwoAccounts_OfTheSameServiceReceiveIndependently(t *testing.T) {
 		ctx := t.Context()
 		f := newTwoAccountFixture(t)
 
-		convs, err := f.commands.Conversations(ctx, "")
+		convs, _, err := f.commands.Conversations(ctx, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -327,7 +327,7 @@ func TestTwoAccounts_OfTheSameServiceSendIndependently(t *testing.T) {
 		ctx := t.Context()
 		f := newTwoAccountFixture(t)
 
-		convs, err := f.commands.Conversations(ctx, "")
+		convs, _, err := f.commands.Conversations(ctx, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -363,7 +363,7 @@ func TestTwoAccounts_RemovingOneLeavesTheOtherRunning(t *testing.T) {
 		ctx := t.Context()
 		f := newTwoAccountFixture(t)
 
-		convs, err := f.commands.Conversations(ctx, "")
+		convs, _, err := f.commands.Conversations(ctx, "")
 		if err != nil {
 			t.Fatal(err)
 		}
