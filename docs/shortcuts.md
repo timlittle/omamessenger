@@ -221,7 +221,7 @@ d, on a highlighted message, asks whether to delete it. Your own messages offer 
 
 ## Opening a risky file
 
-Opening a received file the helper found to be active or executable content - a web page, a vector image carrying a script, or anything it could not confirm safe - asks first, rather than handing it straight to your own application. Save to Downloads is the default, so a stray Enter never runs anything; it still shows up even for a file your own application would otherwise just open.
+Opening a received file the helper found to be active or executable content - a web page, a vector image carrying a script, or anything it could not confirm safe - asks first, rather than handing it straight to your own application. Save to Downloads is the default, so a stray Enter never runs anything; it still shows up even for a file your own application would otherwise just open. Because this question can appear on its own, once a download finishes, it ignores every keyboard answer for a brief moment after it appears, so a reply already being typed can never answer it by accident; clicking one of its own buttons always answers at once.
 
 | Keys | Does |
 | --- | --- |

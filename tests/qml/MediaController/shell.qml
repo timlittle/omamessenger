@@ -106,6 +106,10 @@ ShellRoot {
       // download check.
       { id: "race1", conversationId: "c1", senderId: "s", senderName: "S", text: "[File]", outgoing: false, status: "received", created: -4.5, media: { kind: "file", fileName: "race1.html" }, mediaPath: "" },
       { id: "race2", conversationId: "c1", senderId: "s", senderName: "S", text: "[File]", outgoing: false, status: "received", created: -4.6, media: { kind: "file", fileName: "race2.pdf" }, mediaPath: "" },
+      // r3 is a never-clicked undownloaded risky file for the
+      // key-ignore-window check, which answers its media.fetch itself
+      // rather than reusing r1's already-cached answer.
+      { id: "r3", conversationId: "c1", senderId: "s", senderName: "S", text: "[File]", outgoing: false, status: "received", created: -4.7, media: { kind: "file", fileName: "invoice3.html" }, mediaPath: "" },
       // v8 and a1 carry a mediaPath already set, the same as a row
       // loaded straight from messages.list would, but never fetched in
       // this session: no play fetch has answered for them yet, for the
@@ -177,6 +181,8 @@ ShellRoot {
     // test run almost nothing, while still being a real, positive delay
     // rather than 0.
     mediaOpenCooldownMs: 80
+    // Same reasoning as mediaOpenCooldownMs above, for riskyIgnoreTimer.
+    riskyConfirmIgnoreMs: 80
   }
 
   // fakeVideoController stands in for the real VideoController's own
@@ -238,6 +244,16 @@ ShellRoot {
     id: cooldownTimer
     interval: 150
     onTriggered: root.finishAfterCooldown()
+  }
+
+  // riskyIgnoreTimer waits past controller's risky-open key-ignore
+  // window before finishAfterRiskyIgnoreWindow tries the same key
+  // again, so the check proves the window actually clears rather than
+  // only that it blocks.
+  Timer {
+    id: riskyIgnoreTimer
+    interval: 150
+    onTriggered: root.finishAfterRiskyIgnoreWindow()
   }
 
   // answerFetch resolves a held media.fetch call with error.
@@ -307,6 +323,18 @@ ShellRoot {
     if (!root.checkToggleVideoRefetchesACachedPathWithAnUnknownVerdict()) return;
     if (!root.checkOpenMediaRefetchesACachedVoiceOrAudioPathWithAnUnknownVerdict()) return;
     if (!root.checkRiskyMediaAsksBeforeOpeningAndRespectsTheAnswer()) return;
+    if (!root.checkRiskyOpenIgnoresKeysRightAfterItAppears()) return;
+  }
+
+  // finishAfterRiskyIgnoreWindow runs once riskyIgnoreTimer fires, after
+  // riskyConfirmIgnoreMs has actually passed.
+  function finishAfterRiskyIgnoreWindow(): void {
+    if (controller.run("openConfirm.accept") !== true || controller.riskyOpenConfirmOpen
+        || root.openCalls.length !== 1 || root.openCalls[0] !== "/tmp/r3.html") {
+      Check.fail("the same key, after the ignore window passed, did not open the file: " + JSON.stringify(root.openCalls));
+      return;
+    }
+
     if (!root.checkPlayRequestNeverJoinsADownloadOnlyFetch()) return;
     // Clears the whole timeline, so nothing after this may assume a
     // loaded row again.
@@ -457,6 +485,32 @@ ShellRoot {
     if (root.openCalls.length !== 1 || root.openCalls[0] !== "/tmp/race2.html")
       return Check.fail("confirming opened " + JSON.stringify(root.openCalls) + ", want exactly one open of /tmp/race2.html");
 
+    return true;
+  }
+
+  // checkRiskyOpenIgnoresKeysRightAfterItAppears verifies the fix for a
+  // keystroke landing the instant the risky-open question appears -
+  // typing a reply ("yes…") just as its download finishes, say - which
+  // must never reach the question's own accept: run("openConfirm.accept"),
+  // the key-driven path (confirmRiskyOpen() above is the direct,
+  // mouse-click path and is never delayed), does nothing right after
+  // the question opens. finishAfterRiskyIgnoreWindow checks the same
+  // key does open it once riskyConfirmIgnoreMs has actually passed,
+  // using controller's own real Timer rather than a synchronous wait.
+  function checkRiskyOpenIgnoresKeysRightAfterItAppears(): bool {
+    root.openCalls = [];
+
+    controller.openMedia("r3");
+    root.answerFetchSuccessRisky("r3", "/tmp/r3.html");
+    if (!controller.riskyOpenConfirmOpen)
+      return Check.fail("riskyOpenConfirmOpen = false after a risky media.fetch result, want true");
+
+    if (controller.run("openConfirm.accept") !== true)
+      return Check.fail("a key routed to the risky-open question right after it appeared was not swallowed");
+    if (!controller.riskyOpenConfirmOpen || root.openCalls.length !== 0)
+      return Check.fail("a key sent the instant the risky-open question appeared opened the file anyway: " + JSON.stringify(root.openCalls));
+
+    riskyIgnoreTimer.start();
     return true;
   }
 

@@ -72,6 +72,20 @@ Item {
   // the real default.
   property int mediaOpenCooldownMs: 5000
 
+  // riskyConfirmIgnoreMs is how long a keyboard answer to the risky-open
+  // question is dropped once it appears: the question can open on its
+  // own, once a download finishes, while the user is still typing into
+  // the composer, so the very next keystroke must not be read as a
+  // deliberate "y" (see docs/decisions.md). A property, not a constant,
+  // so a test can shorten it.
+  property int riskyConfirmIgnoreMs: 600
+
+  // _ignoringRiskyConfirmKeys is true for riskyConfirmIgnoreMs after the
+  // risky-open question appears; run() drops its three key-driven
+  // actions while this is true. A mouse click on one of its own buttons
+  // still answers at once: aiming at a button is already deliberate.
+  property bool _ignoringRiskyConfirmKeys: false
+
   // activeId is the open conversation's id, or "" when none is open.
   property string activeId: ""
 
@@ -229,9 +243,12 @@ Item {
       "message.openExternal": () => root._openExternalHighlighted(),
       "unread.next": () => root._stepUnread(1),
       "unread.prev": () => root._stepUnread(-1),
-      "openConfirm.save": () => root.saveRiskyToDownloads(),
-      "openConfirm.accept": () => root.confirmRiskyOpen(),
-      "openConfirm.cancel": () => root.cancelRiskyOpen(),
+      // Each one is a no-op, not a deferred answer, while the dialog
+      // ignores keys (see riskyConfirmIgnoreMs): short-circuiting on
+      // the flag both drops the key and skips the handler call.
+      "openConfirm.save": () => root._ignoringRiskyConfirmKeys || root.saveRiskyToDownloads(),
+      "openConfirm.accept": () => root._ignoringRiskyConfirmKeys || root.confirmRiskyOpen(),
+      "openConfirm.cancel": () => root._ignoringRiskyConfirmKeys || root.cancelRiskyOpen(),
       "chat.playNotificationSound": () => root._previewNotificationSound()
     };
 
@@ -809,6 +826,18 @@ Item {
   }
   Component.onCompleted: root._restore()
 
+  // Starts or clears the risky-open question's own key-ignore window
+  // (see riskyConfirmIgnoreMs) whenever it opens or closes.
+  onRiskyOpenConfirmOpenChanged: {
+    if (root.riskyOpenConfirmOpen) {
+      root._ignoringRiskyConfirmKeys = true;
+      riskyConfirmIgnoreTimer.restart();
+      return;
+    }
+    riskyConfirmIgnoreTimer.stop();
+    root._ignoringRiskyConfirmKeys = false;
+  }
+
   // _restore reopens the conversation that was open when the panel was
   // last destroyed, once the service is there.
   function _restore(): void {
@@ -852,6 +881,14 @@ Item {
     id: typingTimer
     interval: 6000
     onTriggered: root._resetTyping()
+  }
+
+  // riskyConfirmIgnoreTimer clears _ignoringRiskyConfirmKeys once the
+  // risky-open question has been showing long enough to read.
+  Timer {
+    id: riskyConfirmIgnoreTimer
+    interval: root.riskyConfirmIgnoreMs
+    onTriggered: root._ignoringRiskyConfirmKeys = false
   }
 
   Connections {
