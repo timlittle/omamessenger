@@ -183,6 +183,11 @@ type voteReport struct {
 	messageRemoteID      string
 	voterID              string
 	optionIDs            []string
+
+	// actorID is filled in by reportTally itself, from this
+	// connector's own saved key, once the vote is known to belong to
+	// a saved poll; see pollOwnerActorID.
+	actorID string
 }
 
 // reportTally saves report's chosen options for a poll and reports its
@@ -203,5 +208,43 @@ func (c *Connector) reportTally(ctx context.Context, media *mediaStore, sink con
 		return
 	}
 
+	report.actorID = pollOwnerActorID(ctx, media, report.conversationRemoteID, report.messageRemoteID)
+	c.publishTally(ctx, sink, updater, report, poll)
+}
+
+// publishTally reports poll through sink, naming report.actorID - who
+// this connector's own saved key currently believes owns the poll -
+// when the sink can check that against the message's stored sender
+// (see connector.ActorPollUpdater). That record can itself have gone
+// stale under a reused id (see keys.go), which is exactly why the app
+// checks it again against what it stored when the message first
+// arrived; falls back to updater's plain report when the sink cannot,
+// such as for a test fake.
+func (c *Connector) publishTally(ctx context.Context, sink connector.Sink, updater connector.PollUpdater, report voteReport, poll domain.Poll) {
+	if checked, ok := sink.(connector.ActorPollUpdater); ok {
+		checked.PollUpdatedBy(ctx, connector.PollActorUpdate{
+			AccountID: c.account.ID, ConversationRemoteID: report.conversationRemoteID,
+			MessageRemoteID: report.messageRemoteID, ActorID: report.actorID, Poll: poll,
+		})
+		return
+	}
+
 	updater.PollUpdated(ctx, c.account.ID, report.conversationRemoteID, report.messageRemoteID, poll)
+}
+
+// pollOwnerActorID is who this connector's own saved key (see keys.go)
+// currently names as messageRemoteID's sender, in the same form a
+// message's own sender id is recorded ("self" for this account). "" when
+// no key was saved, which authorizedPollUpdate never matches.
+func pollOwnerActorID(ctx context.Context, media *mediaStore, conversationRemoteID, messageRemoteID string) string {
+	key, found, err := media.messageKeyFor(ctx, conversationRemoteID, messageRemoteID)
+	if err != nil || !found {
+		return ""
+	}
+
+	if key.fromMe {
+		return "self"
+	}
+
+	return key.senderID
 }

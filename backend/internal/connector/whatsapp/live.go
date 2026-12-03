@@ -193,7 +193,34 @@ func (c *Connector) handleRevoke(ctx context.Context, sink connector.Sink, dev d
 		return
 	}
 
-	sink.Deleted(ctx, c.account.ID, []string{remote}, []string{messageRemoteID})
+	c.reportDeleted(ctx, sink, remote, messageRemoteID, revokeActorID(e.Info))
+}
+
+// revokeActorID is who sent a revoke, in the same form a message's
+// own sender id is recorded ("self" for this account; see
+// normalize_message.go), so Sink.DeletedBy can check it against the
+// revoked message's stored sender even when this connector's own
+// record of that sender (message_keys, above) has gone stale (see
+// connector.ActorDeleter).
+func revokeActorID(info types.MessageInfo) string {
+	if info.IsFromMe {
+		return "self"
+	}
+
+	return remoteID(info.Sender)
+}
+
+// reportDeleted reports a deleted message through sink, naming
+// actorID when the sink can check it against the message's own
+// recorded sender (see connector.ActorDeleter), or falling back to a
+// plain report when it cannot, such as for a test fake.
+func (c *Connector) reportDeleted(ctx context.Context, sink connector.Sink, conversationRemoteID, messageRemoteID, actorID string) {
+	if checked, ok := sink.(connector.ActorDeleter); ok {
+		checked.DeletedBy(ctx, c.account.ID, []string{conversationRemoteID}, []string{messageRemoteID}, actorID)
+		return
+	}
+
+	sink.Deleted(ctx, c.account.ID, []string{conversationRemoteID}, []string{messageRemoteID})
 }
 
 // handleEdit reports a message changed after it was sent, dropping it

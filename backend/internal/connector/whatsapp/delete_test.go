@@ -80,7 +80,7 @@ func TestHandleMessage_RevokeAddressedByLIDMatchesAMessageStoredUnderItsPhoneJID
 		Message: &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{Type: waE2E.ProtocolMessage_REVOKE.Enum(), Key: &waCommon.MessageKey{ID: strPtr("M1")}}},
 	})
 
-	if !sink.Has("deleted 15551234567@s.whatsapp.net M1") {
+	if !sink.Has("deletedby 15551234567@s.whatsapp.net M1 " + remoteID(lid)) {
 		t.Errorf("events = %q, want the LID-addressed revoke resolved to the phone-addressed conversation the message was stored under", sink.Lines())
 	}
 }
@@ -106,7 +106,7 @@ func TestHandleMessage_RevokeInTheSelfChatMatchesRegardlessOfWhichFormSentIt(t *
 		Message: &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{Type: waE2E.ProtocolMessage_REVOKE.Enum(), Key: &waCommon.MessageKey{ID: strPtr("M1")}}},
 	})
 
-	if !sink.Has("deleted 15551234567@s.whatsapp.net M1") {
+	if !sink.Has("deletedby 15551234567@s.whatsapp.net M1 self") {
 		t.Errorf("events = %q, want the self-chat revoke resolved to the phone JID the note was stored under", sink.Lines())
 	}
 }

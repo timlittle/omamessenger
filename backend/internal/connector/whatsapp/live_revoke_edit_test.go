@@ -33,8 +33,8 @@ func TestHandleMessage_RevokeAndEdit(t *testing.T) {
 		Message: &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{Type: waE2E.ProtocolMessage_REVOKE.Enum(), Key: &waCommon.MessageKey{ID: strPtr("M0")}}},
 	}
 	c.handleMessage(t.Context(), sink, dev, media, revokeMsg)
-	if !sink.Has("deleted 15551234567@s.whatsapp.net M0") {
-		t.Errorf("events = %q, want the revoked message reported deleted", sink.Lines())
+	if !sink.Has("deletedby 15551234567@s.whatsapp.net M0 15551234567@s.whatsapp.net") {
+		t.Errorf("events = %q, want the revoked message reported deleted, naming Nadia as the actor", sink.Lines())
 	}
 
 	editMsg := &events.Message{
@@ -202,7 +202,7 @@ func TestHandleMessage_AllowsOurOwnRevokeFromAnotherDevice(t *testing.T) {
 	}
 	c.handleMessage(t.Context(), sink, dev, media, ownRevoke)
 
-	if !sink.Has("deleted 15551234567@s.whatsapp.net M0") {
-		t.Errorf("events = %q, want our own revoke from another device reported", sink.Lines())
+	if !sink.Has("deletedby 15551234567@s.whatsapp.net M0 self") {
+		t.Errorf("events = %q, want our own revoke from another device reported, naming self as the actor", sink.Lines())
 	}
 }

@@ -273,6 +273,38 @@ func TestHandlePollVote_DropsOnDecryptFailure(t *testing.T) {
 	}
 }
 
+// TestHandlePollVote_ReportsThePollOwnerAsActor confirms reportTally
+// names whoever this connector's own saved key currently believes
+// created the poll (see pollOwnerActorID), not the voter, so the app
+// can check that against the message's own stored sender even when
+// this connector's own record has gone stale under a reused id (see
+// connector.ActorPollUpdater).
+func TestHandlePollVote_ReportsThePollOwnerAsActor(t *testing.T) {
+	t.Parallel()
+
+	c, dev, sink, media := handlerMediaFixture(t)
+	nadia := types.NewJID("15559876543", types.DefaultUserServer)
+
+	if err := media.putMessageKey(t.Context(), directChat.RemoteID, "poll1", messageKey{senderID: remoteID(nadia), fromMe: false}); err != nil {
+		t.Fatal(err)
+	}
+	if err := media.putPoll(t.Context(), directChat.RemoteID, "poll1", lunchPoll()); err != nil {
+		t.Fatal(err)
+	}
+	dev.decryptVoteResp = &waE2E.PollVoteMessage{SelectedOptions: [][]byte{mustHash(t, "Pizza")}}
+
+	// liveInfo's own sender votes, a different person from the poll's
+	// own recorded owner, the way any member of a group poll can.
+	e := &events.Message{Info: liveInfo(), Message: &waE2E.Message{PollUpdateMessage: &waE2E.PollUpdateMessage{
+		PollCreationMessageKey: pollCreationKey("poll1"),
+	}}}
+	c.handleMessage(t.Context(), sink, dev, media, e)
+
+	if !sink.Has("pollby " + directChat.RemoteID + " poll1 " + remoteID(nadia) + " 1") {
+		t.Errorf("events = %q, want the poll's own recorded owner named as the actor", sink.Lines())
+	}
+}
+
 func TestHandlePollVote_DropsWithoutAMediaStore(t *testing.T) {
 	t.Parallel()
 

@@ -49,6 +49,8 @@ var (
 	_ connector.PollUpdater               = (*Sink)(nil)
 	_ connector.DisappearingTimerReporter = (*Sink)(nil)
 	_ connector.BlockReporter             = (*Sink)(nil)
+	_ connector.ActorDeleter              = (*Sink)(nil)
+	_ connector.ActorPollUpdater          = (*Sink)(nil)
 )
 
 // record adds one line, without trailing spaces from empty fields.
@@ -228,6 +230,21 @@ func (s *Sink) PollUpdated(_ context.Context, _, remote, messageRemoteID string,
 	s.polls[remote+"/"+messageRemoteID] = poll
 }
 
+// PollUpdatedBy records a poll's options or tallies changing with the
+// actor the connector believes owns it, so a test can check what was
+// passed, and keeps the poll itself the same way PollUpdated does.
+func (s *Sink) PollUpdatedBy(_ context.Context, update connector.PollActorUpdate) {
+	s.record("pollby %s %s %s %d", update.ConversationRemoteID, update.MessageRemoteID, update.ActorID, update.Poll.TotalVoters)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.polls == nil {
+		s.polls = map[string]domain.Poll{}
+	}
+	s.polls[update.ConversationRemoteID+"/"+update.MessageRemoteID] = update.Poll
+}
+
 // PollFor returns the poll last reported for a message, or false when
 // none was.
 func (s *Sink) PollFor(remote, messageRemoteID string) (domain.Poll, bool) {
@@ -244,7 +261,20 @@ func (s *Sink) PollFor(remote, messageRemoteID string) (domain.Poll, bool) {
 // conversationRemoteIDs, for Snapshot.
 func (s *Sink) Deleted(_ context.Context, _ string, conversationRemoteIDs, remoteIDs []string) {
 	s.record("deleted %s %s", strings.Join(conversationRemoteIDs, ","), strings.Join(remoteIDs, ","))
+	s.markDeleted(conversationRemoteIDs, remoteIDs)
+}
 
+// DeletedBy records messages removed from the service with the actor
+// who removed them, so a test can check what a connector reports as
+// the actor, and marks the same removal Deleted does.
+func (s *Sink) DeletedBy(_ context.Context, _ string, conversationRemoteIDs, remoteIDs []string, actorID string) {
+	s.record("deletedby %s %s %s", strings.Join(conversationRemoteIDs, ","), strings.Join(remoteIDs, ","), actorID)
+	s.markDeleted(conversationRemoteIDs, remoteIDs)
+}
+
+// markDeleted marks each of remoteIDs removed from every conversation
+// named in conversationRemoteIDs, for Snapshot.
+func (s *Sink) markDeleted(conversationRemoteIDs, remoteIDs []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
