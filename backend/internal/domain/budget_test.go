@@ -284,3 +284,86 @@ func TestTrimConversationsToBudget_FloodOfHostileConversationsStillFits(t *testi
 		}
 	}
 }
+
+// TestTrimMembersToBudget_KeepsAnEmptyOrSinglePageUnchanged mirrors
+// TestTrimMessagesToBudget_KeepsAnEmptyOrSinglePageUnchanged for
+// members.
+func TestTrimMembersToBudget_KeepsAnEmptyOrSinglePageUnchanged(t *testing.T) {
+	if trimmed, cut := domain.TrimMembersToBudget(nil, 10); cut || len(trimmed) != 0 {
+		t.Fatalf("TrimMembersToBudget(nil) = %v, %t", trimmed, cut)
+	}
+
+	one := []domain.Member{{ID: "a", Name: strings.Repeat("x", 10_000)}}
+	if trimmed, cut := domain.TrimMembersToBudget(one, 10); cut || len(trimmed) != 1 {
+		t.Fatalf("TrimMembersToBudget(one oversized member) = %v, %t, want it kept whole", trimmed, cut)
+	}
+}
+
+// TestTrimMembersToBudget_KeepsAnUnderBudgetPageWhole checks a page
+// that already fits under maxBytes is returned unchanged.
+func TestTrimMembersToBudget_KeepsAnUnderBudgetPageWhole(t *testing.T) {
+	page := []domain.Member{{ID: "a", Name: "Alex"}, {ID: "b", Name: "Nadia"}}
+
+	trimmed, cut := domain.TrimMembersToBudget(page, 1<<20)
+	if cut {
+		t.Fatalf("cut = true, want false for a page well under budget")
+	}
+	if len(trimmed) != len(page) {
+		t.Fatalf("trimmed to %d members, want all %d kept", len(trimmed), len(page))
+	}
+}
+
+// TestTrimMembersToBudget_DropsFromTheTailOverBudget checks a page
+// over a small budget is cut down from its tail, keeping at least the
+// first member, the same guarantee TrimMessagesToBudget gives its own
+// newest message.
+func TestTrimMembersToBudget_DropsFromTheTailOverBudget(t *testing.T) {
+	big := strings.Repeat("x", 100)
+	page := make([]domain.Member, 10)
+	for i := range page {
+		page[i] = domain.Member{ID: string(rune('a' + i)), Name: big}
+	}
+
+	trimmed, cut := domain.TrimMembersToBudget(page, 400)
+	if !cut {
+		t.Fatalf("cut = false, want true for a page well over budget")
+	}
+	if len(trimmed) == 0 || len(trimmed) >= len(page) {
+		t.Fatalf("trimmed to %d of %d members, want a strictly smaller, non-empty page", len(trimmed), len(page))
+	}
+	if trimmed[0].ID != page[0].ID {
+		t.Fatalf("trimmed page lost its first member")
+	}
+
+	size, err := domain.EncodedSize(trimmed)
+	if err != nil {
+		t.Fatalf("EncodedSize: %v", err)
+	}
+	if size > 400 {
+		t.Fatalf("trimmed page still encodes to %d bytes, want <= 400", size)
+	}
+}
+
+// TestTrimMembersToBudget_MaxGroupStillFitsTheBudget confirms the two
+// caps work together: even MaxGroupMembers rows, each at its own
+// per-field caps, still fit under MaxMembersPageBytes without having
+// to drop any of them.
+func TestTrimMembersToBudget_MaxGroupStillFitsTheBudget(t *testing.T) {
+	page := make([]domain.Member, domain.MaxGroupMembers)
+	for i := range page {
+		page[i] = domain.Member{ID: strings.Repeat("i", domain.MaxRemoteIDLength), Name: strings.Repeat("n", domain.MaxDisplayNameLength)}
+	}
+
+	trimmed, cut := domain.TrimMembersToBudget(page, domain.MaxMembersPageBytes)
+	if cut {
+		t.Fatalf("cut = true, want false: MaxGroupMembers rows at their own per-field caps already fit")
+	}
+
+	size, err := domain.EncodedSize(trimmed)
+	if err != nil {
+		t.Fatalf("EncodedSize: %v", err)
+	}
+	if size > domain.MaxMembersPageBytes {
+		t.Fatalf("page encodes to %d bytes, want <= %d", size, domain.MaxMembersPageBytes)
+	}
+}

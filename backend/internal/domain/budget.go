@@ -158,3 +158,34 @@ func dropConversations(page []Conversation, drop []int) []Conversation {
 
 	return kept
 }
+
+// MaxMembersPageBytes bounds the encoded size of conversations.members'
+// own members array, measured and enforced the same way
+// MaxMessagesPageBytes is (see this file's header).
+const MaxMembersPageBytes = MaxMessagesPageBytes
+
+// TrimMembersToBudget drops members from the tail of page until what
+// remains encodes under maxBytes, always keeping at least the single
+// first member. Members carry no priority of their own, unlike a
+// conversation's pinned or unread state, so the drop always reaches
+// for whichever sits last. cut reports whether anything was dropped.
+func TrimMembersToBudget(page []Member, maxBytes int) (trimmed []Member, cut bool) {
+	if len(page) <= 1 {
+		return page, false
+	}
+
+	lo, hi := 1, len(page)
+	keep := 1
+	for lo <= hi {
+		mid := (lo + hi) / 2
+
+		size, _ := EncodedSize(page[:mid])
+		if size <= maxBytes {
+			keep, lo = mid, mid+1
+			continue
+		}
+		hi = mid - 1
+	}
+
+	return page[:keep], keep < len(page)
+}

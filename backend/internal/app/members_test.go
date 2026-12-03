@@ -100,3 +100,58 @@ func TestMembers_CapsAnOversizedMemberName(t *testing.T) {
 		t.Errorf("member name at %d units, want exactly %d", n, domain.MaxDisplayNameLength)
 	}
 }
+
+// TestMembers_DropsAnOversizedMemberID reproduces a service that
+// reports a member id with no length of its own, unlike a name: ids
+// are capped the same way a mention's UserID is (domain.CapRemoteID),
+// dropped entirely rather than truncated, since a cut id could read as
+// a different, shorter real one.
+func TestMembers_DropsAnOversizedMemberID(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, false)
+	group := f.conversation(t, "group", "Group", domain.KindGroup)
+	f.members.members = []domain.Member{{ID: strings.Repeat("i", domain.MaxRemoteIDLength+1), Name: "Nadia"}}
+
+	got, err := f.commands.Members(t.Context(), group.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].ID != "" {
+		t.Errorf("Members = %+v, want the oversized id dropped to \"\"", got)
+	}
+}
+
+// TestMembers_CapsTheReplyToAByteBudget reproduces a group a hostile
+// or compromised admin inflated to the maximum member count, each at
+// its own per-field caps: the reply must still fit under
+// domain.MaxMembersPageBytes, the same byte budget conversations.list
+// gets, rather than growing without bound.
+func TestMembers_CapsTheReplyToAByteBudget(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, false)
+	group := f.conversation(t, "group", "Group", domain.KindGroup)
+
+	members := make([]domain.Member, domain.MaxGroupMembers)
+	for i := range members {
+		members[i] = domain.Member{ID: strings.Repeat("i", domain.MaxRemoteIDLength), Name: strings.Repeat("n", domain.MaxDisplayNameLength)}
+	}
+	f.members.members = members
+
+	got, err := f.commands.Members(t.Context(), group.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) == 0 {
+		t.Fatalf("Members returned 0, want at least one member kept")
+	}
+
+	size, err := domain.EncodedSize(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if size > domain.MaxMembersPageBytes {
+		t.Errorf("Members reply encodes to %d bytes, want <= %d", size, domain.MaxMembersPageBytes)
+	}
+}
