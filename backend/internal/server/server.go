@@ -49,7 +49,12 @@ func (s *Server) Start(ctx context.Context, rw io.ReadWriteCloser, commands *app
 	// soundMethods lives apart from methods' own table literal so that
 	// growing it never pushes methods.go past its line length gate.
 	maps.Copy(s.methods, soundMethods(commands))
-	s.conn = jsonrpc2.NewConn(ctx, newPlainStream(rw), s, jsonrpc2.SetLogger(s.log))
+	// jsonrpc2 marshals every reply and notification's own params or
+	// result with json.Marshal before this stream ever sees the bytes
+	// (see domain.EncodedSize), so a stream with HTML escaping turned
+	// off here would only affect the outer envelope, never the sender-
+	// controlled content a budget actually needs to bound.
+	s.conn = jsonrpc2.NewConn(ctx, jsonrpc2.NewPlainObjectStream(rw), s, jsonrpc2.SetLogger(s.log))
 }
 
 // Wait blocks until the connection closes and every request in progress

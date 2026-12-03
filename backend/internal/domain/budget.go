@@ -1,15 +1,17 @@
 package domain
 
 import (
-	"bytes"
 	"encoding/json"
 )
 
 // budget.go bounds how large one JSON-RPC reply carrying many
-// sender-controlled messages can grow, measured the same way the
-// stream actually encodes it (see server.newStream), so a page of
-// large messages can never produce the multi-megabyte line that stalls
-// the UI's single-threaded JSON parse (see docs/decisions.md).
+// sender-controlled messages can grow, measured the same way it is
+// actually put on the wire: sourcegraph/jsonrpc2's Response.SetResult
+// and Request.SetParams marshal with json.Marshal, HTML escaping and
+// all, before the connection's own stream ever sees the bytes, so a
+// page of large messages can never produce the multi-megabyte line
+// that stalls the UI's single-threaded JSON parse (see
+// docs/decisions.md).
 
 // MaxMessagesPageBytes bounds the encoded size of messages.list's own
 // messages array. A page under this is sent whole; a page over it is
@@ -17,18 +19,16 @@ import (
 // one the shell can parse without pausing noticeably.
 const MaxMessagesPageBytes = 2 << 20 // 2 MiB
 
-// EncodedSize returns how many bytes v encodes to with HTML escaping
-// off, the same setting the helper's own JSON-RPC stream uses on a
-// stdio pipe, where there is no browser to protect from it.
+// EncodedSize returns how many bytes v encodes to with json.Marshal,
+// the same call jsonrpc2 makes on every reply and notification before
+// it ever reaches the connection's stream, HTML escaping included.
 func EncodedSize(v any) (int, error) {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(v); err != nil {
+	b, err := json.Marshal(v)
+	if err != nil {
 		return 0, err
 	}
 
-	return buf.Len(), nil
+	return len(b), nil
 }
 
 // TrimMessagesToBudget drops messages from the front of page - the

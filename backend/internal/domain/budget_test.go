@@ -1,28 +1,43 @@
 package domain_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/timlittle/omamessenger/backend/internal/domain"
 )
 
-// TestEncodedSize_LeavesHTMLUnescaped checks EncodedSize matches the
-// JSON-RPC stream's own plain stdio encoding, not Go's HTML-safe
-// default, since that default is what inflates a message full of "<"
-// sixfold on the wire.
-func TestEncodedSize_LeavesHTMLUnescaped(t *testing.T) {
-	size, err := domain.EncodedSize(struct {
+// TestEncodedSize_MatchesWhatJSONRPCPutsOnTheWire checks EncodedSize
+// escapes "<" the way json.Marshal does, since that is the call
+// jsonrpc2's own Response.SetResult and Request.SetParams make before
+// the connection's stream ever sees the bytes: measuring with escaping
+// off undercounts a reply by up to sixfold.
+func TestEncodedSize_MatchesWhatJSONRPCPutsOnTheWire(t *testing.T) {
+	v := struct {
 		Text string `json:"text"`
-	}{Text: "<"})
+	}{Text: "<"}
+
+	size, err := domain.EncodedSize(v)
 	if err != nil {
 		t.Fatalf("EncodedSize: %v", err)
 	}
 
-	// `<` stays one byte (plus the newline json.Encoder always adds and
-	// the surrounding field quotes/braces), never <'s six.
-	if size > len(`{"text":"<"}`)+1 {
-		t.Fatalf("EncodedSize escaped '<': got %d bytes, want it to stay unescaped", size)
+	want, err := json.Marshal(v)
+	if err != nil {
+		t.Fatalf("json.Marshal: %v", err)
+	}
+	if size != len(want) {
+		t.Fatalf("EncodedSize(%q) = %d bytes, want %d (same as json.Marshal, escaped)", "<", size, len(want))
+	}
+
+	// A test that only compared the two sizes could still pass if
+	// EncodedSize happened to produce the same length through some
+	// other, unescaped encoding; confirm the bytes are actually bigger
+	// than the unescaped form this finding is about.
+	plain := len(`{"text":"` + "<" + `"}`)
+	if size <= plain {
+		t.Fatalf("EncodedSize(%q) = %d bytes, want more than the %d unescaped bytes", "<", size, plain)
 	}
 }
 
