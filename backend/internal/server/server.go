@@ -49,7 +49,7 @@ func (s *Server) Start(ctx context.Context, rw io.ReadWriteCloser, commands *app
 	// soundMethods lives apart from methods' own table literal so that
 	// growing it never pushes methods.go past its line length gate.
 	maps.Copy(s.methods, soundMethods(commands))
-	s.conn = jsonrpc2.NewConn(ctx, jsonrpc2.NewPlainObjectStream(rw), s, jsonrpc2.SetLogger(s.log))
+	s.conn = jsonrpc2.NewConn(ctx, newPlainStream(rw), s, jsonrpc2.SetLogger(s.log))
 }
 
 // Wait blocks until the connection closes and every request in progress

@@ -26,7 +26,10 @@ var mediaLabels = []string{"[Photo]", "[Video]", "[File]", "[Voice message]"}
 // fetched from the service right now: the page already loaded still
 // stands either way (see olderFromService), and the UI shows this as a
 // small note rather than silently stopping. A zero limit means the
-// default page size.
+// default page size. A page whose messages would encode past
+// domain.MaxMessagesPageBytes is cut down to the newest ones that fit
+// (see domain.TrimMessagesToBudget), with hasMore set so the rest
+// arrive on the next page rather than being lost.
 func (c *Commands) Messages(ctx context.Context, conversationID, beforeID string, limit int) (messages []domain.Message, hasMore, historyUnavailable bool, err error) {
 	if strings.TrimSpace(conversationID) == "" {
 		return nil, false, false, fmt.Errorf("%w: conversationId is required", ErrInvalidInput)
@@ -50,7 +53,13 @@ func (c *Commands) Messages(ctx context.Context, conversationID, beforeID string
 		return page, more, unavailable, err
 	}
 
-	return c.refreshStaleMedia(ctx, conv, beforeID, limit, page), more, unavailable, nil
+	page = c.refreshStaleMedia(ctx, conv, beforeID, limit, page)
+	page, cut := domain.TrimMessagesToBudget(page, domain.MaxMessagesPageBytes)
+
+	// Trimming a page that was itself the last one leaves messages the
+	// store had no more of, but the UI did not yet see; hasMore must
+	// say so, or they are lost rather than reached on the next page.
+	return page, more || cut, unavailable, nil
 }
 
 // refreshStaleMedia asks the service to re-report any messages in page
