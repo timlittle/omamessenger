@@ -120,26 +120,24 @@ function messageBytes(message) {
 // windowNewest drops rows past cap, or past maxBytes of cumulative
 // message.bytes, from the oldest end of a newest-first array, so a
 // flood of live messages never grows the window past a fixed bound;
-// the highlighted row falls out like any other once it ages past cap
-// (see docs/decisions.md). minKeep (default 1) is the fewest rows ever
-// dropped to, from the newest end: an update that grows an
-// already-loaded row's own bytes passes its own position + 1 here, so
-// re-windowing after the resize can still evict older rows without
-// ever evicting the row that just changed. rows is never mutated.
-function windowNewest(rows, cap, maxBytes, minKeep) {
+// the highlighted row falls out like any other once it ages past cap,
+// and so does a row whose own growth is what pushed the window over
+// budget - the only row never dropped is the newest one, so there is
+// always something to show (see docs/decisions.md). rows is never
+// mutated.
+function windowNewest(rows, cap, maxBytes) {
   const budget = maxBytes === undefined ? Infinity : maxBytes;
-  const floor = minKeep === undefined ? 1 : minKeep;
 
   let bytes = 0;
   let keep = rows.length;
   for (let i = 0; i < rows.length; i++) {
     bytes += rows[i].bytes || 0;
-    if (i >= floor && (i >= cap || bytes > budget)) {
+    if (i >= 1 && (i >= cap || bytes > budget)) {
       keep = i;
       break;
     }
   }
-  keep = Math.max(keep, floor);
+  keep = Math.max(keep, 1);
 
   return keep >= rows.length ? rows : rows.slice(0, keep);
 }
@@ -148,7 +146,10 @@ function windowNewest(rows, cap, maxBytes, minKeep) {
 // bytes changed - a reaction, a media update, a mediaPath or verdict
 // change, anything that touches a row without going through a full
 // message upsert - evicting oldest rows exactly like a new insert
-// does, but never the row whose size just changed. protectId is
+// does. The resized row re-windows like any other: if it is itself
+// the oldest row left over budget, it is the one dropped too, so
+// _order can never be left over MAX_LOADED_BYTES after a resize - the
+// only row windowNewest ever protects is the newest one. protectId is
 // reported evicted the same way applyUpsert reports it. Does nothing
 // when id is not loaded.
 function resizeLoaded(order, index, id, bytes, cap, maxBytes, protectId) {
@@ -157,7 +158,7 @@ function resizeLoaded(order, index, id, bytes, cap, maxBytes, protectId) {
 
   order[at] = Object.assign({}, order[at], { bytes });
 
-  const windowed = windowNewest(order, cap, maxBytes, at + 1);
+  const windowed = windowNewest(order, cap, maxBytes);
   const evicted = order.length - windowed.length;
   const protectIdEvicted = evicted > 0 && !!protectId && order.slice(windowed.length).some((r) => r.id === protectId);
 
@@ -233,9 +234,14 @@ function applyUpsert(order, index, message, cap, protectId, maxBytes) {
   // An old message inserted into an already-full window can itself
   // land past the cap and be the one evicted; nothing was actually
   // added to the visible window, so at and touched must say so rather
-  // than naming a position past windowed's own end.
+  // than naming a position past windowed's own end. Either way, every
+  // row windowNewest drops from order must be reported so the caller
+  // removes exactly those from the model: when the new row is not the
+  // one dropped (inserted), order.length already counts it; when it is
+  // the one dropped, subtract it back out so evicted counts only the
+  // already-loaded rows that must still be removed from the model.
   const inserted = insertAt < windowed.length;
-  const evicted = inserted ? order.length - windowed.length : 0;
+  const evicted = order.length - windowed.length - (inserted ? 0 : 1);
   const protectIdEvicted = evicted > 0 && !!protectId && order.slice(windowed.length).some((r) => r.id === protectId);
   const nextIndex = reindex(windowed);
 
@@ -244,6 +250,8 @@ function applyUpsert(order, index, message, cap, protectId, maxBytes) {
     if (insertAt > 0) touched.push(insertAt - 1);
     touched.push(insertAt);
     if (evicted > 0 && windowed.length > 0) touched.push(windowed.length - 1);
+  } else if (evicted > 0 && windowed.length > 0) {
+    touched.push(windowed.length - 1);
   }
 
   return { update: false, inserted, at: inserted ? insertAt : -1, order: windowed, index: nextIndex, evicted, protectIdEvicted, touched };

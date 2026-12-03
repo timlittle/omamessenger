@@ -573,23 +573,6 @@ test('windowNewest ignores maxBytes when it is left out', () => {
   assert.strictEqual(Timeline.windowNewest(rows, 100), rows);
 });
 
-// windowNewest's minKeep protects a prefix from eviction - an edit
-// re-windowing after its own row grew passes its own position + 1, so
-// the row that just changed is never the one dropped even though it
-// may be what pushed the total over budget.
-
-test('windowNewest with minKeep never cuts before that many rows, even over budget', () => {
-  const rows = [{ id: 'a', bytes: 5 }, { id: 'b', bytes: 1000 }, { id: 'c', bytes: 5 }];
-  const result = Timeline.windowNewest(rows, 100, 20, 2);
-  assert.deepEqual(result.map((r) => r.id), ['a', 'b']);
-});
-
-test('windowNewest with minKeep still evicts rows past it once the budget is exceeded there', () => {
-  const rows = [{ id: 'a', bytes: 5 }, { id: 'b', bytes: 5 }, { id: 'c', bytes: 5 }, { id: 'd', bytes: 1000 }];
-  const result = Timeline.windowNewest(rows, 100, 20, 2);
-  assert.deepEqual(result.map((r) => r.id), ['a', 'b', 'c']);
-});
-
 // messageBytes: the size windowNewest and applyUpsert budget against.
 // It counts every string field row() stores, not just text and media,
 // since each one is sender-controlled and takes up real memory in the
@@ -852,6 +835,170 @@ test('applyUpsert does not insert or touch anything when the new message is itse
   assert.deepEqual(result.index, { b: 0, a: 1 });
 });
 
+test('applyUpsert evicts an existing row too when an unloaded insert pushes cumulative bytes past budget before its own cut point', () => {
+  // The new message does not survive (it is older than everything and
+  // the window is already at its byte ceiling), but inserting it still
+  // shifts the cumulative-bytes count for every row after it, which can
+  // itself now cross the budget earlier than before. That existing row
+  // must still be evicted from the model, not left loaded with nothing
+  // in _order pointing at it.
+  const order = [{ id: 'b', created: 20, bytes: 5 }, { id: 'a', created: 10, bytes: 5 }, { id: 'c', created: 0, bytes: 5 }];
+  const index = Timeline.reindex(order);
+
+  const result = Timeline.applyUpsert(order, index, { id: 'z', created: 5, text: 'x'.repeat(10) }, 100, '', 16);
+  assert.strictEqual(result.inserted, false);
+  assert.strictEqual(result.at, -1);
+  assert.strictEqual(result.evicted, 1);
+  assert.deepEqual(result.order.map((r) => r.id), ['b', 'a']);
+  assert.deepEqual(result.touched, [1]);
+});
+
+// The security finding this guards directly: resizeLoaded's old
+// minKeep protection let an edit grow the oldest loaded row past
+// MAX_LOADED_BYTES and leave it there; the next insert of an even
+// older message then landed past the already-oversized window,
+// windowNewest cut at or before the grown row, and applyUpsert
+// reported inserted=false/evicted=0 - so MessageTimeline.upsert
+// removed nothing from the model even though the grown row (and the
+// new one) had both fallen out of _order. Fixing resizeLoaded alone
+// keeps _order within budget after the edit, so the following insert
+// never sees an over-budget window to begin with.
+
+test('an over-budget update followed by an older insert never leaves _order over budget or the new row silently stray', () => {
+  const order = [{ id: 'b', created: 20, bytes: 5 }, { id: 'a', created: 10, bytes: 5 }];
+  const index = Timeline.reindex(order);
+
+  // Grow "a", the oldest loaded row, past the whole budget - the bug's
+  // first step.
+  const resized = Timeline.resizeLoaded(order, index, 'a', 1000, 100, 20);
+  const total = resized.order.reduce((sum, r) => sum + (r.bytes || 0), 0);
+  assert.ok(total <= 20, `_order held ${total} bytes after the resize, want <= 20`);
+
+  // Insert a message older than everything still loaded - the bug's
+  // second step.
+  const result = Timeline.applyUpsert(resized.order, resized.index, { id: 'z', created: 1 }, 100, '', 20);
+  const finalTotal = result.order.reduce((sum, r) => sum + (r.bytes || 0), 0);
+  assert.ok(finalTotal <= 20, `_order held ${finalTotal} bytes after the insert, want <= 20`);
+
+  // Whatever windowNewest decided to keep must be exactly what the
+  // caller is told to reflect in the model: nothing dropped from
+  // _order can be left loaded with no entry pointing at it.
+  const keptIds = new Set(result.order.map((r) => r.id));
+  if (result.inserted) assert.ok(keptIds.has('z'));
+});
+
+// Property test: a long, randomised mix of inserts, updates, resizes
+// and append-older pages, driving a plain array standing in for
+// messagesModel exactly the way MessageTimeline.qml's own upsert/
+// _resizeBy/_appendOlder drive the real ListModel from applyUpsert,
+// resizeLoaded and windowNewest's results. After every single step,
+// the simulated model's ids must equal _order's ids, in the same
+// order, and _order's total bytes must never exceed MAX_LOADED_BYTES.
+
+// mulberry32 is a small, deterministic PRNG so a failure is
+// reproducible without needing to print and replay a seed by hand.
+function mulberry32(seed) {
+  let a = seed;
+  return function random() {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// simulateUpsert mirrors MessageTimeline.upsert's own sequence of
+// model edits, but against a plain array of ids instead of a real
+// ListModel.
+function simulateUpsert(model, order, index, message, cap, maxBytes) {
+  const result = Timeline.applyUpsert(order, index, message, cap, '', maxBytes);
+  if (result.update) {
+    model[result.at] = message.id;
+  } else if (result.inserted) {
+    model.splice(result.at, 0, message.id);
+  }
+  if (result.evicted > 0) model.splice(result.order.length, result.evicted);
+  return { order: result.order, index: result.index };
+}
+
+// simulateResize mirrors MessageTimeline._resizeBy.
+function simulateResize(model, order, index, id, bytes, cap, maxBytes) {
+  const result = Timeline.resizeLoaded(order, index, id, bytes, cap, maxBytes, '');
+  if (result.evicted > 0) model.splice(result.order.length, result.evicted);
+  return { order: result.order, index: result.index };
+}
+
+// simulateAppendOlder mirrors MessageTimeline._appendOlder: each page
+// row is spliced into both the model and order at its time-ordered
+// position, then the combined result is windowed down together.
+function simulateAppendOlder(model, order, page, cap, maxBytes) {
+  const shown = new Set(order.map((o) => o.id));
+  const next = order.slice();
+  for (const m of page) {
+    if (shown.has(m.id)) continue;
+
+    const at = Timeline.insertIndex(next, m);
+    next.splice(at, 0, m);
+    model.splice(at, 0, m.id);
+    shown.add(m.id);
+  }
+
+  const windowed = Timeline.windowNewest(next, cap, maxBytes);
+  const evicted = next.length - windowed.length;
+  if (evicted > 0) model.splice(windowed.length, evicted);
+  return windowed;
+}
+
+test('a random mix of insert, update, resize and append-older keeps the model and _order in lockstep, within budget', () => {
+  const cap = 40;
+  const maxBytes = 2000;
+  const random = mulberry32(12345);
+
+  let model = [];
+  let order = [];
+  let index = {};
+  let nextId = 0;
+  let nextCreated = 1_000_000;
+
+  for (let step = 0; step < 3000; step++) {
+    const pick = random();
+
+    if (pick < 0.4 || order.length === 0) {
+      // Insert a brand new message, newest so far.
+      const id = `m${nextId++}`;
+      const created = nextCreated++;
+      const message = { id, created, text: 'x'.repeat(Math.floor(random() * 300)) };
+      ({ order, index } = simulateUpsert(model, order, index, message, cap, maxBytes));
+    } else if (pick < 0.7) {
+      // Update an already-loaded row, growing or shrinking it.
+      const target = order[Math.floor(random() * order.length)];
+      const message = { id: target.id, created: target.created, text: 'x'.repeat(Math.floor(random() * 500)) };
+      ({ order, index } = simulateUpsert(model, order, index, message, cap, maxBytes));
+    } else if (pick < 0.85) {
+      // Resize an already-loaded row outside a full upsert, such as a
+      // reaction or a mediaPath change.
+      const target = order[Math.floor(random() * order.length)];
+      const bytes = Math.floor(random() * 500);
+      ({ order, index } = simulateResize(model, order, index, target.id, bytes, cap, maxBytes));
+    } else {
+      // Load an older page, some of it possibly already loaded.
+      const oldestCreated = order.length > 0 ? order[order.length - 1].created : nextCreated;
+      const page = [];
+      for (let i = 0; i < 5; i++) {
+        const created = oldestCreated - 1 - i;
+        page.push({ id: `m${nextId++}`, created, bytes: Math.floor(random() * 300) });
+      }
+      order = simulateAppendOlder(model, order, page, cap, maxBytes);
+      index = Timeline.reindex(order);
+    }
+
+    assert.deepEqual(model, order.map((r) => r.id), `model drifted from _order after step ${step}`);
+    const total = order.reduce((sum, r) => sum + (r.bytes || 0), 0);
+    assert.ok(total <= maxBytes, `step ${step}: loaded bytes ${total} exceeded maxBytes ${maxBytes}`);
+    assert.ok(order.length <= cap, `step ${step}: loaded rows ${order.length} exceeded cap ${cap}`);
+  }
+});
+
 test('applyRemove drops a loaded row and marks its newer neighbour touched', () => {
   const order = [{ id: 'c', created: 30 }, { id: 'b', created: 20 }, { id: 'a', created: 10 }];
   const index = Timeline.reindex(order);
@@ -896,13 +1043,27 @@ test('resizeLoaded evicts the oldest rows once a resize pushes cumulative bytes 
   assert.deepEqual(result.order.map((r) => r.id), ['b']);
 });
 
-test('resizeLoaded never evicts the row whose own size just changed, even though its growth is what forced the eviction', () => {
+test('resizeLoaded evicts the row whose own size just changed too, once it alone busts the budget and it is not the newest', () => {
+  // The oldest-row-grows-without-eviction bug: resizeLoaded used to
+  // protect the row that just changed by position, no matter how far
+  // over budget it left the window. It now re-windows exactly like
+  // any other insert - the row that grew can fall out with everything
+  // older than it if it is not the newest row loaded.
   const order = [{ id: 'b', created: 20, bytes: 5 }, { id: 'a', created: 10, bytes: 5 }, { id: 'c', created: 5, bytes: 5 }];
   const index = Timeline.reindex(order);
 
   const result = Timeline.resizeLoaded(order, index, 'a', 1000, 100, 20);
+  assert.strictEqual(result.evicted, 2);
+  assert.deepEqual(result.order.map((r) => r.id), ['b']);
+});
+
+test('resizeLoaded never evicts the newest row, even when its own growth alone busts the budget', () => {
+  const order = [{ id: 'b', created: 20, bytes: 5 }, { id: 'a', created: 10, bytes: 5 }];
+  const index = Timeline.reindex(order);
+
+  const result = Timeline.resizeLoaded(order, index, 'b', 1000, 100, 20);
   assert.strictEqual(result.evicted, 1);
-  assert.deepEqual(result.order.map((r) => r.id), ['b', 'a']);
+  assert.deepEqual(result.order.map((r) => r.id), ['b']);
 });
 
 test('resizeLoaded does nothing for an id that is not loaded', () => {

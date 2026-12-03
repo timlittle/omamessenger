@@ -23,7 +23,11 @@
 // actually moving around them in messagesModel; and that an edit or a
 // reaction growing an already-loaded row's own size re-windows past
 // Timeline.MAX_LOADED_BYTES the same way a new message arriving does,
-// without ever evicting the row that just grew.
+// never evicting the row that just grew while it is still the newest
+// loaded, but evicting it like any other once it is not - and that
+// growing the oldest loaded row past budget, then inserting an even
+// older message and loading an older page on top, never leaves
+// messagesModel and _order out of step with each other.
 import QtQuick
 import Quickshell
 import "ui/controllers"
@@ -111,6 +115,22 @@ ShellRoot {
   // own, already-asserted state.
   MessageTimeline {
     id: annotationTimeline
+  }
+
+  // attackService answers attackTimeline's one loadOlder call with a
+  // small older page, for checkGrowOldestThenInsertOlderKeepsRowsInStep.
+  QtObject {
+    id: attackService
+
+    function request(method: string, params: var, callback: var): void {
+      callback(null, { hasMore: false, messages: [root.photoMessage("atk-page1", 0), root.photoMessage("atk-page2", -1)] });
+    }
+  }
+
+  // attackTimeline is its own, empty MessageTimeline for the attack
+  // sequence below, isolated from every other check's own state.
+  MessageTimeline {
+    id: attackTimeline
   }
 
   Timer {
@@ -260,7 +280,50 @@ ShellRoot {
     if (!root.checkEditGrowthEvictsOldestRowsPastByteBudget()) return;
     if (!root.checkSetReactionsEvictsOldestRowsPastByteBudget()) return;
     if (!root.checkAnnotationsStayAlignedThroughInsertAndRemove()) return;
+    if (!root.checkGrowOldestThenInsertOlderKeepsRowsInStep()) return;
     root.checkLoadOlderDropsStaleReply();
+  }
+
+  // checkGrowOldestThenInsertOlderKeepsRowsInStep reproduces the
+  // security finding end to end, through the real controller: fill a
+  // small window with photo messages, grow the oldest loaded row's
+  // text past Timeline.MAX_LOADED_BYTES (an edit landing through
+  // message.updated, resizeLoaded's own re-window), insert a message
+  // older than everything still loaded (a live message arriving out
+  // of order), then load an older page on top (_appendOlder). An
+  // earlier version left the grown row stuck in messagesModel with no
+  // entry in _order, so messagesModel.count and _order.length must
+  // come out equal here, and media(id) for every row still loaded
+  // must read back its own photo, never a neighbour's - the exact
+  // corruption an off-by-one _index would cause. Returns false, having
+  // already called Check.fail, on the first thing that does not hold.
+  function checkGrowOldestThenInsertOlderKeepsRowsInStep(): bool {
+    for (let i = 0; i < 5; i++) attackTimeline.upsert(root.photoMessage("atk" + i, 10 + i), false, "");
+
+    // atk0 (created 10) is the oldest loaded row.
+    const grown = Object.assign(root.photoMessage("atk0", 10), { text: "x".repeat(Timeline.MAX_LOADED_BYTES) });
+    attackTimeline.upsert(grown, false, "");
+
+    attackTimeline.upsert(root.photoMessage("atkOld", 1), false, "");
+    attackTimeline.loadOlder(attackService, "attack-chat", () => true, false);
+
+    if (attackTimeline.model.count !== attackTimeline._order.length) {
+      return Check.fail("messagesModel has " + attackTimeline.model.count + " rows but _order has " + attackTimeline._order.length + " entries after the attack sequence");
+    }
+
+    const ids = attackTimeline.ids();
+    for (const id of ids) {
+      const row = attackTimeline.find(id);
+      if (!row || row.id !== id) {
+        return Check.fail("find(" + id + ") returned a different row's own data: " + JSON.stringify(row));
+      }
+      const media = attackTimeline.media(id);
+      if (!media || media.kind !== "photo") {
+        return Check.fail("media(" + id + ") did not return its own photo: " + JSON.stringify(media));
+      }
+    }
+
+    return true;
   }
 
   // checkWindowingCapsLoadedRows floods windowTimeline with more live

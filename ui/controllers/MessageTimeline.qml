@@ -140,14 +140,19 @@ Item {
     if (result.update) {
       const merged = Timeline.mergeRow(messagesModel.get(result.at), message);
       messagesModel.set(result.at, Timeline.row(merged));
-      root._evict(result.evicted);
     } else if (result.inserted) {
       messagesModel.insert(result.at, Timeline.row(message));
       root._insertAnnotation(result.at);
-      root._evict(result.evicted);
     }
+    // Even when the new message itself falls past the window and is
+    // never inserted, windowing it in can still have pushed other,
+    // already-loaded rows out: evicted must be removed from the model
+    // either way, or it drifts out of step with _order (see
+    // docs/decisions.md).
+    root._evict(result.evicted);
 
     root._reannotateTouched(result.touched, isGroup);
+    root._reconcile();
     return !!result.protectIdEvicted;
   }
 
@@ -163,6 +168,7 @@ Item {
     messagesModel.remove(result.at);
     root._removeAnnotation(result.at);
     root._reannotateTouched(result.touched, isGroup);
+    root._reconcile();
   }
 
   // messageById returns a loaded message's full data, or null when it is
@@ -393,6 +399,7 @@ Item {
     root._order = windowed;
     root._index = Timeline.reindex(windowed);
     root.annotations = Timeline.annotate(loaded, isGroup, Date.now());
+    root._reconcile();
   }
 
   // _snapshot copies the loaded messages, newest first.
@@ -436,6 +443,19 @@ Item {
     root.hasMore = true;
   }
 
+  // _reconcile is a cheap defence-in-depth guard: messagesModel and
+  // _order must always have the same length and the same row at each
+  // position, since every lookup above trusts _index's positions to
+  // still point at the right model row. If a bug ever lets them drift
+  // apart, trim the model back down to _order's length rather than
+  // leave a stray row loaded forever with no entry pointing at it.
+  function _reconcile(): void {
+    if (messagesModel.count === root._order.length) return;
+
+    console.warn("MessageTimeline: model has", messagesModel.count, "rows but _order has", root._order.length, "- reconciling");
+    if (messagesModel.count > root._order.length) messagesModel.remove(root._order.length, messagesModel.count - root._order.length);
+  }
+
   // _resizeBy re-windows the loaded rows after id's own row grew or
   // shrank by delta bytes - a reaction, a media update, a mediaPath or
   // verdict change - evicting oldest rows exactly like a new message
@@ -453,6 +473,7 @@ Item {
     root._order = result.order;
     root._index = result.index;
     root._evict(result.evicted);
+    root._reconcile();
   }
 
   // _reannotateTouched recomputes the annotation at each of indices only,
