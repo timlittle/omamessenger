@@ -218,6 +218,33 @@ func TestSend_WithReplyToAContactsMessageCarriesThatSendersID(t *testing.T) {
 	}
 }
 
+// TestSend_WithReplyToOwnMessageMarksSenderAsSelf confirms a reply to
+// one of this account's own messages carries "self" as the quote's
+// sender, not the "" an outgoing message is stored with: a connector's
+// own cached key for the quoted message can have been poisoned by a
+// group member reusing its id (see docs/decisions.md), and "" would
+// tell the connector to fall back to that cache instead of crediting
+// the quote correctly.
+func TestSend_WithReplyToOwnMessageMarksSenderAsSelf(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, false)
+	f.conversation(t, "chat", "Chat", domain.KindDirect)
+
+	quoted, err := f.commands.Send(t.Context(), "chat", "original", app.SendOptions{AttachmentPath: "", ReplyToID: "", Mentions: nil})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	reply, err := f.commands.Send(t.Context(), "chat", "sure", app.SendOptions{AttachmentPath: "", ReplyToID: quoted.ID, Mentions: nil})
+	if err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	if reply.ReplyTo == nil || reply.ReplyTo.SenderID != "self" {
+		t.Errorf("reply.ReplyTo = %+v, want SenderID self for a quote of this account's own message", reply.ReplyTo)
+	}
+}
+
 func TestSend_RefusedMessageIsFailedNotAnError(t *testing.T) {
 	t.Parallel()
 

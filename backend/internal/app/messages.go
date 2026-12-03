@@ -202,8 +202,12 @@ func (c *Commands) Send(ctx context.Context, conversationID, text string, opts S
 
 // resolveReplyTo turns a local message id to reply to into the Reply a
 // connector can thread the new message under: the quoted message's
-// remote id (empty if the service has not assigned one yet), its sender
-// and a short excerpt of its text. An empty replyToID means no reply.
+// remote id (empty if the service has not assigned one yet), its
+// sender identity (senderIdentity: "self" for one of this account's
+// own, otherwise its stored sender id) and a short excerpt of its
+// text. The identity, not the bare stored SenderID, is what a connector
+// trusts over its own cached key, which a reused message id can have
+// poisoned (see docs/decisions.md). An empty replyToID means no reply.
 func (c *Commands) resolveReplyTo(ctx context.Context, conversationID, replyToID string) (*domain.Reply, error) {
 	if replyToID == "" {
 		return nil, nil
@@ -219,7 +223,7 @@ func (c *Commands) resolveReplyTo(ctx context.Context, conversationID, replyToID
 	}
 
 	return &domain.Reply{
-		RemoteID: quoted.RemoteID, SenderID: quoted.SenderID, SenderName: quoted.SenderName,
+		RemoteID: quoted.RemoteID, SenderID: senderIdentity(quoted), SenderName: quoted.SenderName,
 		Text: domain.Excerpt(quoted.Text),
 	}, nil
 }
