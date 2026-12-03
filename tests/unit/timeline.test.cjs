@@ -573,10 +573,31 @@ test('windowNewest ignores maxBytes when it is left out', () => {
   assert.strictEqual(Timeline.windowNewest(rows, 100), rows);
 });
 
-// messageBytes: the size windowNewest and applyUpsert budget against.
+// windowNewest's minKeep protects a prefix from eviction - an edit
+// re-windowing after its own row grew passes its own position + 1, so
+// the row that just changed is never the one dropped even though it
+// may be what pushed the total over budget.
 
-test('messageBytes counts a message\'s own text length', () => {
-  assert.strictEqual(Timeline.messageBytes({ text: 'hello' }), 5);
+test('windowNewest with minKeep never cuts before that many rows, even over budget', () => {
+  const rows = [{ id: 'a', bytes: 5 }, { id: 'b', bytes: 1000 }, { id: 'c', bytes: 5 }];
+  const result = Timeline.windowNewest(rows, 100, 20, 2);
+  assert.deepEqual(result.map((r) => r.id), ['a', 'b']);
+});
+
+test('windowNewest with minKeep still evicts rows past it once the budget is exceeded there', () => {
+  const rows = [{ id: 'a', bytes: 5 }, { id: 'b', bytes: 5 }, { id: 'c', bytes: 5 }, { id: 'd', bytes: 1000 }];
+  const result = Timeline.windowNewest(rows, 100, 20, 2);
+  assert.deepEqual(result.map((r) => r.id), ['a', 'b', 'c']);
+});
+
+// messageBytes: the size windowNewest and applyUpsert budget against.
+// It counts every string field row() stores, not just text and media,
+// since each one is sender-controlled and takes up real memory in the
+// loaded window.
+
+test('messageBytes counts a message\'s own text length on top of row()\'s fixed overhead', () => {
+  const base = Timeline.messageBytes({ text: '' });
+  assert.strictEqual(Timeline.messageBytes({ text: 'hello' }), base + 5);
 });
 
 test('messageBytes adds the media object\'s JSON length, including an inline thumb', () => {
@@ -585,8 +606,42 @@ test('messageBytes adds the media object\'s JSON length, including an inline thu
   assert.ok(withThumb > withoutThumb + 900, `expected the thumb to dominate the size: ${withThumb} vs ${withoutThumb}`);
 });
 
-test('messageBytes is zero for a message with no text and no media', () => {
-  assert.strictEqual(Timeline.messageBytes({ text: '' }), 0);
+test('messageBytes is just row()\'s own fixed overhead for a message with nothing else set', () => {
+  // row() always writes reactions, mentions and formatting as "[]"
+  // when a message carries none; this is that floor, not zero.
+  assert.strictEqual(Timeline.messageBytes({ text: '' }), Timeline.rowBytes(Timeline.row({ text: '' })));
+  assert.ok(Timeline.messageBytes({ text: '' }) > 0);
+});
+
+test('messageBytes counts a reply-to quote\'s own JSON', () => {
+  const base = Timeline.messageBytes({ text: '' });
+  const withReply = Timeline.messageBytes({ text: '', replyTo: { id: 'm1', text: 'quoted', senderName: 'Alex' } });
+  assert.ok(withReply > base + 20, `expected the reply quote to add real bytes: ${withReply} vs ${base}`);
+});
+
+test('messageBytes counts mentions and rich-text formatting spans', () => {
+  const base = Timeline.messageBytes({ text: '@alex hi' });
+  const withExtras = Timeline.messageBytes({
+    text: '@alex hi',
+    mentions: [{ userId: 'alex', start: 0, end: 5 }],
+    formatting: [{ start: 0, end: 5, kind: 'bold' }]
+  });
+  assert.ok(withExtras > base, `expected mentions and formatting to add bytes: ${withExtras} vs ${base}`);
+});
+
+test('messageBytes counts the sender\'s own name, a plain field row() passes through unchanged', () => {
+  const base = Timeline.messageBytes({ text: 'hi', senderId: 's1', senderName: '' });
+  const withName = Timeline.messageBytes({ text: 'hi', senderId: 's1', senderName: 'x'.repeat(200) });
+  assert.strictEqual(withName, base + 200);
+});
+
+// rowBytes: the same count, taken directly from an already-built row,
+// for a caller (MessageTimeline.qml's setters) that only has the
+// ListModel row, never the original message, to measure.
+
+test('rowBytes sums only the row\'s string fields, ignoring booleans and numbers', () => {
+  const bytes = Timeline.rowBytes({ text: 'hi', mediaPlayable: true, retryAt: 123456789, mediaPath: '' });
+  assert.strictEqual(bytes, 2);
 });
 
 // reindex: building an id -> position map from a newest-first list.
@@ -678,6 +733,41 @@ test('applyUpsert updates an existing row in place and marks it and its newer ne
   assert.strictEqual(result.at, 1);
   assert.deepEqual(result.touched.slice().sort(), [0, 1]);
   assert.strictEqual(result.evicted, 0);
+});
+
+// An edit's own update branch used to never re-window at all: growing
+// an already-loaded row's text or media could push the window past
+// maxBytes with nothing ever evicted to bring it back under (see
+// docs/decisions.md).
+
+test('applyUpsert evicts older rows once an edit alone pushes cumulative bytes past maxBytes', () => {
+  const order = [{ id: 'b', created: 20, bytes: 10 }, { id: 'a', created: 10, bytes: 10 }];
+  const index = Timeline.reindex(order);
+
+  const result = Timeline.applyUpsert(order, index, { id: 'b', created: 20, text: 'x'.repeat(50) }, 100, '', 20);
+  assert.strictEqual(result.update, true);
+  assert.strictEqual(result.evicted, 1);
+  assert.deepEqual(result.order.map((r) => r.id), ['b']);
+});
+
+test('applyUpsert never evicts the row an edit just grew, even when it alone busts the budget', () => {
+  // The edited row is the newest here, so a window that evicted it to
+  // make room for its own growth would show nothing at all.
+  const order = [{ id: 'a', created: 10, bytes: 5 }];
+  const index = Timeline.reindex(order);
+
+  const result = Timeline.applyUpsert(order, index, { id: 'a', created: 10, text: 'x'.repeat(50) }, 100, '', 20);
+  assert.strictEqual(result.update, true);
+  assert.deepEqual(result.order.map((r) => r.id), ['a']);
+});
+
+test('applyUpsert reports the protected id evicted when an edit elsewhere pushes it out', () => {
+  const order = [{ id: 'b', created: 20, bytes: 10 }, { id: 'a', created: 10, bytes: 10 }];
+  const index = Timeline.reindex(order);
+
+  const result = Timeline.applyUpsert(order, index, { id: 'b', created: 20, text: 'x'.repeat(50) }, 100, 'a', 20);
+  assert.strictEqual(result.evicted, 1);
+  assert.strictEqual(result.protectIdEvicted, true);
 });
 
 test('applyUpsert inserts a brand new message by time and marks the insertion point and its newer neighbour touched', () => {
@@ -790,6 +880,71 @@ test('applyRemove of the only loaded row touches nothing, since it had no newer 
   const result = Timeline.applyRemove(order, index, 'a');
   assert.deepEqual(result.order, []);
   assert.deepEqual(result.touched, []);
+});
+
+// resizeLoaded: re-windowing after a loaded row's own bytes changed
+// outside a full message upsert (a reaction, a media update, a
+// mediaPath or verdict change). MessageTimeline.qml's setters call
+// this directly, since they only ever touch one field at a time.
+
+test('resizeLoaded evicts the oldest rows once a resize pushes cumulative bytes past maxBytes', () => {
+  const order = [{ id: 'b', created: 20, bytes: 10 }, { id: 'a', created: 10, bytes: 10 }];
+  const index = Timeline.reindex(order);
+
+  const result = Timeline.resizeLoaded(order, index, 'b', 50, 100, 20);
+  assert.strictEqual(result.evicted, 1);
+  assert.deepEqual(result.order.map((r) => r.id), ['b']);
+});
+
+test('resizeLoaded never evicts the row whose own size just changed, even though its growth is what forced the eviction', () => {
+  const order = [{ id: 'b', created: 20, bytes: 5 }, { id: 'a', created: 10, bytes: 5 }, { id: 'c', created: 5, bytes: 5 }];
+  const index = Timeline.reindex(order);
+
+  const result = Timeline.resizeLoaded(order, index, 'a', 1000, 100, 20);
+  assert.strictEqual(result.evicted, 1);
+  assert.deepEqual(result.order.map((r) => r.id), ['b', 'a']);
+});
+
+test('resizeLoaded does nothing for an id that is not loaded', () => {
+  const order = [{ id: 'a', created: 10, bytes: 10 }];
+  const index = Timeline.reindex(order);
+
+  const result = Timeline.resizeLoaded(order, index, 'missing', 1000, 100, 20);
+  assert.strictEqual(result.evicted, 0);
+  assert.strictEqual(result.order, order);
+});
+
+test('resizeLoaded reports the protected id evicted when it is the one pushed out', () => {
+  const order = [{ id: 'b', created: 20, bytes: 10 }, { id: 'a', created: 10, bytes: 10 }];
+  const index = Timeline.reindex(order);
+
+  const result = Timeline.resizeLoaded(order, index, 'b', 50, 100, 20, 'a');
+  assert.strictEqual(result.protectIdEvicted, true);
+});
+
+// The security finding this guards directly: many small rows, each
+// later edited to grow well past its own starting size, must still
+// keep the loaded window's total under MAX_LOADED_BYTES throughout,
+// not just at the moment each one first arrives.
+
+test('a flood of edits growing many loaded rows keeps the total under MAX_LOADED_BYTES', () => {
+  let order = [];
+  let index = {};
+
+  for (let i = 0; i < 200; i++) {
+    const result = Timeline.applyUpsert(order, index, { id: `m${i}`, created: i, text: 'x' }, 2000, '', Timeline.MAX_LOADED_BYTES);
+    order = result.order;
+    index = result.index;
+  }
+
+  for (let i = 0; i < 200; i++) {
+    const result = Timeline.applyUpsert(order, index, { id: `m${i}`, created: i, text: 'x'.repeat(500_000) }, 2000, '', Timeline.MAX_LOADED_BYTES);
+    order = result.order;
+    index = result.index;
+
+    const total = order.reduce((sum, row) => sum + (row.bytes || 0), 0);
+    assert.ok(total <= Timeline.MAX_LOADED_BYTES, `row ${i}: loaded bytes ${total} exceeded the cap after its own edit`);
+  }
 });
 
 // annotateForPair: the per-row half of annotate(), so a caller that

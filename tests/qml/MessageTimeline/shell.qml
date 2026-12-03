@@ -20,7 +20,10 @@
 // at either end - a security review found upsert and remove each only
 // rewrote the one or two positions their own touched list named,
 // without ever shifting every other row's own entry to match the rows
-// actually moving around them in messagesModel.
+// actually moving around them in messagesModel; and that an edit or a
+// reaction growing an already-loaded row's own size re-windows past
+// Timeline.MAX_LOADED_BYTES the same way a new message arriving does,
+// without ever evicting the row that just grew.
 import QtQuick
 import Quickshell
 import "ui/controllers"
@@ -76,6 +79,13 @@ ShellRoot {
   // messages never disturbs timeline's own, already-asserted state.
   MessageTimeline {
     id: windowTimeline
+  }
+
+  // byteTimeline is its own, empty MessageTimeline for the byte-budget
+  // eviction checks below (an edit, a reaction, a mediaPath update),
+  // isolated from windowTimeline's own row-cap flood.
+  MessageTimeline {
+    id: byteTimeline
   }
 
   MessageTimeline {
@@ -247,6 +257,8 @@ ShellRoot {
     if (!root.checkUpsertKeepsVerifiedDimensionsAcrossUnrelatedUpdate()) return;
     if (!root.checkWindowingCapsLoadedRows()) return;
     if (!root.checkWindowingCapIsAbsoluteEvenWithHighlightedId()) return;
+    if (!root.checkEditGrowthEvictsOldestRowsPastByteBudget()) return;
+    if (!root.checkSetReactionsEvictsOldestRowsPastByteBudget()) return;
     if (!root.checkAnnotationsStayAlignedThroughInsertAndRemove()) return;
     root.checkLoadOlderDropsStaleReply();
   }
@@ -312,6 +324,62 @@ ShellRoot {
     }
     if (evictedSignalled !== 1) {
       return Check.fail("upsert should report the highlighted row's own eviction exactly once, got " + evictedSignalled);
+    }
+
+    return true;
+  }
+
+  // checkEditGrowthEvictsOldestRowsPastByteBudget reproduces the
+  // security finding directly: upsert's own update branch (an edit
+  // landing through message.updated) used to never re-window at all,
+  // so growing an already-loaded message's text could push the window
+  // past Timeline.MAX_LOADED_BYTES with nothing ever evicted to bring
+  // it back under. Editing the newest message in a small, byte-capped
+  // timeline to carry text the size of the whole budget must evict the
+  // other, oldest rows - never the row just edited - and report the
+  // highlighted row's own eviction when that is what the edit pushed
+  // out. Returns false, having already called Check.fail, on the
+  // first thing that does not hold.
+  function checkEditGrowthEvictsOldestRowsPastByteBudget(): bool {
+    for (let i = 0; i < 5; i++) byteTimeline.upsert(root.message("e" + i, i), false, "");
+
+    const grown = Object.assign(root.message("e4", 4), { text: "x".repeat(Timeline.MAX_LOADED_BYTES) });
+    const evictedHighlight = byteTimeline.upsert(grown, false, "e0");
+
+    if (byteTimeline.find("e4") === null) {
+      return Check.fail("the edited row itself must never be the one evicted by its own growth");
+    }
+    if (byteTimeline.find("e0") !== null) {
+      return Check.fail("an edit that busts the byte budget must evict the oldest rows, not leave them all loaded");
+    }
+    if (!byteTimeline.hasMore) {
+      return Check.fail("evicting rows past the byte budget must leave hasMore true, so scrolling back re-pages them");
+    }
+    if (!evictedHighlight) {
+      return Check.fail("upsert should report the highlighted row's own eviction when an edit elsewhere pushes it out");
+    }
+
+    return true;
+  }
+
+  // checkSetReactionsEvictsOldestRowsPastByteBudget reproduces the
+  // same finding for setReactions, which changes a loaded row's own
+  // size outside a full message upsert and used to never re-window
+  // either. Returns false, having already called Check.fail, on the
+  // first thing that does not hold.
+  function checkSetReactionsEvictsOldestRowsPastByteBudget(): bool {
+    byteTimeline.reset();
+    for (let i = 0; i < 5; i++) byteTimeline.upsert(root.message("r" + i, i), false, "");
+
+    const flood = [];
+    for (let i = 0; i < Timeline.MAX_LOADED_BYTES / 20; i++) flood.push({ emoji: "👍", senderId: "s" + i });
+    byteTimeline.setReactions("r4", flood);
+
+    if (byteTimeline.find("r4") === null) {
+      return Check.fail("the row whose own reactions just grew must never be the one evicted");
+    }
+    if (byteTimeline.find("r0") !== null) {
+      return Check.fail("setReactions busting the byte budget must evict the oldest rows: r0 is still loaded");
     }
 
     return true;

@@ -97,36 +97,71 @@ var MAX_LOADED_ROWS = 2000;
 // while well under the row cap.
 var MAX_LOADED_BYTES = 32 * 1024 * 1024;
 
-// messageBytes approximates how many bytes message's own text and media
-// add to the loaded window: string length is close enough for a budget,
-// the same approximation domain.UTF16Len uses on the helper side.
+// rowBytes sums the length of every string field a model row (see
+// row()) holds: string length is close enough for a budget, the same
+// approximation domain.UTF16Len uses on the helper side. This covers
+// every sender-controlled field row() stores as a string, not just
+// text and media: formatting, mentions, a reply-to quote and the
+// sender's own name all take up real memory in the loaded window too.
+function rowBytes(row) {
+  let bytes = 0;
+  for (const key in row) {
+    if (typeof row[key] === 'string') bytes += row[key].length;
+  }
+  return bytes;
+}
+
+// messageBytes approximates how many bytes message adds to the loaded
+// window, as the row() it would become.
 function messageBytes(message) {
-  const text = message.text ? message.text.length : 0;
-  const media = message.media ? JSON.stringify(message.media).length : 0;
-  return text + media;
+  return rowBytes(row(message));
 }
 
 // windowNewest drops rows past cap, or past maxBytes of cumulative
 // message.bytes, from the oldest end of a newest-first array, so a
 // flood of live messages never grows the window past a fixed bound;
 // the highlighted row falls out like any other once it ages past cap
-// (see docs/decisions.md). At least one row is always kept, even if it
-// alone exceeds maxBytes. rows is never mutated.
-function windowNewest(rows, cap, maxBytes) {
+// (see docs/decisions.md). minKeep (default 1) is the fewest rows ever
+// dropped to, from the newest end: an update that grows an
+// already-loaded row's own bytes passes its own position + 1 here, so
+// re-windowing after the resize can still evict older rows without
+// ever evicting the row that just changed. rows is never mutated.
+function windowNewest(rows, cap, maxBytes, minKeep) {
   const budget = maxBytes === undefined ? Infinity : maxBytes;
+  const floor = minKeep === undefined ? 1 : minKeep;
 
   let bytes = 0;
   let keep = rows.length;
   for (let i = 0; i < rows.length; i++) {
     bytes += rows[i].bytes || 0;
-    if (i >= cap || bytes > budget) {
+    if (i >= floor && (i >= cap || bytes > budget)) {
       keep = i;
       break;
     }
   }
-  keep = Math.max(keep, 1);
+  keep = Math.max(keep, floor);
 
   return keep >= rows.length ? rows : rows.slice(0, keep);
+}
+
+// resizeLoaded re-windows order after one already-loaded row's own
+// bytes changed - a reaction, a media update, a mediaPath or verdict
+// change, anything that touches a row without going through a full
+// message upsert - evicting oldest rows exactly like a new insert
+// does, but never the row whose size just changed. protectId is
+// reported evicted the same way applyUpsert reports it. Does nothing
+// when id is not loaded.
+function resizeLoaded(order, index, id, bytes, cap, maxBytes, protectId) {
+  const at = index[id];
+  if (at === undefined) return { order, index, evicted: 0, protectIdEvicted: false };
+
+  order[at] = Object.assign({}, order[at], { bytes });
+
+  const windowed = windowNewest(order, cap, maxBytes, at + 1);
+  const evicted = order.length - windowed.length;
+  const protectIdEvicted = evicted > 0 && !!protectId && order.slice(windowed.length).some((r) => r.id === protectId);
+
+  return { order: windowed, index: evicted > 0 ? reindex(windowed) : index, evicted, protectIdEvicted };
 }
 
 // reindex builds an id -> position map from order, a newest-first list
@@ -184,7 +219,11 @@ function applyUpsert(order, index, message, cap, protectId, maxBytes) {
   const at = index[message.id];
   if (at !== undefined) {
     order[at] = { id: message.id, created: message.created, bytes: messageBytes(message) };
-    return { update: true, inserted: true, at, order, index, evicted: 0, protectIdEvicted: false, touched: at > 0 ? [at - 1, at] : [at] };
+    const resized = resizeLoaded(order, index, message.id, order[at].bytes, cap, maxBytes, protectId);
+    return {
+      update: true, inserted: true, at, order: resized.order, index: resized.index,
+      evicted: resized.evicted, protectIdEvicted: resized.protectIdEvicted, touched: at > 0 ? [at - 1, at] : [at]
+    };
   }
 
   const insertAt = insertIndex(order, message);

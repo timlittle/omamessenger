@@ -126,9 +126,12 @@ Item {
 
   // upsert updates one message in place, or inserts it where its time puts
   // it when it is not loaded yet. Evicts the oldest rows once
-  // Timeline.MAX_LOADED_ROWS is exceeded, even protectId (see
-  // docs/decisions.md); returns true when protectId was the row evicted,
-  // so the caller can move the highlight off it.
+  // Timeline.MAX_LOADED_ROWS or Timeline.MAX_LOADED_BYTES is exceeded,
+  // even protectId (see docs/decisions.md) - an edit that grows an
+  // already-loaded message can trigger this the same as a brand new one
+  // arriving, but never evicts the row just edited. Returns true when
+  // protectId was the row evicted, so the caller can move the highlight
+  // off it.
   function upsert(message: var, isGroup: bool, protectId: string): bool {
     const result = Timeline.applyUpsert(root._order, root._index, message, Timeline.MAX_LOADED_ROWS, protectId, Timeline.MAX_LOADED_BYTES);
     root._order = result.order;
@@ -137,14 +140,11 @@ Item {
     if (result.update) {
       const merged = Timeline.mergeRow(messagesModel.get(result.at), message);
       messagesModel.set(result.at, Timeline.row(merged));
+      root._evict(result.evicted);
     } else if (result.inserted) {
       messagesModel.insert(result.at, Timeline.row(message));
       root._insertAnnotation(result.at);
-      if (result.evicted > 0) {
-        messagesModel.remove(result.order.length, result.evicted);
-        root._trimAnnotations(result.order.length);
-        root.hasMore = true;
-      }
+      root._evict(result.evicted);
     }
 
     root._reannotateTouched(result.touched, isGroup);
@@ -237,10 +237,15 @@ Item {
     return "";
   }
 
-  // setMediaPath records where a message's downloaded media is.
+  // setMediaPath records where a message's downloaded media is, and
+  // re-windows for the byte this path's own length added or dropped.
   function setMediaPath(id: string, path: string): void {
     const at = root._index[id];
-    if (at !== undefined) messagesModel.setProperty(at, "mediaPath", path);
+    if (at === undefined) return;
+
+    const before = messagesModel.get(at).mediaPath || "";
+    messagesModel.setProperty(at, "mediaPath", path);
+    root._resizeBy(id, path.length - before.length);
   }
 
   // setMediaPlayPath records a play fetch's result and marks this row's
@@ -249,9 +254,11 @@ Item {
     const at = root._index[id];
     if (at === undefined) return;
 
+    const before = messagesModel.get(at).mediaPlayPath || "";
     messagesModel.setProperty(at, "mediaPlayPath", playPath);
     messagesModel.setProperty(at, "mediaPlayable", !!playPath);
     messagesModel.setProperty(at, "mediaPlayKnown", true);
+    root._resizeBy(id, playPath.length - before.length);
   }
 
   // setMediaPreparing records whether a play fetch for this row is in flight.
@@ -290,8 +297,11 @@ Item {
     const at = root._index[id];
     if (at === undefined) return;
 
+    const newReason = failed ? reason : "";
+    const before = messagesModel.get(at).mediaFailedReason || "";
     messagesModel.setProperty(at, "mediaFailed", failed);
-    messagesModel.setProperty(at, "mediaFailedReason", failed ? reason : "");
+    messagesModel.setProperty(at, "mediaFailedReason", newReason);
+    root._resizeBy(id, newReason.length - before.length);
   }
 
   // ids returns every loaded message's id, newest first, for moving the
@@ -326,10 +336,16 @@ Item {
   // the real ones. The role holds reactions as a JSON string, the same
   // way row() stores media and replyTo: writing an array of objects to
   // an existing ListModel row, rather than at its first insert, silently
-  // leaves the role empty.
+  // leaves the role empty. Re-windows for however many bytes the new
+  // JSON added or dropped.
   function setReactions(id: string, reactions: var): void {
     const at = root._index[id];
-    if (at !== undefined) messagesModel.setProperty(at, "reactions", JSON.stringify(reactions));
+    if (at === undefined) return;
+
+    const json = JSON.stringify(reactions);
+    const before = messagesModel.get(at).reactions || "";
+    messagesModel.setProperty(at, "reactions", json);
+    root._resizeBy(id, json.length - before.length);
   }
 
   // setMedia replaces a message's media in place, the same way
@@ -337,7 +353,12 @@ Item {
   // feedback before the server's message.updated event confirms it.
   function setMedia(id: string, media: var): void {
     const at = root._index[id];
-    if (at !== undefined) messagesModel.setProperty(at, "media", JSON.stringify(media));
+    if (at === undefined) return;
+
+    const json = JSON.stringify(media);
+    const before = messagesModel.get(at).media || "";
+    messagesModel.setProperty(at, "media", json);
+    root._resizeBy(id, json.length - before.length);
   }
 
   // _appendOlder adds a messages.list page to the newest-first model,
@@ -401,6 +422,37 @@ Item {
   // mirroring the rows upsert's windowing just evicted.
   function _trimAnnotations(keep: int): void {
     if (root.annotations.length > keep) root.annotations = root.annotations.slice(0, keep);
+  }
+
+  // _evict removes count rows from the oldest end of the model, after
+  // root._order has already been windowed down to that same length:
+  // the shared tail of upsert's insert and update paths, and of
+  // _resizeBy, whenever windowing just dropped rows past the cap.
+  function _evict(count: int): void {
+    if (count <= 0) return;
+
+    messagesModel.remove(root._order.length, count);
+    root._trimAnnotations(root._order.length);
+    root.hasMore = true;
+  }
+
+  // _resizeBy re-windows the loaded rows after id's own row grew or
+  // shrank by delta bytes - a reaction, a media update, a mediaPath or
+  // verdict change - evicting oldest rows exactly like a new message
+  // arriving would, but never id itself (see Timeline.resizeLoaded).
+  // Does nothing for a delta of zero, the common case (an unchanged
+  // field re-set to what it already was).
+  function _resizeBy(id: string, delta: int): void {
+    if (delta === 0) return;
+
+    const at = root._index[id];
+    if (at === undefined) return;
+
+    const bytes = (root._order[at].bytes || 0) + delta;
+    const result = Timeline.resizeLoaded(root._order, root._index, id, bytes, Timeline.MAX_LOADED_ROWS, Timeline.MAX_LOADED_BYTES);
+    root._order = result.order;
+    root._index = result.index;
+    root._evict(result.evicted);
   }
 
   // _reannotateTouched recomputes the annotation at each of indices only,
