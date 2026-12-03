@@ -90,14 +90,43 @@ var GROUP_WINDOW_MS = 5 * 60 * 1000;
 // (see docs/decisions.md).
 var MAX_LOADED_ROWS = 2000;
 
-// windowNewest drops rows past cap from the oldest end of a newest-first
-// array, so a flood of live messages never grows the window past a
-// fixed bound; the highlighted row falls out like any other once it
-// ages past cap (see docs/decisions.md). rows is never mutated.
-function windowNewest(rows, cap) {
-  if (rows.length <= cap) return rows;
+// MAX_LOADED_BYTES bounds the total size of text and media JSON
+// MessageTimeline keeps loaded for the open conversation, on top of
+// MAX_LOADED_ROWS: a page of large messages (long text, a link-preview
+// thumb) must not add up to hundreds of MB in the shell process even
+// while well under the row cap.
+var MAX_LOADED_BYTES = 32 * 1024 * 1024;
 
-  return rows.slice(0, cap);
+// messageBytes approximates how many bytes message's own text and media
+// add to the loaded window: string length is close enough for a budget,
+// the same approximation domain.UTF16Len uses on the helper side.
+function messageBytes(message) {
+  const text = message.text ? message.text.length : 0;
+  const media = message.media ? JSON.stringify(message.media).length : 0;
+  return text + media;
+}
+
+// windowNewest drops rows past cap, or past maxBytes of cumulative
+// message.bytes, from the oldest end of a newest-first array, so a
+// flood of live messages never grows the window past a fixed bound;
+// the highlighted row falls out like any other once it ages past cap
+// (see docs/decisions.md). At least one row is always kept, even if it
+// alone exceeds maxBytes. rows is never mutated.
+function windowNewest(rows, cap, maxBytes) {
+  const budget = maxBytes === undefined ? Infinity : maxBytes;
+
+  let bytes = 0;
+  let keep = rows.length;
+  for (let i = 0; i < rows.length; i++) {
+    bytes += rows[i].bytes || 0;
+    if (i >= cap || bytes > budget) {
+      keep = i;
+      break;
+    }
+  }
+  keep = Math.max(keep, 1);
+
+  return keep >= rows.length ? rows : rows.slice(0, keep);
 }
 
 // reindex builds an id -> position map from order, a newest-first list
@@ -143,24 +172,25 @@ function carryVerifiedDimensions(oldRow, newMedia) {
 
 // applyUpsert decides how message changes a loaded timeline: order is
 // the {id, created} pairs newest first, index maps ids to position.
-// cap bounds order's size (see windowNewest); protectId is the
-// highlighted message, so the caller can tell if it was just evicted
-// (protectIdEvicted). Returns the new order/index to use in place of
-// the old ones; order and index are consumed, not copied. inserted is
-// false only when a brand new message landed past cap and was itself
-// evicted at once: at is then -1 and touched empty, since nothing
-// entered the visible window for the caller to show or reannotate.
-function applyUpsert(order, index, message, cap, protectId) {
+// cap bounds order's size and maxBytes its cumulative message.bytes
+// (see windowNewest); protectId is the highlighted message, so the
+// caller can tell if it was just evicted (protectIdEvicted). Returns
+// the new order/index to use in place of the old ones; order and index
+// are consumed, not copied. inserted is false only when a brand new
+// message landed past cap and was itself evicted at once: at is then
+// -1 and touched empty, since nothing entered the visible window for
+// the caller to show or reannotate.
+function applyUpsert(order, index, message, cap, protectId, maxBytes) {
   const at = index[message.id];
   if (at !== undefined) {
-    order[at] = { id: message.id, created: message.created };
+    order[at] = { id: message.id, created: message.created, bytes: messageBytes(message) };
     return { update: true, inserted: true, at, order, index, evicted: 0, protectIdEvicted: false, touched: at > 0 ? [at - 1, at] : [at] };
   }
 
   const insertAt = insertIndex(order, message);
-  order.splice(insertAt, 0, { id: message.id, created: message.created });
+  order.splice(insertAt, 0, { id: message.id, created: message.created, bytes: messageBytes(message) });
 
-  const windowed = windowNewest(order, cap);
+  const windowed = windowNewest(order, cap, maxBytes);
   // An old message inserted into an already-full window can itself
   // land past the cap and be the one evicted; nothing was actually
   // added to the visible window, so at and touched must say so rather

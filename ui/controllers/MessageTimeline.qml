@@ -8,9 +8,11 @@ import "../lib/Rpc.js" as Rpc
 // guideline; it is still controller code, not a view, so it calls
 // service.request directly.
 //
-// messagesModel is capped at Timeline.MAX_LOADED_ROWS so a flood of
-// live messages can't grow it without bound. _order and _index are
-// cheap side records every lookup below uses instead of scanning the model.
+// messagesModel is capped at Timeline.MAX_LOADED_ROWS rows and
+// Timeline.MAX_LOADED_BYTES of cumulative text and media JSON, so a
+// flood of live messages can't grow it without bound either way.
+// _order and _index are cheap side records every lookup below uses
+// instead of scanning the model.
 Item {
   id: root
 
@@ -128,7 +130,7 @@ Item {
   // docs/decisions.md); returns true when protectId was the row evicted,
   // so the caller can move the highlight off it.
   function upsert(message: var, isGroup: bool, protectId: string): bool {
-    const result = Timeline.applyUpsert(root._order, root._index, message, Timeline.MAX_LOADED_ROWS, protectId);
+    const result = Timeline.applyUpsert(root._order, root._index, message, Timeline.MAX_LOADED_ROWS, protectId, Timeline.MAX_LOADED_BYTES);
     root._order = result.order;
     root._index = result.index;
 
@@ -354,12 +356,12 @@ Item {
 
       const at = Timeline.insertIndex(loaded, m);
       loaded.splice(at, 0, m);
-      order.splice(at, 0, { id: m.id, created: m.created });
+      order.splice(at, 0, { id: m.id, created: m.created, bytes: Timeline.messageBytes(m) });
       messagesModel.insert(at, Timeline.row(m));
       shown.add(m.id);
     }
 
-    const windowed = Timeline.windowNewest(order, Timeline.MAX_LOADED_ROWS);
+    const windowed = Timeline.windowNewest(order, Timeline.MAX_LOADED_ROWS, Timeline.MAX_LOADED_BYTES);
     const evicted = order.length - windowed.length;
     if (evicted > 0) {
       messagesModel.remove(windowed.length, evicted);

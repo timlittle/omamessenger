@@ -552,6 +552,43 @@ test('windowNewest drops the oldest rows, at the back of a newest-first list, pa
   assert.deepEqual(result.map((r) => r.id), ['a', 'b']);
 });
 
+// windowNewest also evicts past a byte budget, on top of the row cap,
+// so a handful of large messages can't hold open far more memory than
+// the same count of ordinary ones.
+
+test('windowNewest drops rows once their cumulative bytes pass maxBytes, even under the row cap', () => {
+  const rows = [{ id: 'a', bytes: 10 }, { id: 'b', bytes: 10 }, { id: 'c', bytes: 10 }];
+  const result = Timeline.windowNewest(rows, 100, 15);
+  assert.deepEqual(result.map((r) => r.id), ['a']);
+});
+
+test('windowNewest always keeps at least one row, even one that alone exceeds maxBytes', () => {
+  const rows = [{ id: 'a', bytes: 1000 }, { id: 'b', bytes: 10 }];
+  const result = Timeline.windowNewest(rows, 100, 15);
+  assert.deepEqual(result.map((r) => r.id), ['a']);
+});
+
+test('windowNewest ignores maxBytes when it is left out', () => {
+  const rows = [{ id: 'a', bytes: 1000 }, { id: 'b', bytes: 1000 }];
+  assert.strictEqual(Timeline.windowNewest(rows, 100), rows);
+});
+
+// messageBytes: the size windowNewest and applyUpsert budget against.
+
+test('messageBytes counts a message\'s own text length', () => {
+  assert.strictEqual(Timeline.messageBytes({ text: 'hello' }), 5);
+});
+
+test('messageBytes adds the media object\'s JSON length, including an inline thumb', () => {
+  const withoutThumb = Timeline.messageBytes({ text: '', media: { kind: 'photo' } });
+  const withThumb = Timeline.messageBytes({ text: '', media: { kind: 'photo', thumb: 'x'.repeat(1000) } });
+  assert.ok(withThumb > withoutThumb + 900, `expected the thumb to dominate the size: ${withThumb} vs ${withoutThumb}`);
+});
+
+test('messageBytes is zero for a message with no text and no media', () => {
+  assert.strictEqual(Timeline.messageBytes({ text: '' }), 0);
+});
+
 // reindex: building an id -> position map from a newest-first list.
 
 test('reindex maps every id to its position', () => {
@@ -698,6 +735,15 @@ test('applyUpsert reports protectIdEvicted false when nothing is protected', () 
   const result = Timeline.applyUpsert(order, index, { id: 'c', created: 30 }, 2, '');
   assert.strictEqual(result.evicted, 1);
   assert.strictEqual(result.protectIdEvicted, false);
+});
+
+test('applyUpsert evicts the oldest row once a new one pushes cumulative bytes past maxBytes, with the row cap left generous', () => {
+  const order = [{ id: 'b', created: 20, bytes: 10 }, { id: 'a', created: 10, bytes: 10 }];
+  const index = Timeline.reindex(order);
+
+  const result = Timeline.applyUpsert(order, index, { id: 'c', created: 30, text: 'x'.repeat(15) }, 100, '', 20);
+  assert.strictEqual(result.evicted, 2);
+  assert.deepEqual(result.order.map((r) => r.id), ['c']);
 });
 
 test('applyUpsert does not insert or touch anything when the new message is itself the one evicted from a full window', () => {
