@@ -166,7 +166,10 @@ function hasPercentEncodedAuthority(url) {
 }
 
 // needsConfirmation reports whether a link's visible text could
-// mislead about where it actually goes: a query-string mailto (see
+// mislead about where it actually goes, or the link is one
+// cannotOpenSafely would refuse outright even once confirmed (so the
+// dialog is still reached, offering only Copy, rather than the
+// one-click path opening it first): a query-string mailto (see
 // isQueryMailto), a suspicious anchor flagged by Format.js (a bidi
 // character, or a span cut short of a full URL), a host with a
 // non-ASCII character (see hasNonASCIIHost), a percent-encoded
@@ -175,7 +178,7 @@ function hasPercentEncodedAuthority(url) {
 // scheme differs from the address's (see schemeDowngrade), or a
 // textual mismatch (see sameTarget).
 function needsConfirmation(displayText, url, suspicious = false) {
-  return suspicious || isQueryMailto(url) || hasNonASCIIHost(url) || hasUserinfo(url) ||
+  return suspicious || cannotOpenSafely(url) || isQueryMailto(url) || hasNonASCIIHost(url) || hasUserinfo(url) ||
     hasPercentEncodedAuthority(url) || schemeDowngrade(displayText, url) || !sameTarget(displayText, url);
 }
 

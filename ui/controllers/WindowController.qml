@@ -71,9 +71,11 @@ Item {
   // openExternalLink asks the helper to open an external URL through the
   // desktop portal rather than running xdg-open directly (see
   // docs/decisions.md). Overridable so a test can record the call instead
-  // of truly opening it.
+  // of truly opening it. Refuses anything Links.cannotOpenSafely would,
+  // as defence in depth: openLink already keeps such a link out of this
+  // direct path, but nothing else should be trusted to have checked.
   property var openExternalLink: (url) => {
-    if (!Links.isAllowed(url) || !root.service) return;
+    if (!root.service || Links.cannotOpenSafely(url)) return;
 
     root.service.request("links.open", { url: url }, function(error) {
       if (!error) return;

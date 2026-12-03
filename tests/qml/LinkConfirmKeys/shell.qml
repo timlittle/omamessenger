@@ -19,6 +19,14 @@
 // checks that real key dispatch, ending in
 // WindowController.confirmedOpenLink, never opens such a link either
 // (see Links.cannotOpenSafely).
+//
+// A further review found that WindowController.openLink itself opened
+// such a link with no question at all, with one click, whenever its
+// label equalled its own url (a bare link, or a Telegram
+// MessageEntityURL): needsConfirmation never ran cannotOpenSafely, so
+// a tg: link with a percent-encoded query key sailed straight through
+// to openExternalLink. This also checks that one-click path now opens
+// the question instead.
 import QtQuick
 import QtTest
 import Quickshell
@@ -237,6 +245,26 @@ ShellRoot {
     t.keyClick(Qt.Key_Y);
     if (windowController.linkConfirmOpen) return Check.fail("\"y\" did not close the question for a too-long link");
     if (root.openedLinks.length !== 0) return Check.fail("\"y\" opened a link too long to show in full: " + JSON.stringify(root.openedLinks));
+
+    root.checkOneClickOpenAsksForAnUnsafeTgLinkWithAMatchingLabel();
+  }
+
+  // checkOneClickOpenAsksForAnUnsafeTgLinkWithAMatchingLabel calls
+  // openLink directly, as a bare link's "o" or a preview card's click
+  // would, with a label equal to its own url (so sameTarget alone
+  // would let it straight through) and a percent-encoded query key
+  // (so cannotOpenSafely refuses it): the question must open rather
+  // than the link opening with no confirmation at all.
+  function checkOneClickOpenAsksForAnUnsafeTgLinkWithAMatchingLabel(): void {
+    const unsafeURL = "tg://resolve?domain=durov&%64omain=evilbot";
+    root.openedLinks = [];
+    windowController.openLink(unsafeURL, unsafeURL, false);
+    if (!windowController.linkConfirmOpen) return Check.fail("openLink opened an unsafe tg: link with no question: " + JSON.stringify(root.openedLinks));
+    if (root.openedLinks.length !== 0) return Check.fail("openLink opened the link before any confirmation: " + JSON.stringify(root.openedLinks));
+
+    t.keyClick(Qt.Key_Y);
+    if (windowController.linkConfirmOpen) return Check.fail("\"y\" did not close the question for an unsafe tg: link");
+    if (root.openedLinks.length !== 0) return Check.fail("\"y\" opened an unsafe tg: link: " + JSON.stringify(root.openedLinks));
 
     console.log("PASS LinkConfirmKeys");
     Qt.exit(0);

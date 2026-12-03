@@ -743,3 +743,36 @@ test('linkDestinationSummary refuses an http(s) link whose authority is percent-
   const summary = Links.linkDestinationSummary('https://accounts.google.com%2E%65%76%69%6C%2E%63%6F%6D/login');
   assert.deepEqual(summary, { label: 'Domain', value: '', tooLong: true });
 });
+
+// A security review found that a tg: link whose label equals its own
+// url (a bare link, or a Telegram MessageEntityURL) sailed through
+// needsConfirmation false, so WindowController.openLink opened it with
+// one click even when cannotOpenSafely would refuse it once the
+// dialog was reached. needsConfirmation must now also ask whenever
+// cannotOpenSafely would, so every such link reaches the dialog,
+// which then offers only Copy link.
+
+test('needsConfirmation is true for a tg: link with a percent-encoded query key, even when the label matches the url', () => {
+  const url = 'tg://resolve?domain=durov&%64omain=evilbot';
+  assert.strictEqual(Links.needsConfirmation(url, url), true);
+});
+
+test('needsConfirmation is true for a tg: link with a repeated query key, even when the label matches the url', () => {
+  const url = 'tg://resolve?domain=durov&domain=evilbot';
+  assert.strictEqual(Links.needsConfirmation(url, url), true);
+});
+
+test('needsConfirmation is true for a tg: link over the length cap, even when the label matches the url', () => {
+  const url = 'tg://resolve?text=' + 'a'.repeat(400);
+  assert.strictEqual(Links.needsConfirmation(url, url), true);
+});
+
+test('needsConfirmation is true for a mailto: link over the length cap, even when the label matches the url', () => {
+  const url = 'mailto:person@example.com?body=' + 'a'.repeat(400);
+  assert.strictEqual(Links.needsConfirmation(url, url), true);
+});
+
+test('needsConfirmation stays false for a short, ordinary tg: link whose label matches the url', () => {
+  const url = 'tg://resolve?domain=durov';
+  assert.strictEqual(Links.needsConfirmation(url, url), false);
+});
