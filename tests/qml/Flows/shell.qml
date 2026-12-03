@@ -761,7 +761,7 @@ ShellRoot {
   function messageWhileHidden(): var {
     root.samUnread = -1;
     helperService.request("conversations.list", { query: "Sam (spotty" }, function(error, result) {
-      helperService.request("fake.inject", { conversationId: result[0].id }, function() {});
+      helperService.request("fake.inject", { conversationId: result.conversations[0].id }, function() {});
     });
     return true;
   }
@@ -770,7 +770,7 @@ ShellRoot {
   // looking at a hidden window, so it must not be read on arrival.
   function waitForSamUnread(): var {
     helperService.request("conversations.list", { query: "Sam (spotty" }, function(error, result) {
-      root.samUnread = result[0].unread;
+      root.samUnread = result.conversations[0].unread;
     });
     return root.samUnread > 0;
   }

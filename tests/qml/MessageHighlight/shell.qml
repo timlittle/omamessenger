@@ -111,7 +111,7 @@ ShellRoot {
       }
 
       if (method === "conversations.list") {
-        callback(null, []);
+        callback(null, { conversations: [] });
         return;
       }
 

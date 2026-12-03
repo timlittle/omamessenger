@@ -44,13 +44,13 @@ ShellRoot {
     function request(method: string, params: var, callback: var): void {
       if (method === "conversations.list") {
         if (params && params.query === "ticket") {
-          callback(null, [
+          callback(null, { conversations: [
             { id: "climbing", title: "Climbing Crew", service: "whatsapp", lastActivity: 100, unread: 0,
               match: "got the ticket", matchMessageId: "m2", matchSender: "Priya" }
-          ]);
+          ] });
           return;
         }
-        callback(null, [{ id: "climbing", title: "Climbing Crew", service: "whatsapp", lastActivity: 100, unread: 2 }]);
+        callback(null, { conversations: [{ id: "climbing", title: "Climbing Crew", service: "whatsapp", lastActivity: 100, unread: 2 }] });
         return;
       }
 

@@ -10,6 +10,7 @@ import "../lib/Pin.js" as Pin
 import "../lib/Undo.js" as Undo
 import "../lib/TypingGuard.js" as TypingGuard
 import "../lib/Keymap.js" as Keymap
+import "../lib/ConversationCap.js" as ConversationCap
 
 // Owns the rail filter, search and the visible conversation list: the
 // only controller that calls conversations.list, conversations.setMuted,
@@ -174,6 +175,12 @@ Item {
   // _all holds every conversation the helper reported, unfiltered by the
   // rail or a search.
   property var _all: []
+
+  // _rowCap bounds how many conversations _loadAll ever keeps in _all
+  // (see ConversationCap.capConversations). A property, not a bare
+  // constant reference, so a test can shrink it without needing
+  // thousands of fake rows to exercise the wiring.
+  property int _rowCap: ConversationCap.MAX_ROWS
 
   // _searchResults holds the server's matches for the active query.
   property var _searchResults: []
@@ -743,7 +750,7 @@ Item {
       if (!isCurrent()) return;
       if (error) { root.lastError = Rpc.errorText(error); return; }
       root.lastError = "";
-      root._searchResults = result ?? [];
+      root._searchResults = result?.conversations ?? [];
       root._syncModel();
     });
   }
@@ -768,7 +775,7 @@ Item {
       root._loadInFlight = false;
       if (error) { root.lastError = Rpc.errorText(error); return; }
       root.lastError = "";
-      root._all = result ?? [];
+      root._all = ConversationCap.capConversations(result?.conversations ?? [], root._rowCap);
       if (root.query.length > 0) root._search();
       else root._syncModel();
       root._replayQueuedEvents();

@@ -42,7 +42,7 @@ ShellRoot {
     // has something to show.
     function request(method: string, params: var, callback: var): void {
       if (method === "conversations.list") {
-        callback(null, [{ id: "c1", title: "Alex", service: "whatsapp", lastActivity: 100, unread: 0 }]);
+        callback(null, { conversations: [{ id: "c1", title: "Alex", service: "whatsapp", lastActivity: 100, unread: 0 }] });
         return;
       }
 

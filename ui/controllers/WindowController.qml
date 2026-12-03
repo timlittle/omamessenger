@@ -491,7 +491,7 @@ Item {
       if (error) { root.lastError = Rpc.errorText(error); return; }
 
       root.lastError = "";
-      root._messageSearchResults = result ?? [];
+      root._messageSearchResults = result?.conversations ?? [];
     });
   }
 
