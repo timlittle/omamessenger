@@ -140,6 +140,21 @@ function upsertById(list, item, compare) {
   return without;
 }
 
+// upsertManyById returns a new array: list with every update in
+// updatesById (a Map of id to item, latest entry per id wins) replaced
+// or inserted, sorted once by compare. A caller applying K updates
+// through upsertById one at a time pays for K separate scans, inserts
+// and (when the caller holds the result in a bound property) K
+// reassignments of it; this folds a whole batch into one indexing
+// pass, one combined sort and one result, for the burst-of-events case
+// upsertById's own doc comment above was not written for. Does not
+// mutate input.
+function upsertManyById(list, updatesById, compare) {
+  const byId = indexById(list);
+  for (const [id, item] of updatesById) byId.set(id, item);
+  return Array.from(byId.values()).sort(compare);
+}
+
 // _sortedInsertIndex returns the position in sortedList, already in
 // compare order, where item belongs: the first index whose element
 // would sort after item.

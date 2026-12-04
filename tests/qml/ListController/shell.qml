@@ -227,6 +227,42 @@ ShellRoot {
     service: floodService
   }
 
+  // burstService and burstList back
+  // checkConversationUpdateBurstAppliesInOnePass: a separate instance
+  // from floodList so burstAllChangeCount only ever counts this
+  // check's own burst.
+  QtObject {
+    id: burstService
+
+    property string status: "ready"
+    property var accounts: []
+    property var uiState: ({ railKey: "all", selectedId: "", query: "", drafts: {} })
+
+    signal event(string name, var data)
+
+    function request(method: string, params: var, callback: var): void {
+      if (method === "conversations.list") callback(null, []);
+    }
+  }
+
+  ListController {
+    id: burstList
+    _rowCap: 50
+    service: burstService
+  }
+
+  // burstAllChangeCount counts burstList's own allChanged, the spy
+  // checkConversationUpdateBurstAppliesInOnePass reads.
+  property int burstAllChangeCount: 0
+
+  Connections {
+    target: burstList
+
+    function onAllChanged(): void {
+      root.burstAllChangeCount++;
+    }
+  }
+
   // orderedService answers conversations.list with a mix of pinned,
   // archived and plain chats, to check ordering and visibility.
   QtObject {
@@ -1394,6 +1430,42 @@ ShellRoot {
     }
     if (floodList.model.count > 50) {
       Check.fail("a flood of conversation.updated events grew the model past the row cap: " + floodList.model.count);
+      return;
+    }
+
+    root.checkConversationUpdateBurstAppliesInOnePass();
+  }
+
+  // checkConversationUpdateBurstAppliesInOnePass fires 1000
+  // conversation.updated events for 1000 different ids in a single
+  // tick and checks that _all is reassigned once for the whole burst,
+  // not once per event: one sender message can fan out into K
+  // events, and reassigning the property K times would re-evaluate
+  // railItems and the palette bindings K times for the same net
+  // change (see docs/decisions.md). burstAllChangeCount is a
+  // Connections spy on burstList's own allChanged.
+  function checkConversationUpdateBurstAppliesInOnePass(): void {
+    root.burstAllChangeCount = 0;
+    for (let i = 0; i < 1000; i++) {
+      burstService.event("conversation.updated", {
+        id: "burst-" + i, title: "Burst " + i, lastActivity: Date.now() - i, unread: 1,
+        pinned: false, archived: false, hidden: false
+      });
+    }
+
+    stepper.retry(() => root._checkConversationUpdateBurstResult());
+  }
+
+  // _checkConversationUpdateBurstResult is
+  // checkConversationUpdateBurstAppliesInOnePass's own continuation,
+  // run once the batched flush has had a tick to land.
+  function _checkConversationUpdateBurstResult(): void {
+    if (root.burstAllChangeCount !== 1) {
+      Check.fail("1000 conversation.updated events in one tick reassigned _all " + root.burstAllChangeCount + " times, want 1");
+      return;
+    }
+    if (burstList.all.length > 50) {
+      Check.fail("a burst of conversation.updated events grew _all past the row cap: " + burstList.all.length);
       return;
     }
 

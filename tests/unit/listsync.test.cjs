@@ -162,6 +162,52 @@ test('indexById keeps the last item when ids repeat', () => {
   assert.strictEqual(result.get('a').value, 2);
 });
 
+// upsertManyById applies a whole batch of updates in one pass - what a
+// burst of events landing in the same tick needs, rather than calling
+// upsertById once per event.
+test('upsertManyById replaces, inserts and sorts in one pass', () => {
+  const list = [
+    { id: 'a', value: 1 },
+    { id: 'b', value: 2 }
+  ];
+  const updates = new Map([
+    ['a', { id: 'a', value: 10 }],
+    ['c', { id: 'c', value: 3 }]
+  ]);
+  const compare = (x, y) => x.id.localeCompare(y.id);
+  const result = ListSync.upsertManyById(list, updates, compare);
+  assert.deepEqual(result, [
+    { id: 'a', value: 10 },
+    { id: 'b', value: 2 },
+    { id: 'c', value: 3 }
+  ]);
+});
+
+test('upsertManyById keeps the latest update when the same id repeats in the batch', () => {
+  const updates = new Map([
+    ['a', { id: 'a', value: 1 }]
+  ]);
+  updates.set('a', { id: 'a', value: 2 });
+  const compare = (x, y) => x.id.localeCompare(y.id);
+  const result = ListSync.upsertManyById([], updates, compare);
+  assert.deepEqual(result, [{ id: 'a', value: 2 }]);
+});
+
+test('upsertManyById does not mutate input', () => {
+  const list = [{ id: 'a', value: 1 }];
+  const updates = new Map([['b', { id: 'b', value: 2 }]]);
+  const compare = (x, y) => x.id.localeCompare(y.id);
+  ListSync.upsertManyById(list, updates, compare);
+  assert.deepEqual(list, [{ id: 'a', value: 1 }]);
+});
+
+test('upsertManyById with an empty batch returns every existing item unchanged', () => {
+  const list = [{ id: 'a', value: 1 }, { id: 'b', value: 2 }];
+  const compare = (x, y) => x.id.localeCompare(y.id);
+  const result = ListSync.upsertManyById(list, new Map(), compare);
+  assert.deepEqual(result, list);
+});
+
 // Mulberry32 PRNG for reproducible random tests
 function mulberry32(a) {
   return function() {

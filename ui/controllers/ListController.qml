@@ -185,6 +185,23 @@ Item {
   // _searchResults holds the server's matches for the active query.
   property var _searchResults: []
 
+  // _pendingConversationUpdates queues conversation.updated events by
+  // id, latest reported state per id wins, for _flushSync to apply in
+  // one pass: a sender's single message can fan out into many events,
+  // and applying each straight to _all cost an upsert, a cap check and
+  // a reassignment of _all (which re-evaluates railItems and the
+  // palette bindings) per event - K times the cost one batched pass
+  // needs. null while no update is queued, a Map once one is (see
+  // docs/decisions.md).
+  property var _pendingConversationUpdates: null
+
+  // _pendingFoldBeforeIds is visibleIds(), captured once for the whole
+  // batch when the first event of it is queued, so the fold check
+  // _flushSync runs afterwards compares against what was visible
+  // before any of the batch landed, not a snapshot an earlier update
+  // in the same batch already changed.
+  property var _pendingFoldBeforeIds: null
+
   // conversationFolded fires when id has just dropped out of the standard
   // list (hidden or archived while visible), so a caller showing it open
   // can close it instead of following the list's own reselect onto a
@@ -788,11 +805,21 @@ Item {
   }
 
   // _replayQueuedEvents applies, in order, every conversation event
-  // _loadAll's own request held back while it was outstanding.
+  // _loadAll's own request held back while it was outstanding, then
+  // flushes any conversation.updated events that queued into
+  // _pendingConversationUpdates at once: this is already a one-shot
+  // catch-up over a known, finished batch, not a live stream, so there
+  // is no reason to wait for the next tick's Qt.callLater before the
+  // list reflects it.
   function _replayQueuedEvents(): void {
     const events = root._queuedEvents;
     root._queuedEvents = [];
     for (const e of events) root._dispatchEvent(e.name, e.data);
+
+    if (root._pendingConversationUpdates !== null) {
+      root._flushPendingConversationUpdates();
+      root._syncModel();
+    }
   }
 
   // _dispatchEvent is onEvent's own handling of a conversation event,
@@ -835,14 +862,17 @@ Item {
 
   // _applyConversationUpdatedFromEvent is conversation.updated's own
   // handling when the event comes from the helper rather than from a
-  // reply to this controller's own request: the list state updates at
-  // once, but the (expensive) model sync is batched with
-  // _scheduleSync, so a flood of events in one tick costs one sync.
+  // reply to this controller's own request: O(1), just queuing the
+  // update into _pendingConversationUpdates for _flushSync to apply -
+  // along with every other update that lands in the same tick - in one
+  // pass (see _pendingConversationUpdates above and docs/decisions.md).
   function _applyConversationUpdatedFromEvent(conversation: var): void {
-    const beforeIds = root.visibleIds();
-    root._upsertConversation(conversation);
+    if (root._pendingConversationUpdates === null) {
+      root._pendingConversationUpdates = new Map();
+      root._pendingFoldBeforeIds = root.visibleIds();
+    }
+    root._pendingConversationUpdates.set(conversation.id, conversation);
     root._scheduleSync();
-    root._foldIfNeeded(conversation.id, beforeIds);
   }
 
   // _scheduleSync coalesces _syncModel across a burst of events arriving
@@ -854,10 +884,63 @@ Item {
     Qt.callLater(root._flushSync);
   }
 
-  // _flushSync runs the batched sync _scheduleSync queued.
+  // _flushSync runs the batched sync _scheduleSync queued: first the
+  // whole queued batch of conversation updates, if any, then one model
+  // sync covering everything that changed this tick.
   function _flushSync(): void {
     root._syncScheduled = false;
+    root._flushPendingConversationUpdates();
     root._syncModel();
+  }
+
+  // _flushPendingConversationUpdates applies the whole queued batch to
+  // _all (and _searchResults) in one upsert pass and one reassignment
+  // each, then runs the fold check for every id the batch touched.
+  // A no-op while nothing is queued.
+  function _flushPendingConversationUpdates(): void {
+    const pending = root._pendingConversationUpdates;
+    if (pending === null) return;
+
+    const beforeIds = root._pendingFoldBeforeIds;
+    root._pendingConversationUpdates = null;
+    root._pendingFoldBeforeIds = null;
+
+    root._all = ConversationCap.capConversations(
+      ListSync.upsertManyById(root._all, pending, Rail.compareConversations), root._rowCap);
+
+    if (root.query.length > 0) {
+      const searchIds = new Set(root._searchResults.map((c) => c.id));
+      const inSearch = new Map();
+      for (const [id, conversation] of pending) {
+        if (searchIds.has(id)) inSearch.set(id, conversation);
+      }
+      if (inSearch.size > 0) {
+        root._searchResults = ListSync.upsertManyById(root._searchResults, inSearch, Rail.compareConversations);
+      }
+    }
+
+    root._foldPendingIds(pending.keys(), beforeIds);
+  }
+
+  // _foldPendingIds runs the fold check (see _foldIfNeeded) for every
+  // id in a just-applied batch against one shared before/after
+  // snapshot, rather than recomputing _visible() once per id the way
+  // calling _foldIfNeeded itself in a loop would.
+  function _foldPendingIds(ids: var, beforeIds: var): void {
+    const beforeSet = new Set(beforeIds);
+    const afterIds = new Set(root._visible().map((c) => c.id));
+
+    for (const id of ids) {
+      if (!beforeSet.has(id) || afterIds.has(id)) continue;
+
+      if (root.selectedId === id) {
+        const neighbor = Selection.afterRemoval(beforeIds, id);
+        root.selectedId = neighbor;
+        root._saveUiState({ selectedId: neighbor });
+      }
+
+      root.conversationFolded(id);
+    }
   }
 
   // _foldIfNeeded moves the highlight off id once its row has just
