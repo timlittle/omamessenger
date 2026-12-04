@@ -408,3 +408,47 @@ func TestRememberName_NeverCachesTheGenericFallback(t *testing.T) {
 		t.Errorf("rememberName() = %q, want the cached Jane kept", name)
 	}
 }
+
+// TestRememberName_HoldsAFlipFloppingPushNameUntilStable reproduces the
+// security finding's second cause directly: whatsmeow fires a push
+// name event whenever it differs from the one stored for that sender,
+// so a sender whose client alternates between two push names of equal
+// rank must not rewrite the cached name, and so every message and
+// conversation naming them, on every single report.
+func TestRememberName_HoldsAFlipFloppingPushNameUntilStable(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := &Connector{}
+		c.rememberName("s1@s.whatsapp.net", "Alex", nameRankPushName)
+
+		for i := 0; i < 5; i++ {
+			name, rank := c.rememberName("s1@s.whatsapp.net", "Alexander", nameRankPushName)
+			if name != "Alex" || rank != nameRankPushName {
+				t.Fatalf("rememberName() = %q, %v; want the stable name kept inside nameStableWindow", name, rank)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+
+		time.Sleep(nameStableWindow)
+
+		if name, rank := c.rememberName("s1@s.whatsapp.net", "Alexander", nameRankPushName); name != "Alexander" || rank != nameRankPushName {
+			t.Errorf("rememberName() = %q, %v; want the new name accepted once nameStableWindow had passed", name, rank)
+		}
+	})
+}
+
+// TestRememberName_ABetterRankStillWinsInsideTheStableWindow checks
+// that nameStableWindow only holds back a same-rank flip-flop: a
+// report that genuinely improves on the cached rank, such as a saved
+// contact name arriving soon after a push name, must still win at
+// once.
+func TestRememberName_ABetterRankStillWinsInsideTheStableWindow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := &Connector{}
+		c.rememberName("s1@s.whatsapp.net", "Alex", nameRankPushName)
+
+		name, rank := c.rememberName("s1@s.whatsapp.net", "Alexander Smith", nameRankContact)
+		if name != "Alexander Smith" || rank != nameRankContact {
+			t.Errorf("rememberName() = %q, %v; want a better-ranked name to win even inside the stable window", name, rank)
+		}
+	})
+}

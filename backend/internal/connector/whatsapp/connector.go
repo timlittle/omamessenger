@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	"go.mau.fi/whatsmeow/appstate"
 	"go.mau.fi/whatsmeow/types/events"
@@ -135,11 +136,24 @@ func rankFor(fromContact bool) nameRank {
 }
 
 // namedEntry is the best name resolved so far for one remote id, and how
-// much it can be trusted.
+// much it can be trusted. updated is when it was last set, so
+// rememberName can tell a genuine rename from a sender flip-flopping
+// between two names at the same rank.
 type namedEntry struct {
-	name string
-	rank nameRank
+	name    string
+	rank    nameRank
+	updated time.Time
 }
+
+// nameStableWindow is how long a sender's name, once set, is kept
+// even against another report of equal rank under a different name:
+// whatsmeow fires a push name event whenever it differs from the one
+// stored for that sender, so a sender whose client alternates between
+// two push names would otherwise rewrite every message and
+// conversation they appear in on every single message. A report that
+// improves on the cached rank, such as a contact name arriving after
+// a push name, is never held back by this window.
+const nameStableWindow = time.Minute
 
 var (
 	_ connector.Connector         = (*Connector)(nil)
@@ -429,13 +443,18 @@ func (c *Connector) improvedSenderName(m domain.Message, rank nameRank) domain.M
 // trustworthy as whatever is already cached for it, so a later, weaker
 // report, such as a push name arriving after a saved contact name
 // already resolved one, can never replace a good name with a worse one.
-// It returns whichever name and rank end up cached: the ones just
-// given, or the better pair already there.
+// A report of the same rank under a different name, within
+// nameStableWindow of the name it would replace, is held back too: it
+// keeps a sender's name stable and correct rather than flapping
+// between two names on every message (see nameStableWindow). It
+// returns whichever name and rank end up cached: the ones just given,
+// or the better, or steadier, pair already there.
 func (c *Connector) rememberName(remoteID, name string, rank nameRank) (string, nameRank) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	if existing, ok := c.names[remoteID]; ok && existing.rank > rank {
+	existing, ok := c.names[remoteID]
+	if ok && existing.rank > rank {
 		return existing.name, existing.rank
 	}
 
@@ -444,10 +463,14 @@ func (c *Connector) rememberName(remoteID, name string, rank nameRank) (string, 
 		return name, rank
 	}
 
+	if ok && existing.rank == rank && existing.name != name && time.Since(existing.updated) < nameStableWindow {
+		return existing.name, existing.rank
+	}
+
 	if c.names == nil {
 		c.names = map[string]namedEntry{}
 	}
-	c.names[remoteID] = namedEntry{name: name, rank: rank}
+	c.names[remoteID] = namedEntry{name: name, rank: rank, updated: time.Now()}
 
 	return name, rank
 }
