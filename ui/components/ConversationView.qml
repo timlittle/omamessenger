@@ -70,6 +70,9 @@ Item {
   // attachmentKind is what the helper found attachmentPath really is;
   // see Composer.qml's own property of the same name.
   property string attachmentKind: ""
+  // attachmentPreviewURL is the atomic preview source; see
+  // ComposerController's own property of the same name.
+  property string attachmentPreviewURL: ""
   // attachmentSize is attachmentPath's own byte count; see Composer.qml's
   // own property of the same name.
   property real attachmentSize: 0
@@ -488,6 +491,7 @@ Item {
       attachmentPath: root.attachmentPath
       attachmentName: root.attachmentName
       attachmentKind: root.attachmentKind
+      attachmentPreviewURL: root.attachmentPreviewURL
       attachmentSize: root.attachmentSize
       attachmentLimit: root.attachmentLimit
       attachmentLimitHint: root.attachmentLimitHint

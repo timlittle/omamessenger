@@ -22,6 +22,7 @@
 import QtQuick
 import Quickshell
 import "ui/controllers"
+import "ui/lib/Links.js" as Links
 import "ui/lib/SpellCheck.js" as SpellCheck
 import "Check.js" as Check
 
@@ -30,6 +31,12 @@ ShellRoot {
 
   // insertedTexts records every textInsertRequested text, in order.
   property var insertedTexts: []
+
+  // previewURLHistory records every value attachmentPreviewURL has ever
+  // taken, in order: the property Composer.qml's Image binds its source
+  // to, so a stray non-photo URL anywhere in this history is the same
+  // leak a flashed, never-re-encoded preview would be.
+  property var previewURLHistory: []
 
   // fakeService holds media.paste's callback rather than answering at
   // once, so the test controls exactly when the reply lands relative to
@@ -94,6 +101,7 @@ ShellRoot {
 
     onTextInsertRequested: text => root.insertedTexts.push(text)
     onMentionTokensClearRequested: root.mentionClears++
+    onAttachmentPreviewURLChanged: root.previewURLHistory.push(composer.attachmentPreviewURL)
   }
 
   Timer {
@@ -182,6 +190,7 @@ ShellRoot {
 
     if (!root.checkPickAttachFile()) return;
     if (!root.checkAttachFile()) return;
+    if (!root.checkAttachmentPreviewNeverLeaksAFile()) return;
     if (!root.checkEditFromUp()) return;
     if (!root.checkSaveEdit()) return;
     if (!root.checkCancelEdit()) return;
@@ -312,6 +321,39 @@ ShellRoot {
       return Check.fail("a refused attach did not surface through the open conversation's error: " + fakeConversation.timeline.lastError);
 
     fakeConversation.timeline.lastError = "";
+    return true;
+  }
+
+  // checkAttachmentPreviewNeverLeaksAFile attaches a photo, then a
+  // non-photo file over it, and checks attachmentPreviewURL - the one
+  // property Composer.qml's Image binds its source to - never, at any
+  // intermediate step, held the file's own URL. A security review found
+  // the old code set attachmentPath before attachmentKind: with a photo
+  // already attached, the Image source binding (which read both
+  // separately) briefly re-evaluated with the new, un-re-encoded file's
+  // path and the still-"photo" kind from before, pointing it straight
+  // at a raw, unsanitized file. previewURLHistory, filled by a
+  // Connections spy above, catches that even though it happens between
+  // two synchronous property writes this test never otherwise observes.
+  function checkAttachmentPreviewNeverLeaksAFile(): bool {
+    root.previewURLHistory = [];
+    composer.attachFile("/pick/vacation.png");
+    root.takePending()(null, { path: "/outgoing/m4-vacation.png", name: "vacation.png", kind: "photo" });
+    if (composer.attachmentPreviewURL !== Links.fileURL("/outgoing/m4-vacation.png"))
+      return Check.fail("a photo attachment did not set attachmentPreviewURL: " + composer.attachmentPreviewURL);
+
+    root.previewURLHistory = [];
+    composer.attachFile("/pick/notes.svg");
+    root.takePending()(null, { path: "/outgoing/m5-notes.svg", name: "notes.svg", kind: "file" });
+
+    const fileURL = Links.fileURL("/outgoing/m5-notes.svg");
+    for (const seen of root.previewURLHistory) {
+      if (seen === fileURL) return Check.fail("attachmentPreviewURL held a non-photo file's own URL at some point: " + JSON.stringify(root.previewURLHistory));
+    }
+    if (composer.attachmentPreviewURL !== "")
+      return Check.fail("a non-photo attachment left attachmentPreviewURL set: " + composer.attachmentPreviewURL);
+
+    composer.removeAttachment();
     return true;
   }
 

@@ -347,23 +347,28 @@ ShellRoot {
   }
 
   // checkAttachmentPreview verifies the chip decides its thumbnail from
-  // attachmentKind alone, never from attachmentPath's own extension: a
-  // ".png" path with no reported kind shows the file glyph, not a
-  // decoded image, since the helper has not actually sanitized it as
-  // one; a reported kind of "photo" shows the preview, "video" shows
-  // the video glyph instead. It also checks attachmentName, not
-  // attachmentPath's own base name, is what the chip names once set,
-  // since a prepared attachment's path carries an internal id.
+  // attachmentPreviewURL alone, never from attachmentPath's own
+  // extension or attachmentKind on their own: the caller
+  // (ComposerController) sets attachmentPreviewURL only once it has
+  // settled on a photo's own re-encoded path, in the same write as
+  // attachmentKind, so Composer never has to reconstruct it from two
+  // properties that can otherwise disagree for an instant (see
+  // docs/decisions.md). A reported kind of "video" shows the video
+  // glyph instead of a decoded image. It also checks attachmentName,
+  // not attachmentPath's own base name, is what the chip names once
+  // set, since a prepared attachment's path carries an internal id.
   function checkAttachmentPreview(): bool {
     const preview = Check.find(composer, "attachmentPreview");
     if (!preview) return Check.fail("no attachmentPreview found");
 
     composer.attachmentPath = "/tmp/evil.png";
     composer.attachmentKind = "";
-    if (preview.visible) return Check.fail("a .png path with no reported kind showed a decoded preview");
+    composer.attachmentPreviewURL = "";
+    if (preview.visible) return Check.fail("an empty attachmentPreviewURL still showed a decoded preview");
 
     composer.attachmentKind = "photo";
-    if (!preview.visible) return Check.fail("attachmentKind photo did not show the preview");
+    composer.attachmentPreviewURL = "file:///tmp/evil.png";
+    if (!preview.visible) return Check.fail("a set attachmentPreviewURL did not show the preview");
 
     composer.attachmentPath = "/outgoing/m1-vacation.png";
     composer.attachmentName = "vacation.png";
@@ -372,11 +377,13 @@ ShellRoot {
       return Check.fail("attachment name = " + (name && name.text) + ", want vacation.png, not the stored path's own base name");
 
     composer.attachmentKind = "video";
-    if (preview.visible) return Check.fail("attachmentKind video still showed a decoded preview");
+    composer.attachmentPreviewURL = "";
+    if (preview.visible) return Check.fail("clearing attachmentPreviewURL still showed a decoded preview");
 
     composer.attachmentPath = "";
     composer.attachmentName = "";
     composer.attachmentKind = "";
+    composer.attachmentPreviewURL = "";
     return true;
   }
 

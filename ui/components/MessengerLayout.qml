@@ -275,6 +275,7 @@ Item {
       attachmentPath: root.composerController.attachmentPath
       attachmentName: root.composerController.attachmentName
       attachmentKind: root.composerController.attachmentKind
+      attachmentPreviewURL: root.composerController.attachmentPreviewURL
       attachmentSize: root.composerController.attachmentSize
       attachmentLimit: root.composerController.attachmentLimit
       attachmentLimitHint: root.composerController.attachmentLimitHint

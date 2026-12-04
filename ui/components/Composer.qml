@@ -8,7 +8,6 @@ import "../theme"
 import "../lib/Attachments.js" as Attachments
 import "../lib/Format.js" as Format
 import "../lib/Keymap.js" as Keymap
-import "../lib/Links.js" as Links
 import "../lib/Mentions.js" as Mentions
 import "../lib/Paste.js" as Paste
 import "../lib/SpellCheck.js" as SpellCheck
@@ -106,6 +105,12 @@ Item {
   // guessed from its name. The chip shows a decoded preview only when
   // this is "photo": the one kind the helper has already sanitized.
   property string attachmentKind: ""
+  // attachmentPreviewURL is the one property the preview Image below
+  // binds its source to: the caller's own atomic value, never derived
+  // here from attachmentPath and attachmentKind separately, since
+  // those arrive as two property writes that can disagree for an
+  // instant (see ComposerController and docs/decisions.md).
+  property string attachmentPreviewURL: ""
   // attachmentSize is attachmentPath's byte count; 0 while no attachment is set.
   property real attachmentSize: 0
   // attachmentLimit is the cap attachmentPath was checked against, in bytes.
@@ -634,8 +639,8 @@ Item {
         Image {
           objectName: "attachmentPreview"
           anchors.fill: parent
-          visible: root.attachmentKind === "photo"
-          source: root.attachmentKind === "photo" ? Links.fileURL(root.attachmentPath) : ""
+          visible: root.attachmentPreviewURL !== ""
+          source: root.attachmentPreviewURL
           fillMode: Image.PreserveAspectCrop
           asynchronous: true
           // Bounded to this chip's own box, never the file's own
@@ -653,7 +658,7 @@ Item {
 
         Text {
           anchors.centerIn: parent
-          visible: root.attachmentKind !== "photo"
+          visible: root.attachmentPreviewURL === ""
           text: root.attachmentKind === "video" ? "▶" : "📄"
           textFormat: Text.PlainText
           color: Theme.accent

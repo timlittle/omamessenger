@@ -3,6 +3,7 @@ import "../lib/Actions.js" as Actions
 import "../lib/Attachments.js" as Attachments
 import "../lib/Edit.js" as Edit
 import "../lib/Format.js" as Format
+import "../lib/Links.js" as Links
 import "../lib/Rpc.js" as Rpc
 import "../lib/SpellCheck.js" as SpellCheck
 
@@ -88,6 +89,17 @@ Item {
   // a decoded preview only when this is "photo".
   property string attachmentKind: ""
 
+  // attachmentPreviewURL is the one property Composer.qml's Image binds
+  // its source to: Links.fileURL(attachmentPath) for a photo, "" for
+  // everything else, always set in the same assignment as
+  // attachmentKind rather than left for a caller to derive from both
+  // separately. attachmentPath and attachmentKind change through two
+  // separate property writes, so a binding that reads both can
+  // momentarily see the new path paired with the old kind; this single
+  // property can only ever hold one fully-settled state (see
+  // docs/decisions.md).
+  property string attachmentPreviewURL: ""
+
   // attachmentSize is attachmentPath's own byte count; 0 for a pasted
   // image or while no attachment is set.
   property real attachmentSize: 0
@@ -141,6 +153,12 @@ Item {
   // handled inside the field directly, which has no route through this
   // controller at all.
   signal spellSuggestionsAtCaretRequested()
+
+  // _previewURLFor returns the atomic attachmentPreviewURL value for
+  // kind and path: a photo's own file URL, "" for anything else.
+  function _previewURLFor(kind: string, path: string): string {
+    return kind === "photo" ? Links.fileURL(path) : "";
+  }
 
   // handles reports whether this controller owns action.
   function handles(action: string): bool {
@@ -337,6 +355,7 @@ Item {
       root.attachmentKind = result.kind;
       root.attachmentSize = result.size || 0;
       root.attachmentLimit = result.limit || 0;
+      root.attachmentPreviewURL = root._previewURLFor(result.kind, result.path);
     });
   }
 
@@ -389,6 +408,7 @@ Item {
     root.attachmentKind = "";
     root.attachmentSize = 0;
     root.attachmentLimit = 0;
+    root.attachmentPreviewURL = "";
   }
 
   // paste attaches a clipboard image, or falls back to inserting plain
@@ -407,6 +427,7 @@ Item {
         root.attachmentKind = result.kind || "";
         root.attachmentSize = 0;
         root.attachmentLimit = 0;
+        root.attachmentPreviewURL = root._previewURLFor(result.kind || "", result.path);
         return;
       }
 
@@ -440,6 +461,7 @@ Item {
     root.attachmentKind = "";
     root.attachmentSize = 0;
     root.attachmentLimit = 0;
+    root.attachmentPreviewURL = "";
     root.spellMisspellings = [];
     root.spellSuggestions = [];
     root.mentionTokensClearRequested();
