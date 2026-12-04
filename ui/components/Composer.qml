@@ -935,19 +935,16 @@ Item {
 
             // spellRightClick opens the spelling picker for the word
             // under a right-click, passing other mouse input through.
-            // It also swallows middle-click outright, rather than
-            // letting Qt paste the primary selection in-process (see docs/decisions.md).
+            // Middle-click is handled by MiddleClickGuard below, the
+            // same shared guard every other field uses (see
+            // docs/decisions.md).
             MouseArea {
               id: spellRightClick
               objectName: "spellRightClickArea"
               anchors.fill: parent
-              acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
+              acceptedButtons: Qt.LeftButton | Qt.RightButton
               propagateComposedEvents: true
               onPressed: mouse => {
-                if (mouse.button === Qt.MiddleButton) {
-                  mouse.accepted = true
-                  return
-                }
                 if (mouse.button !== Qt.RightButton) {
                   mouse.accepted = false
                   return
@@ -957,6 +954,8 @@ Item {
                 mouse.accepted = true
               }
             }
+
+            MiddleClickGuard {}
           }
         }
       }

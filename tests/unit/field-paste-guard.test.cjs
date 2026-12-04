@@ -138,14 +138,15 @@ test('every editable field removes Qt\'s own right-click paste menu', () => {
     `the clipboard in-process, with no size or time limit of its own:\n  ${offenders.join('\n  ')}`);
 });
 
-test('every editable field but the composer swallows a middle-click with MiddleClickGuard', () => {
-  // The composer's own TextArea swallows middle-click a different way
-  // (the spellRightClick MouseArea next to it, which also opens the
-  // spelling picker on a right-click), already proven in
-  // tests/qml/Composer; this only checks every other field uses the
-  // shared component.
+test('every editable field swallows a middle-click with MiddleClickGuard', () => {
+  // The composer's own TextArea used to swallow middle-click a
+  // different way (the spellRightClick MouseArea next to it also
+  // claiming Qt.MiddleButton), but that sibling MouseArea is never
+  // reached for a middle click chorded with a button the field
+  // already holds (see MiddleClickGuard.qml and docs/decisions.md),
+  // so it now uses the same shared guard as every other field.
   const offenders = fields()
-    .filter((f) => !isComposerField(f) && !/MiddleClickGuard\s*\{/.test(f.block))
+    .filter((f) => !/MiddleClickGuard\s*\{/.test(f.block))
     .map((f) => `${f.file} (${f.objectName || 'unnamed'})`);
 
   assert.deepEqual(offenders, [],
