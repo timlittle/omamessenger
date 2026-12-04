@@ -77,6 +77,82 @@ func TestFetchMedia_DownloadsOnceIntoTheCache(t *testing.T) {
 	}
 }
 
+// TestFetchMedia_RefusesACachedDownloadForAMismatchedSender confirms
+// FetchMedia runs the connector's cheap sender check before serving
+// an already cached file, not just before a fresh download: a cache
+// hit for media an older release merged into another sender's
+// message must still be refused, and its cached file removed, rather
+// than served as if nothing had ever flagged it.
+func TestFetchMedia_RefusesACachedDownloadForAMismatchedSender(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, false)
+	ctx := t.Context()
+	chat := f.conversation(t, "chat", "Chat", domain.KindDirect)
+	m := domain.Message{
+		ID: "m1", ConversationID: chat.ID, RemoteID: "40", SenderID: "alice", Text: "[File]", Created: 1,
+		Media: &domain.Media{Kind: domain.MediaFile, FileName: "notes.txt"},
+	}
+	if _, _, err := f.store.AddMessage(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+
+	path, _, _, _, _, _, err := f.commands.FetchMedia(ctx, "m1", false, false)
+	if err != nil {
+		t.Fatalf("first FetchMedia: %v", err)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("cached file %q: %v; want it to exist after the first fetch", path, err)
+	}
+
+	f.media.senderMismatch = true
+	_, _, _, _, _, _, err = f.commands.FetchMedia(ctx, "m1", false, false)
+	var fetchErr *app.MediaFetchError
+	if !errors.As(err, &fetchErr) || fetchErr.Reason != app.MediaNotFound {
+		t.Fatalf("second FetchMedia err = %v, want a MediaFetchError with Reason MediaNotFound", err)
+	}
+
+	if _, err := os.Stat(path); err == nil || !os.IsNotExist(err) {
+		t.Errorf("cached file %q still exists after the mismatch, want it removed", path)
+	}
+	if got := len(f.media.fetched); got != 1 {
+		t.Errorf("fetched = %d downloads, want 1: the mismatch must be caught before any new download", got)
+	}
+}
+
+// TestFetchMedia_RunsTheSenderCheckOnACacheHitToo confirms the cheap
+// sender check runs again on a cache hit, not only on the message's
+// first, cache-filling fetch: a genuine sender's cache hit is served
+// as usual, but the check itself must still have run.
+func TestFetchMedia_RunsTheSenderCheckOnACacheHitToo(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, false)
+	ctx := t.Context()
+	chat := f.conversation(t, "chat", "Chat", domain.KindDirect)
+	m := domain.Message{
+		ID: "m1", ConversationID: chat.ID, RemoteID: "40", SenderID: "alice", Text: "[File]", Created: 1,
+		Media: &domain.Media{Kind: domain.MediaFile, FileName: "notes.txt"},
+	}
+	if _, _, err := f.store.AddMessage(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, _, _, _, _, _, err := f.commands.FetchMedia(ctx, "m1", false, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, _, _, _, err := f.commands.FetchMedia(ctx, "m1", false, false); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := len(f.media.checked); got != 2 {
+		t.Errorf("checked = %d calls, want 2: the sender check must run on every fetch, cached or not", got)
+	}
+	if got := len(f.media.fetched); got != 1 {
+		t.Errorf("fetched = %d downloads, want 1: the second fetch should be a cache hit", got)
+	}
+}
+
 // TestFetchMedia_CachesEveryVideoWithAnMp4Extension confirms the cache
 // never again picks a ".gif" name from a message's own filename or
 // "animated" flag (the bug behind a disguised video bypassing the image

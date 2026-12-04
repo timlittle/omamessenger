@@ -394,6 +394,20 @@ func (s *Sink) ClearMediaUnlessSender(_ context.Context, _, remote, messageRemot
 	return true, false, nil
 }
 
+// ClearMedia records a repair pass's unconditional clear of a
+// message's stored media, once it has given up deciding that
+// message's sender either way (see MediaSenderRepairer's own doc
+// comment), and reports that it cleared it.
+func (s *Sink) ClearMedia(_ context.Context, _, remote, messageRemoteID string) (cleared bool, err error) {
+	s.record("clearmediagivenup %s %s", remote, messageRemoteID)
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.clearedMedia = append(s.clearedMedia, remote+"/"+messageRemoteID)
+
+	return true, nil
+}
+
 // ResolveAmbiguity makes a later ClearMediaUnlessSender call for
 // messageRemoteID report resolved rather than still ambiguous, as if
 // the connector had since learned the sender mapping it was missing.

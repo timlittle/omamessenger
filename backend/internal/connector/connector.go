@@ -125,6 +125,27 @@ type SenderMediaFetcher interface {
 	FetchMediaAs(ctx context.Context, conv domain.Conversation, messageRemoteID, messageSenderID string, dest MediaDestination) error
 }
 
+// SenderCheckingMediaFetcher is a SenderMediaFetcher that can also
+// check a message's saved sender against the app's own record
+// without downloading anything, for a caller about to serve an
+// already cached original, display or play copy rather than fetch a
+// fresh one: the check inside FetchMediaAs never runs again once a
+// copy sits in the cache, so a cache hit needs this instead (see
+// docs/decisions.md). Only WhatsApp needs this today; see
+// SenderReactor for why it is a capability rather than a change to
+// SenderMediaFetcher itself.
+type SenderCheckingMediaFetcher interface {
+	SenderMediaFetcher
+
+	// CheckMediaSender reports whether messageSenderID, the app's own
+	// record of who sent the message ("self" for one of this
+	// account's own, "" when unresolved), agrees with this
+	// connector's own saved key for messageRemoteID. ok is false when
+	// they disagree: a cached copy must be refused the same way a
+	// fresh FetchMediaAs would refuse it.
+	CheckMediaSender(ctx context.Context, conv domain.Conversation, messageRemoteID, messageSenderID string) (ok bool, err error)
+}
+
 // MessageRefresher is a Connector that can re-report messages already
 // stored, for when they were saved before the connector could report
 // their media or a link preview.
@@ -500,6 +521,15 @@ type MediaSenderRepairer interface {
 	// decide either way, so the repair pass knows to retry it on a
 	// later run rather than treat it as settled.
 	ClearMediaUnlessSender(ctx context.Context, accountID, conversationRemoteID, messageRemoteID string, sender SenderMatch) (cleared, stillAmbiguous bool, err error)
+
+	// ClearMedia unconditionally clears conversationRemoteID/messageRemoteID's
+	// stored media, within account, once the repair pass has given up
+	// deciding its sender either way (see mediaSenderRepairMaxAttempts
+	// in the whatsapp package): FetchMediaAs already refuses an
+	// ambiguous row's download forever, so keeping its old cache and
+	// thumbnail around only pretends it is still safe to show (see
+	// docs/decisions.md). It reports whether anything changed.
+	ClearMedia(ctx context.Context, accountID, conversationRemoteID, messageRemoteID string) (cleared bool, err error)
 }
 
 // SenderMatch is a connector's own evidence for who sent a message,

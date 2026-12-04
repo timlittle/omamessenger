@@ -201,7 +201,9 @@ func TestRepairMediaSenders_FinishesOnceTheSinkResolvesTheMapping(t *testing.T) 
 // stays ambiguous forever - the mapping it would need is simply never
 // coming - does not scan message_keys on every connect forever: once
 // mediaSenderRepairMaxAttempts is reached, the pass marks itself done
-// anyway, leaving that one row's media as is.
+// anyway, clearing that one row's media rather than keep serving it
+// from a connector that will never decide it (see
+// connector.MediaSenderRepairer's own doc comment).
 func TestRepairMediaSenders_GivesUpAfterTheAttemptCap(t *testing.T) {
 	t.Parallel()
 
@@ -222,22 +224,22 @@ func TestRepairMediaSenders_GivesUpAfterTheAttemptCap(t *testing.T) {
 	if done, err := media.mediaSenderRepairDone(t.Context()); err != nil || !done {
 		t.Fatalf("mediaSenderRepairDone = %t, %v; want true once the attempt cap is reached", done, err)
 	}
-	if got := len(sink.ClearedMedia()); got != 0 {
-		t.Errorf("ClearedMedia = %d calls, want 0: the row was given up on, not resolved", got)
+	if want := []string{"chat/r1"}; !slices.Equal(sink.ClearedMedia(), want) {
+		t.Errorf("ClearedMedia = %q, want %q: the row was given up on, so its media is cleared", sink.ClearedMedia(), want)
 	}
 }
 
 // TestRepairMediaSenders_GivesUpAfterTheAgeCap confirms the same give-up
 // behaviour when enough time, rather than enough attempts, has passed
 // since the first one: a connector that reconnects far less often
-// than mediaSenderRepairMaxAttempts expects must still stop retrying
-// eventually.
+// than mediaSenderRepairMaxAttempts expects must still stop retrying,
+// and clear the row's media, eventually.
 func TestRepairMediaSenders_GivesUpAfterTheAgeCap(t *testing.T) {
 	t.Parallel()
 
 	lid := types.NewJID("999991", types.HiddenUserServer)
 
-	_, _, c, media := connectedMediaFixture(t)
+	_, sink, c, media := connectedMediaFixture(t)
 	seedMessageKey(t, media, "chat", "r1", messageKey{senderID: remoteID(lid)})
 
 	longAgo := time.Now().Add(-mediaSenderRepairMaxAge - time.Hour).Unix()
@@ -249,5 +251,8 @@ func TestRepairMediaSenders_GivesUpAfterTheAgeCap(t *testing.T) {
 
 	if done, err := media.mediaSenderRepairDone(t.Context()); err != nil || !done {
 		t.Fatalf("mediaSenderRepairDone = %t, %v; want true once the first attempt is old enough", done, err)
+	}
+	if want := []string{"chat/r1"}; !slices.Equal(sink.ClearedMedia(), want) {
+		t.Errorf("ClearedMedia = %q, want %q: the row was given up on, so its media is cleared", sink.ClearedMedia(), want)
 	}
 }

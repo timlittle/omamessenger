@@ -431,12 +431,18 @@ func (h *fakeHistory) LoadOlder(ctx context.Context, conv domain.Conversation, b
 // fakeMedia plays a service's media downloads, writing the message's
 // remote id as the file's content, or data instead when a test sets
 // it (to drive the cache's own size limit, say), or failing with err.
+// It also implements app.MediaSenderChecker, so a test can make
+// CheckMediaSender disagree (senderMismatch) or fail outright
+// (checkErr) without the real WhatsApp connector.
 type fakeMedia struct {
-	fetched []string
-	senders []string
-	paths   []string
-	err     error
-	data    []byte
+	fetched        []string
+	senders        []string
+	paths          []string
+	err            error
+	data           []byte
+	checked        []string
+	senderMismatch bool
+	checkErr       error
 }
 
 func (m *fakeMedia) FetchMedia(_ context.Context, _ domain.Conversation, messageRemoteID, messageSenderID string, dest connector.MediaDestination) error {
@@ -453,6 +459,19 @@ func (m *fakeMedia) FetchMedia(_ context.Context, _ domain.Conversation, message
 	}
 
 	return os.WriteFile(dest.Path, content, 0o600)
+}
+
+// CheckMediaSender records messageRemoteID and messageSenderID, and
+// reports m.checkErr if set, else !m.senderMismatch: a test sets
+// senderMismatch to make FetchMedia refuse a cached copy without
+// ever downloading anything.
+func (m *fakeMedia) CheckMediaSender(_ context.Context, _ domain.Conversation, messageRemoteID, messageSenderID string) (bool, error) {
+	m.checked = append(m.checked, messageRemoteID+" "+messageSenderID)
+	if m.checkErr != nil {
+		return false, m.checkErr
+	}
+
+	return !m.senderMismatch, nil
 }
 
 // fakeLogger records every diagnostic line FetchMedia writes, so a test

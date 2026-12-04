@@ -61,6 +61,34 @@ func (in *Ingest) ClearMediaUnlessSender(ctx context.Context, accountID, convers
 	return true, false, nil
 }
 
+// ClearMedia unconditionally clears conversationRemoteID/messageRemoteID's
+// stored media, within account, once the repair pass has given up
+// deciding its sender either way (see connector.MediaSenderRepairer's
+// own doc comment): FetchMediaAs already refuses an ambiguous row's
+// download forever, so keeping its old cache and thumbnail is worse
+// than losing them. An unknown conversation or message, or one with
+// no media, changes nothing.
+func (in *Ingest) ClearMedia(ctx context.Context, accountID, conversationRemoteID, messageRemoteID string) (cleared bool, err error) {
+	conv, err := in.store.ConversationByRemote(ctx, accountID, conversationRemoteID)
+	if err != nil {
+		return false, nil //nolint:nilerr // deliberate: an unknown conversation has nothing to repair, not a failure
+	}
+
+	before, didClear, err := in.store.ClearMessageMedia(ctx, conv.ID, messageRemoteID)
+	if err != nil || !didClear {
+		return false, err
+	}
+
+	in.logClearedMedia()
+	removeIncomingMedia(ctx, in.cache, in.logger, before)
+
+	updated := before
+	updated.Media = nil
+	in.events.publish(ctx, EventMessageUpdated, updated)
+
+	return true, nil
+}
+
 // disagreesWithStoredSender decides, for a sender already known not to
 // match existing's own stored one, whether that is a genuine
 // disagreement to clear existing's media over, rather than a

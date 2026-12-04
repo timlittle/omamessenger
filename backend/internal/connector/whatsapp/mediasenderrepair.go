@@ -73,16 +73,18 @@ func (c *Connector) repairMediaSenders(ctx context.Context) {
 		log.Printf("whatsapp: media sender repair cleared %d message(s)", cleared)
 	}
 
-	finishMediaSenderRepairPass(ctx, media, ambiguous)
+	finishMediaSenderRepairPass(ctx, media, repairer, c.account.ID, ambiguous)
 }
 
 // runMediaSenderRepairBatches walks every message_keys row in
 // mediaSenderRepairBatchSize batches, asking repairer to clear each
-// one's message unless its sender agrees. ambiguous counts every row
-// repairer could not yet decide either way. completed is false when
-// ctx is cancelled or a batch could not be read, so the caller leaves
-// the pass unmarked and a later run retries from the start.
-func (c *Connector) runMediaSenderRepairBatches(ctx context.Context, dev device, media *mediaStore, repairer connector.MediaSenderRepairer) (cleared, ambiguous int, completed bool) {
+// one's message unless its sender agrees. ambiguous names every row
+// repairer could not yet decide either way, for finishMediaSenderRepairPass
+// to force-clear if this pass ends up giving up on them. completed is
+// false when ctx is cancelled or a batch could not be read, so the
+// caller leaves the pass unmarked and a later run retries from the
+// start.
+func (c *Connector) runMediaSenderRepairBatches(ctx context.Context, dev device, media *mediaStore, repairer connector.MediaSenderRepairer) (cleared int, ambiguous []messageLocation, completed bool) {
 	var after int64
 	for {
 		if ctx.Err() != nil {
@@ -104,7 +106,7 @@ func (c *Connector) runMediaSenderRepairBatches(ctx context.Context, dev device,
 				cleared++
 			}
 			if stillAmbiguous {
-				ambiguous++
+				ambiguous = append(ambiguous, messageLocation{conversationRemoteID: cand.conversationRemoteID, messageRemoteID: cand.messageRemoteID})
 			}
 			after = cand.rowID
 		}
@@ -118,13 +120,14 @@ func (c *Connector) runMediaSenderRepairBatches(ctx context.Context, dev device,
 // finishMediaSenderRepairPass marks this run's outcome once a full
 // walk of message_keys has completed: done for good once nothing is
 // left ambiguous, or once mediaSenderRepairMaxAttempts or
-// mediaSenderRepairMaxAge is reached with ambiguous rows still
-// unresolved, logging how many were given up on; otherwise it records
+// mediaSenderRepairMaxAge is reached, clearing every still-ambiguous
+// row's media first (see clearGivenUpMedia) rather than keep serving
+// it from a connector that will never decide it; otherwise it records
 // one more attempt and leaves the pass to retry on a later connect.
-func finishMediaSenderRepairPass(ctx context.Context, media *mediaStore, ambiguous int) {
+func finishMediaSenderRepairPass(ctx context.Context, media *mediaStore, repairer connector.MediaSenderRepairer, accountID string, ambiguous []messageLocation) {
 	now := time.Now().Unix()
 
-	if ambiguous == 0 {
+	if len(ambiguous) == 0 {
 		if err := media.markMediaSenderRepairDone(ctx, now); err != nil {
 			log.Printf("whatsapp: media sender repair finished but its state was not saved, will retry")
 		}
@@ -139,15 +142,30 @@ func finishMediaSenderRepairPass(ctx context.Context, media *mediaStore, ambiguo
 
 	age := time.Duration(now-firstAttemptAt) * time.Second
 	if attempts < mediaSenderRepairMaxAttempts && age < mediaSenderRepairMaxAge {
-		log.Printf("whatsapp: media sender repair left %d message(s) ambiguous, will retry", ambiguous)
+		log.Printf("whatsapp: media sender repair left %d message(s) ambiguous, will retry", len(ambiguous))
 		return
 	}
+
+	clearGivenUpMedia(ctx, repairer, accountID, ambiguous)
 
 	if err := media.markMediaSenderRepairDone(ctx, now); err != nil {
 		log.Printf("whatsapp: media sender repair gave up but its state was not saved, will retry")
 		return
 	}
-	log.Printf("whatsapp: media sender repair gave up with %d message(s) still ambiguous", ambiguous)
+	log.Printf("whatsapp: media sender repair gave up and cleared %d still-ambiguous message(s)", len(ambiguous))
+}
+
+// clearGivenUpMedia force-clears every still-ambiguous row's media
+// once the repair pass gives up deciding its sender: FetchMediaAs
+// already refuses these forever, so keeping their old cache and
+// thumbnail only pretends they are still safe to show (see
+// docs/decisions.md).
+func clearGivenUpMedia(ctx context.Context, repairer connector.MediaSenderRepairer, accountID string, ambiguous []messageLocation) {
+	for _, loc := range ambiguous {
+		if _, err := repairer.ClearMedia(ctx, accountID, loc.conversationRemoteID, loc.messageRemoteID); err != nil {
+			log.Printf("whatsapp: media sender repair could not clear a given-up message")
+		}
+	}
 }
 
 // repairSenderMatch resolves every form the repair pass should accept

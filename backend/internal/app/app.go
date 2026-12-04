@@ -55,6 +55,18 @@ type MediaFetcher interface {
 	FetchMedia(ctx context.Context, conv domain.Conversation, messageRemoteID, messageSenderID string, dest connector.MediaDestination) error
 }
 
+// MediaSenderChecker is a MediaFetcher's optional capability to check
+// a message's saved sender against messageSenderID without
+// downloading anything (see connector.SenderCheckingMediaFetcher),
+// for FetchMedia to run before serving an already cached original,
+// display or play copy: the check inside a fresh download never runs
+// again once a copy sits in the cache. A MediaFetcher that does not
+// implement it is asked nothing, same as one with no sender records
+// at all to disagree with.
+type MediaSenderChecker interface {
+	CheckMediaSender(ctx context.Context, conv domain.Conversation, messageRemoteID, messageSenderID string) (ok bool, err error)
+}
+
 // MessageRefresher re-reports messages already stored, so the store can
 // fill in media or a link preview a message had none of when it was
 // first synced.

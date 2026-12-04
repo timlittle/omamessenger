@@ -59,7 +59,7 @@ type fetchRequest struct {
 	auto            bool
 }
 
-var _ connector.SenderMediaFetcher = (*Connector)(nil)
+var _ connector.SenderCheckingMediaFetcher = (*Connector)(nil)
 
 // FetchMedia downloads and decrypts the photo, video, voice note or
 // file of the message conv/messageRemoteID names, the same as
@@ -119,6 +119,35 @@ func (c *Connector) FetchMediaAs(ctx context.Context, conv domain.Conversation, 
 	}
 
 	return c.fetchFile(ctx, dev, media, req)
+}
+
+// CheckMediaSender runs FetchMediaAs's own sender check against this
+// connector's saved key for messageRemoteID, without downloading
+// anything: a caller about to serve an already cached copy needs this
+// check to run too, since a cache hit never reaches FetchMediaAs at
+// all. ok is false exactly when FetchMediaAs would have refused the
+// fetch as domain.ErrNotFound; any other failure to even run the
+// check, such as no active session, is returned as err instead.
+func (c *Connector) CheckMediaSender(ctx context.Context, conv domain.Conversation, messageRemoteID, messageSenderID string) (bool, error) {
+	dev, _, err := c.session()
+	if err != nil {
+		return false, err
+	}
+
+	media := c.mediaFor()
+	if media == nil {
+		return false, errNotConnected
+	}
+
+	loc := messageLocation{conversationRemoteID: conv.RemoteID, messageRemoteID: messageRemoteID}
+	if err := refuseMismatchedMediaSender(ctx, dev, media, loc, messageSenderID); err != nil {
+		if errors.Is(err, domain.ErrNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+
+	return true, nil
 }
 
 // refuseMismatchedMediaSender reports domain.ErrNotFound, the same way

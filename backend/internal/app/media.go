@@ -112,6 +112,10 @@ func (c *Commands) fetchAndServe(ctx context.Context, conv domain.Conversation, 
 		return "", 0, 0, fmt.Errorf("%w: this message has nothing to download", ErrInvalidInput)
 	}
 
+	if err := c.checkCachedSender(ctx, conv, m); err != nil {
+		return "", 0, 0, err
+	}
+
 	downloaded, err := c.download(ctx, conv, m, auto)
 	if err != nil {
 		return "", 0, 0, err
@@ -315,6 +319,34 @@ func (c *Commands) failDecodeCheck(ctx context.Context, m domain.Message, err er
 	c.refused.remember(cacheIdentity(m), reason)
 
 	return &MediaFetchError{Reason: reason, err: err}
+}
+
+// checkCachedSender refuses to serve m's original, display or play
+// copy - whether already cached or about to be downloaded - when the
+// connector can tell, without downloading anything, that its saved
+// sender disagrees with the app's own record: the check inside a
+// fresh download only runs once, so a later cache hit for media an
+// older release merged into another sender's message would otherwise
+// skip it entirely (see docs/decisions.md). A connector without this
+// capability is asked nothing, same as c.media.FetchMedia itself.
+func (c *Commands) checkCachedSender(ctx context.Context, conv domain.Conversation, m domain.Message) error {
+	checker, ok := c.media.(MediaSenderChecker)
+	if !ok {
+		return nil
+	}
+
+	agrees, err := checker.CheckMediaSender(ctx, conv, m.RemoteID, senderIdentity(m))
+	if err != nil {
+		return err
+	}
+	if agrees {
+		return nil
+	}
+
+	removeIncomingMedia(ctx, c.cache, c.logger, m)
+	c.logFetchFailure(conv.Service, m.Media.Kind, MediaNotFound)
+
+	return &MediaFetchError{Reason: MediaNotFound, err: fmt.Errorf("media: cached download: %w", domain.ErrNotFound)}
 }
 
 // download runs the cache-filling fetch for m and classifies a failure,

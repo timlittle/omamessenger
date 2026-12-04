@@ -271,3 +271,50 @@ func TestClearMediaUnlessSender_IgnoresAnUnknownConversationOrMessage(t *testing
 		t.Fatalf("unknown message: changed %t, ambiguous %t, %v; want false, false, nil", changed, ambiguous, err)
 	}
 }
+
+// TestClearMedia_ClearsAMessagesMedia confirms Ingest.ClearMedia - the
+// repair pass's forced clear once it gives up deciding a row's sender
+// either way (see connector.MediaSenderRepairer's own doc comment) -
+// removes a message's media the same way ClearMediaUnlessSender does,
+// and publishes the change.
+func TestClearMedia_ClearsAMessagesMedia(t *testing.T) {
+	t.Parallel()
+
+	f, ctx := freshFixture(t)
+	chat := f.conversation(t, "chat", "Alice", domain.KindDirect)
+	photo := &domain.Media{Kind: domain.MediaPhoto, FileName: "photo.jpg", Size: 10}
+	f.ingest.Incoming(ctx, "wa", chat.RemoteID, domain.Message{
+		RemoteID: "r1", SenderID: "alice", SenderName: "Alice", Text: "hi, it's Alice", Created: 1, Media: photo,
+	})
+	f.published.take()
+
+	cleared, err := f.ingest.ClearMedia(ctx, "wa", chat.RemoteID, "r1")
+	if err != nil || !cleared {
+		t.Fatalf("ClearMedia = %t, %v; want true, nil", cleared, err)
+	}
+
+	got, err := f.store.MessageByRemote(ctx, chat.ID, "r1")
+	if err != nil || got.Media != nil {
+		t.Errorf("message = %+v, %v; want media cleared", got, err)
+	}
+	if events := f.published.take(); len(events) == 0 {
+		t.Error("ClearMedia published nothing")
+	}
+}
+
+// TestClearMedia_IgnoresAnUnknownConversationOrMessage confirms a
+// repair pass naming a conversation or message this app never stored
+// changes nothing and reports no error.
+func TestClearMedia_IgnoresAnUnknownConversationOrMessage(t *testing.T) {
+	t.Parallel()
+
+	f, ctx := freshFixture(t)
+	chat := f.conversation(t, "chat", "Alice", domain.KindDirect)
+
+	if cleared, err := f.ingest.ClearMedia(ctx, "wa", "no-such-chat", "r1"); err != nil || cleared {
+		t.Fatalf("unknown conversation: cleared %t, %v; want false, nil", cleared, err)
+	}
+	if cleared, err := f.ingest.ClearMedia(ctx, "wa", chat.RemoteID, "no-such-message"); err != nil || cleared {
+		t.Fatalf("unknown message: cleared %t, %v; want false, nil", cleared, err)
+	}
+}
