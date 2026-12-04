@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -81,19 +82,27 @@ func (s *Store) insertConversation(ctx context.Context, c domain.Conversation) (
 	return s.Conversation(ctx, c.ID)
 }
 
-// Conversation returns one conversation by its local id.
+// Conversation returns one conversation by its local id, or not found
+// for a row with an oversized id.
 func (s *Store) Conversation(ctx context.Context, id string) (domain.Conversation, error) {
 	row := s.db.QueryRowContext(ctx, `SELECT `+conversationColumns+conversationFrom+` WHERE c.id=?`, id)
 	c, err := scanConversation(row)
+	if err == nil && oversizedConversationID(c) {
+		return domain.Conversation{}, wrap("conversation", domain.ErrNotFound)
+	}
 
 	return c, wrap("conversation", err)
 }
 
-// ConversationByRemote returns one conversation by its service's id.
+// ConversationByRemote returns one conversation by its service's id,
+// like Conversation.
 func (s *Store) ConversationByRemote(ctx context.Context, accountID, remoteID string) (domain.Conversation, error) {
 	row := s.db.QueryRowContext(ctx, `SELECT `+conversationColumns+conversationFrom+`
 		WHERE c.account_id=? AND c.remote_id=?`, accountID, remoteID)
 	c, err := scanConversation(row)
+	if err == nil && oversizedConversationID(c) {
+		return domain.Conversation{}, wrap("conversation by remote", domain.ErrNotFound)
+	}
 
 	return c, wrap("conversation by remote", err)
 }
@@ -178,6 +187,8 @@ func (s *Store) Conversations(ctx context.Context, query string) (conversations 
 	if err != nil {
 		return nil, false, wrap("conversations", err)
 	}
+	// Drop a legacy row with an oversized id rather than failing the page.
+	conversations = slices.DeleteFunc(conversations, oversizedConversationID)
 
 	if len(conversations) > domain.MaxConversationsPageRows {
 		return conversations[:domain.MaxConversationsPageRows], true, nil
@@ -415,6 +426,16 @@ func (s *Store) UnreadByService(ctx context.Context) (map[string]int, error) {
 	}
 
 	return byService, wrap("unread by service", rows.Err())
+}
+
+// oversizedConversationID reports whether a row left by an older
+// release has an over-long or NUL-holding RemoteID, mirroring
+// messages' own oversizedID: Conversation and ConversationByRemote
+// report it as not found, and Conversations drops it from the page,
+// rather than trust a remote id a migration should already have
+// cleared (see docs/decisions.md).
+func oversizedConversationID(c domain.Conversation) bool {
+	return !domain.ValidConversation(c)
 }
 
 // scanConversation reads one row selected with conversationColumns.

@@ -245,6 +245,31 @@ var migrations = []migrationStep{
 			(SELECT id FROM conversations WHERE length(remote_id) > 64);
 		DELETE FROM conversations WHERE length(remote_id) > 64;
 		DELETE FROM contacts WHERE length(remote_id) > 64;`},
+	// The migration right above measured the wrong thing: SQLite's
+	// length() on TEXT counts characters, and - like the C-string
+	// functions it is built on - stops at the first NUL byte, so a
+	// remote id stored as a NUL followed by megabytes of further bytes
+	// read as length 0 and sailed through that check. This step redoes
+	// the same sweep by byte length instead, via CAST(... AS BLOB),
+	// which counts every byte regardless of a NUL anywhere in it, and
+	// also removes any id that merely contains a NUL, even a short one,
+	// since there is no legitimate reason for a service's own id to
+	// carry one. It covers every table that holds a remote id a service
+	// controls: a message's own remote_id and sender_id too, not just
+	// its conversation's.
+	{sql: `DELETE FROM scheduled_messages WHERE conversation_id IN
+			(SELECT id FROM conversations
+				WHERE length(CAST(remote_id AS BLOB)) > 64 OR instr(CAST(remote_id AS BLOB), x'00') > 0);
+		DELETE FROM messages WHERE conversation_id IN
+			(SELECT id FROM conversations
+				WHERE length(CAST(remote_id AS BLOB)) > 64 OR instr(CAST(remote_id AS BLOB), x'00') > 0);
+		DELETE FROM conversations
+			WHERE length(CAST(remote_id AS BLOB)) > 64 OR instr(CAST(remote_id AS BLOB), x'00') > 0;
+		DELETE FROM contacts
+			WHERE length(CAST(remote_id AS BLOB)) > 64 OR instr(CAST(remote_id AS BLOB), x'00') > 0;
+		DELETE FROM messages
+			WHERE length(CAST(remote_id AS BLOB)) > 64 OR instr(CAST(remote_id AS BLOB), x'00') > 0
+				OR length(CAST(sender_id AS BLOB)) > 64 OR instr(CAST(sender_id AS BLOB), x'00') > 0;`},
 }
 
 // ErrSchemaTooNew reports a database written by a newer helper. Opening it

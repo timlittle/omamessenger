@@ -53,3 +53,36 @@ func TestValidMessageIDs_RejectsAnOversizedSenderID(t *testing.T) {
 		t.Errorf("ValidMessageIDs(%+v) = true, want false", m)
 	}
 }
+
+// TestValidMessageIDs_RejectsANULOrMultibyteOverflowInEitherID
+// confirms both RemoteID and SenderID are measured in bytes and
+// refused for an embedded NUL: a NUL-led id that SQLite's own
+// length() would miscount as empty, and a multi-byte id that sits at
+// MaxRemoteIDLength by character count but overflows it in bytes
+// (see docs/decisions.md).
+func TestValidMessageIDs_RejectsANULOrMultibyteOverflowInEitherID(t *testing.T) {
+	t.Parallel()
+
+	nulLed := "\x00" + strings.Repeat("9", 1000)
+	multibyte := strings.Repeat("é", domain.MaxRemoteIDLength)
+
+	tests := []struct {
+		name string
+		m    domain.Message
+	}{
+		{"NUL-led remote id", domain.Message{RemoteID: nulLed, SenderID: "alex"}},
+		{"NUL-led sender id", domain.Message{RemoteID: "ok", SenderID: nulLed}},
+		{"multibyte overflow remote id", domain.Message{RemoteID: multibyte, SenderID: "alex"}},
+		{"multibyte overflow sender id", domain.Message{RemoteID: "ok", SenderID: multibyte}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if domain.ValidMessageIDs(tt.m) {
+				t.Errorf("ValidMessageIDs(%+v) = true, want false", tt.m)
+			}
+		})
+	}
+}

@@ -36,6 +36,40 @@ func TestCapRemoteID_LeavesAShortIDAlone(t *testing.T) {
 	}
 }
 
+// TestCapRemoteID_DropsAnIDContainingANUL confirms an id holding an
+// embedded NUL byte is dropped outright, even when it is short: a
+// genuine service id never carries one, and SQLite's own length()
+// stops counting at the first NUL, so a NUL-led id could otherwise
+// hide an unbounded number of further bytes behind what reads as an
+// empty or short id (see docs/decisions.md).
+func TestCapRemoteID_DropsAnIDContainingANUL(t *testing.T) {
+	t.Parallel()
+
+	nulLed := "\x00" + strings.Repeat("9", 1000)
+	if got := domain.CapRemoteID(nulLed); got != "" {
+		t.Errorf("CapRemoteID kept a NUL-led id, want it dropped")
+	}
+
+	nulShort := "ab\x00cd"
+	if got := domain.CapRemoteID(nulShort); got != "" {
+		t.Errorf("CapRemoteID(%q) = %q, want a short id with an embedded NUL dropped too", nulShort, got)
+	}
+}
+
+// TestCapRemoteID_CountsBytesNotRunes confirms a multi-byte id is
+// measured by its actual byte length, not by its character count: 64
+// two-byte characters sit at MaxRemoteIDLength by rune count but
+// encode to 128 bytes, so this must be dropped the same way a
+// 65-byte ASCII id already is.
+func TestCapRemoteID_CountsBytesNotRunes(t *testing.T) {
+	t.Parallel()
+
+	multibyte := strings.Repeat("é", domain.MaxRemoteIDLength)
+	if got := domain.CapRemoteID(multibyte); got != "" {
+		t.Errorf("CapRemoteID kept a %d-byte, %d-rune id, want it dropped by its byte length", len(multibyte), domain.MaxRemoteIDLength)
+	}
+}
+
 // TestCapMentions_ClearsAnOversizedUserID covers a mention whose own
 // UserID has no length limit of its own: WhatsApp reads a mention's
 // JID straight from a message's own encrypted ContextInfo.MentionedJID,

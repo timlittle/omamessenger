@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/timlittle/omamessenger/backend/internal/domain"
 )
@@ -28,11 +29,15 @@ func (s *Store) UpsertContact(ctx context.Context, c domain.Contact) error {
 	return wrap("upsert contact", err)
 }
 
-// Contact returns one contact of an account.
+// Contact returns one contact of an account, or not found for a row
+// with an oversized id.
 func (s *Store) Contact(ctx context.Context, accountID, remoteID string) (domain.Contact, error) {
 	row := s.db.QueryRowContext(ctx, `SELECT `+contactColumns+` FROM contacts
 		WHERE account_id=? AND remote_id=?`, accountID, remoteID)
 	c, err := scanContact(row)
+	if err == nil && oversizedContactID(c) {
+		return domain.Contact{}, wrap("contact", domain.ErrNotFound)
+	}
 
 	return c, wrap("contact", err)
 }
@@ -50,8 +55,21 @@ func (s *Store) Contacts(ctx context.Context, accountID, query string) ([]domain
 	}
 
 	contacts, err := scanAll(rows, scanContact)
+	if err != nil {
+		return nil, wrap("contacts", err)
+	}
+	// Drop a legacy row with an oversized id rather than failing the list.
+	contacts = slices.DeleteFunc(contacts, oversizedContactID)
 
-	return contacts, wrap("contacts", err)
+	return contacts, nil
+}
+
+// oversizedContactID reports whether a row left by an older release
+// has an over-long or NUL-holding RemoteID, mirroring messages' own
+// oversizedID: a migration should already have cleared it, but a read
+// never trusts that alone (see docs/decisions.md).
+func oversizedContactID(c domain.Contact) bool {
+	return !domain.ValidContact(c)
 }
 
 // scanContact reads one row selected with contactColumns, re-applying the

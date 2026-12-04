@@ -92,11 +92,23 @@ const MaxInlineThumbLen = 64 << 10
 // limits.
 const MaxRemoteIDLength = 64
 
-// CapRemoteID drops id entirely once it runs past MaxRemoteIDLength
-// rather than truncating it: a cut id could read as a different,
-// shorter real id it was never sent as.
+// validRemoteID reports whether id is safe to store and compare as a
+// service's own identifier: no more than MaxRemoteIDLength bytes -
+// len already counts bytes, never runes, for a Go string - and free
+// of an embedded NUL byte. A NUL matters on its own: SQLite's length()
+// on TEXT stops counting at the first one, so a migration or a
+// read-time check that only compared byte counts could still miss an
+// id a NUL byte lets hide megabytes of extra bytes behind what looks
+// like a short, harmless prefix (see docs/decisions.md).
+func validRemoteID(id string) bool {
+	return len(id) <= MaxRemoteIDLength && !strings.Contains(id, "\x00")
+}
+
+// CapRemoteID drops id entirely once it fails validRemoteID rather
+// than truncating it: a cut id could read as a different, shorter
+// real id it was never sent as.
 func CapRemoteID(id string) string {
-	if len(id) > MaxRemoteIDLength {
+	if !validRemoteID(id) {
 		return ""
 	}
 
@@ -104,11 +116,11 @@ func CapRemoteID(id string) string {
 }
 
 // ValidMessageIDs reports whether m's own RemoteID and SenderID both
-// sit within MaxRemoteIDLength. RemoteID is the dedup key other
-// messages match against, so it must be rejected outright rather than
-// truncated or cleared like the fields SanitizeIncoming repairs in place.
+// pass validRemoteID. RemoteID is the dedup key other messages match
+// against, so it must be rejected outright rather than truncated or
+// cleared like the fields SanitizeIncoming repairs in place.
 func ValidMessageIDs(m Message) bool {
-	return len(m.RemoteID) <= MaxRemoteIDLength && len(m.SenderID) <= MaxRemoteIDLength
+	return validRemoteID(m.RemoteID) && validRemoteID(m.SenderID)
 }
 
 // HasText reports whether m has the text the store requires of every
@@ -125,15 +137,15 @@ func HasText(m Message) bool {
 // past any real service's own id, is caught the same way in a real
 // run and in its tests.
 func ValidConversation(c Conversation) bool {
-	return c.AccountID != "" && c.RemoteID != "" && len(c.RemoteID) <= MaxRemoteIDLength && c.Title != ""
+	return c.AccountID != "" && c.RemoteID != "" && validRemoteID(c.RemoteID) && c.Title != ""
 }
 
 // ValidContact reports whether c carries an account id and a remote id
 // store.UpsertContact can safely persist: both non-empty, and RemoteID
-// no longer than MaxRemoteIDLength, the same bound every other stored
-// remote identifier gets.
+// passing validRemoteID, the same bound every other stored remote
+// identifier gets.
 func ValidContact(c Contact) bool {
-	return c.AccountID != "" && c.RemoteID != "" && len(c.RemoteID) <= MaxRemoteIDLength
+	return c.AccountID != "" && c.RemoteID != "" && validRemoteID(c.RemoteID)
 }
 
 // MaxPreviewLength bounds a conversation's own Preview, in UTF-16 code
@@ -444,7 +456,7 @@ func capPoll(poll *Poll) {
 func dropOversizedPollOptionIDs(options []PollOption) []PollOption {
 	kept := make([]PollOption, 0, len(options))
 	for _, o := range options {
-		if len(o.ID) > MaxRemoteIDLength {
+		if !validRemoteID(o.ID) {
 			continue
 		}
 

@@ -64,6 +64,34 @@ func TestValidConversation_RejectsOversizedRemoteID(t *testing.T) {
 	}
 }
 
+// TestValidConversation_RejectsRemoteIDWithANULOrMultibyteOverflow
+// confirms the same rejection reaches a remote id SQLite's own
+// length() would miss: a NUL-led id, and a multi-byte id that sits at
+// MaxRemoteIDLength by character count but runs well past it in
+// bytes (see docs/decisions.md).
+func TestValidConversation_RejectsRemoteIDWithANULOrMultibyteOverflow(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		remoteID string
+	}{
+		{"NUL-led", "\x00" + strings.Repeat("9", 1000)},
+		{"multibyte overflow", strings.Repeat("é", domain.MaxRemoteIDLength)},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := domain.Conversation{AccountID: "acc1", RemoteID: tt.remoteID, Title: "Alex"}
+			if domain.ValidConversation(c) {
+				t.Errorf("ValidConversation(%+v) = true, want false", c)
+			}
+		})
+	}
+}
+
 // TestValidContact_AcceptsAccountAndRemoteID confirms a contact
 // carrying both required fields passes.
 func TestValidContact_AcceptsAccountAndRemoteID(t *testing.T) {
@@ -97,6 +125,32 @@ func TestValidContact_RejectsMissingFieldOrOversizedRemoteID(t *testing.T) {
 
 			if domain.ValidContact(tt.c) {
 				t.Errorf("ValidContact(%+v) = true, want false", tt.c)
+			}
+		})
+	}
+}
+
+// TestValidContact_RejectsRemoteIDWithANULOrMultibyteOverflow mirrors
+// TestValidConversation_RejectsRemoteIDWithANULOrMultibyteOverflow
+// for a contact's own remote id.
+func TestValidContact_RejectsRemoteIDWithANULOrMultibyteOverflow(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name     string
+		remoteID string
+	}{
+		{"NUL-led", "\x00" + strings.Repeat("9", 1000)},
+		{"multibyte overflow", strings.Repeat("é", domain.MaxRemoteIDLength)},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := domain.Contact{AccountID: "acc1", RemoteID: tt.remoteID, Name: "Alex"}
+			if domain.ValidContact(c) {
+				t.Errorf("ValidContact(%+v) = true, want false", c)
 			}
 		})
 	}

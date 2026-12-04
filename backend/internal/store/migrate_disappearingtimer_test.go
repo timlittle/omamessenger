@@ -18,7 +18,7 @@ func TestMigrate_ClearsGroupDisappearingTimersForgedBeforeValidation(t *testing.
 	t.Parallel()
 
 	db := openRaw(t, filepath.Join(t.TempDir(), "forged-timers.db"))
-	if err := migrate(t.Context(), db, migrations[:len(migrations)-2]); err != nil {
+	if err := migrate(t.Context(), db, migrations[:len(migrations)-3]); err != nil {
 		t.Fatal(err)
 	}
 

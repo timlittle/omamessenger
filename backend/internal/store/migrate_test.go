@@ -80,7 +80,7 @@ func TestMigrate_ReclassifiesAStoredGIFDocumentAsAnimatedVideo(t *testing.T) {
 	t.Parallel()
 
 	db := openRaw(t, filepath.Join(t.TempDir(), "gif.db"))
-	// The GIF migration is eighteenth-from-last, before the audio
+	// The GIF migration is nineteenth-from-last, before the audio
 	// migration, the pin_order column, the scheduled_messages table,
 	// the notification_sound column, the window-open column, the
 	// pin_order backfill, the before-archive pin columns, the legacy
@@ -88,10 +88,11 @@ func TestMigrate_ReclassifiesAStoredGIFDocumentAsAnimatedVideo(t *testing.T) {
 	// verified columns, the conversation phone column, the
 	// verified-by-default reset, the contact verified and phone columns,
 	// the preview-sender-verified column, the disappearing timer column,
-	// the forged group timer reset and the oversized remote id cleanup,
-	// all appended after it; stop short of all eighteen so inserting the
-	// pre-fix rows below still finds them unreclassified.
-	if err := migrate(t.Context(), db, migrations[:len(migrations)-19]); err != nil {
+	// the forged group timer reset, the oversized remote id cleanup and
+	// its NUL-byte follow-up, all appended after it; stop short of all
+	// nineteen so inserting the pre-fix rows below still finds them
+	// unreclassified.
+	if err := migrate(t.Context(), db, migrations[:len(migrations)-20]); err != nil {
 		t.Fatal(err)
 	}
 
@@ -124,7 +125,7 @@ func TestMigrate_ReclassifiesAStoredGIFDocumentAsAnimatedVideo(t *testing.T) {
 	// database through migrate's own version gate, but the UPDATE
 	// itself is idempotent too, since its WHERE clause no longer
 	// matches a row it already turned into a video.
-	if _, err := db.ExecContext(t.Context(), migrations[len(migrations)-19].sql); err != nil {
+	if _, err := db.ExecContext(t.Context(), migrations[len(migrations)-20].sql); err != nil {
 		t.Fatal(err)
 	}
 
@@ -147,7 +148,7 @@ func TestMigrate_ReclassifiesAStoredWhatsAppAudioFileAsAudio(t *testing.T) {
 	t.Parallel()
 
 	db := openRaw(t, filepath.Join(t.TempDir(), "audio.db"))
-	// The audio migration is seventeenth-from-last, before the pin_order
+	// The audio migration is eighteenth-from-last, before the pin_order
 	// column, the scheduled_messages table, the notification_sound
 	// column, the window-open column, the pin_order backfill, the
 	// before-archive pin columns, the legacy thumbnail repair, the
@@ -155,9 +156,9 @@ func TestMigrate_ReclassifiesAStoredWhatsAppAudioFileAsAudio(t *testing.T) {
 	// conversation phone column, the verified-by-default reset, the
 	// contact verified and phone columns, the preview-sender-verified
 	// column, the disappearing timer column, the forged group timer
-	// reset and the oversized remote id cleanup, all appended after it;
-	// stop short of all seventeen.
-	if err := migrate(t.Context(), db, migrations[:len(migrations)-18]); err != nil {
+	// reset, the oversized remote id cleanup and its NUL-byte
+	// follow-up, all appended after it; stop short of all eighteen.
+	if err := migrate(t.Context(), db, migrations[:len(migrations)-19]); err != nil {
 		t.Fatal(err)
 	}
 
@@ -190,7 +191,7 @@ func TestMigrate_ReclassifiesAStoredWhatsAppAudioFileAsAudio(t *testing.T) {
 	// database through migrate's own version gate, but the UPDATE
 	// itself is idempotent too, since its WHERE clause no longer
 	// matches a row it already turned into audio.
-	if _, err := db.ExecContext(t.Context(), migrations[len(migrations)-18].sql); err != nil {
+	if _, err := db.ExecContext(t.Context(), migrations[len(migrations)-19].sql); err != nil {
 		t.Fatal(err)
 	}
 
@@ -212,17 +213,17 @@ func TestMigrate_BackfillsDistinctPinOrderForConversationsPinnedBeforeOrdering(t
 	t.Parallel()
 
 	db := openRaw(t, filepath.Join(t.TempDir(), "pin-backfill.db"))
-	// Stop twelve short of the full set: the backfill is
-	// twelfth-from-last, appended after pin_order's own column, scheduled
+	// Stop thirteen short of the full set: the backfill is
+	// thirteenth-from-last, appended after pin_order's own column, scheduled
 	// messages, the notification sound column and the window-open
 	// column, and ahead of the before-archive pin columns, the legacy
 	// thumbnail repair, the reply sender id backfill, the sender/title
 	// verified columns, the conversation phone column, the
 	// verified-by-default reset, the contact verified and phone columns,
 	// the preview-sender-verified column, the disappearing timer column,
-	// the forged group timer reset and the oversized remote id cleanup,
-	// all appended after it.
-	if err := migrate(t.Context(), db, migrations[:len(migrations)-13]); err != nil {
+	// the forged group timer reset, the oversized remote id cleanup and
+	// its NUL-byte follow-up, all appended after it.
+	if err := migrate(t.Context(), db, migrations[:len(migrations)-14]); err != nil {
 		t.Fatal(err)
 	}
 
@@ -253,7 +254,7 @@ func TestMigrate_BackfillsDistinctPinOrderForConversationsPinnedBeforeOrdering(t
 	// order: it is idempotent, like the GIF and audio reclassifications
 	// above, since recomputing the same recency ranking over rows whose
 	// relative order has not changed yields the same ranks.
-	if _, err := db.ExecContext(t.Context(), migrations[len(migrations)-13].sql); err != nil {
+	if _, err := db.ExecContext(t.Context(), migrations[len(migrations)-14].sql); err != nil {
 		t.Fatal(err)
 	}
 
@@ -278,14 +279,14 @@ func TestMigrate_SanitizesLegacyThumbnails(t *testing.T) {
 	t.Parallel()
 
 	db := openRaw(t, filepath.Join(t.TempDir(), "legacy-thumbs.db"))
-	// The thumbnail repair is tenth-from-last, appended after the
+	// The thumbnail repair is eleventh-from-last, appended after the
 	// pin_order backfill above and before the reply sender id backfill,
 	// the sender/title verified columns, the conversation phone column,
 	// the verified-by-default reset, the contact verified and phone
 	// columns, the preview-sender-verified column, the disappearing
-	// timer column, the forged group timer reset and the oversized
-	// remote id cleanup below.
-	if err := migrate(t.Context(), db, migrations[:len(migrations)-11]); err != nil {
+	// timer column, the forged group timer reset, the oversized
+	// remote id cleanup and its NUL-byte follow-up below.
+	if err := migrate(t.Context(), db, migrations[:len(migrations)-12]); err != nil {
 		t.Fatal(err)
 	}
 
@@ -363,13 +364,14 @@ func TestMigrate_BackfillsReplySenderID(t *testing.T) {
 	t.Parallel()
 
 	db := openRaw(t, filepath.Join(t.TempDir(), "legacy-replies.db"))
-	// The reply sender id backfill is ninth-from-last, appended after
+	// The reply sender id backfill is tenth-from-last, appended after
 	// the thumbnail repair above and before the sender/title verified
 	// columns, the conversation phone column, the verified-by-default
 	// reset, the contact verified and phone columns, the
 	// preview-sender-verified column, the disappearing timer column,
-	// the forged group timer reset and the oversized remote id cleanup.
-	if err := migrate(t.Context(), db, migrations[:len(migrations)-10]); err != nil {
+	// the forged group timer reset, the oversized remote id cleanup and
+	// its NUL-byte follow-up.
+	if err := migrate(t.Context(), db, migrations[:len(migrations)-11]); err != nil {
 		t.Fatal(err)
 	}
 

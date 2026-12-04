@@ -12,6 +12,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -125,6 +126,64 @@ func TestConversations_CapsRowsAtTheRowLimit(t *testing.T) {
 	}
 	if len(got) != domain.MaxConversationsPageRows {
 		t.Fatalf("Conversations returned %d rows, want exactly the row cap (%d)", len(got), domain.MaxConversationsPageRows)
+	}
+}
+
+// TestConversation_TreatsAStoredOversizedOrNULRemoteIDAsNotFound
+// confirms a read never trusts a remote id a migration should
+// already have cleared (see docs/decisions.md): Conversation and
+// ConversationByRemote report domain.ErrNotFound, and Conversations
+// drops the row from the page, for a conversation whose own
+// RemoteID is over MaxRemoteIDLength bytes or holds a NUL - a shape
+// EnsureConversation itself now refuses to write, so this plants the
+// row with a raw insert instead, as the earlier oversized-row
+// cleanup migration's own test does.
+func TestConversation_TreatsAStoredOversizedOrNULRemoteIDAsNotFound(t *testing.T) {
+	t.Parallel()
+
+	s, err := Open(t.Context(), filepath.Join(t.TempDir(), "data", "messages.db"), nil)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+
+	account := domain.Account{ID: "wa", Service: domain.ServiceWhatsApp, Name: "wa"}
+	if err := s.UpsertAccount(t.Context(), account); err != nil {
+		t.Fatalf("UpsertAccount: %v", err)
+	}
+
+	huge := strings.Repeat("9", domain.MaxRemoteIDLength+1)
+	nulLed := "\x00" + strings.Repeat("9", 1000)
+	if _, err := s.db.ExecContext(t.Context(), `INSERT INTO conversations(id,account_id,remote_id,kind,title) VALUES
+		('good','wa','good-remote','direct','Good'),
+		('huge','wa',?,'direct','Huge'),
+		('nul','wa',?,'direct','NUL')`, huge, nulLed); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+
+	for _, id := range []string{"huge", "nul"} {
+		if _, err := s.Conversation(t.Context(), id); !errors.Is(err, domain.ErrNotFound) {
+			t.Errorf("Conversation(%q) error = %v, want %v", id, err, domain.ErrNotFound)
+		}
+	}
+	if _, err := s.ConversationByRemote(t.Context(), "wa", huge); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("ConversationByRemote(huge) error = %v, want %v", err, domain.ErrNotFound)
+	}
+	if _, err := s.ConversationByRemote(t.Context(), "wa", nulLed); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("ConversationByRemote(nul) error = %v, want %v", err, domain.ErrNotFound)
+	}
+
+	got, _, err := s.Conversations(t.Context(), "")
+	if err != nil {
+		t.Fatalf("Conversations: %v", err)
+	}
+	for _, c := range got {
+		if c.ID == "huge" || c.ID == "nul" {
+			t.Errorf("Conversations kept %q, want it dropped", c.ID)
+		}
+	}
+	if _, err := s.Conversation(t.Context(), "good"); err != nil {
+		t.Errorf("Conversation(good) = %v, want the ordinary row kept", err)
 	}
 }
 
