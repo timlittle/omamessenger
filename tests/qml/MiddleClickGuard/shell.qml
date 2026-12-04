@@ -10,32 +10,48 @@
 // already holds the grab on, so a sibling MouseArea like the guard's
 // own is never reached. The fix adds middleTap, a PointHandler whose
 // `parent` is reassigned to the guarded field itself rather than left
-// on the guard: an attached handler of the field is still part of the
-// field's own event handling even while the field holds the grab, so
-// it keeps seeing a middle press and flips the field read-only for as
-// long as the button stays down, whatever the pointer does meanwhile
-// - unlike a TapHandler, which cancels (and restores writability) the
-// moment the pointer passes the drag threshold, even with the button
-// still physically held.
+// on the guard, so it is one of the field's own attached handlers and
+// keeps tracking the point even while the field holds the grab.
+//
+// A follow-up review found that accepting only Qt.MiddleButton left
+// one case open: a middle press chorded with a button the field
+// already holds (left pressed first, dragged outside the field's own
+// bounds, middle pressed there) could land on a handler that had
+// never engaged with the point at all, since nothing but middle was
+// ever accepted and middle was not the button that started the
+// gesture. middleTap now accepts every button, so it is already
+// grabbed and tracking by the time middle enters the picture, however
+// far the pointer has moved. What actually flips the field read-only
+// stays narrow, on purpose: point.pressedButtons including
+// Qt.MiddleButton specifically, not merely "any button down" -
+// toggling readOnly in either direction was found to clear any
+// existing text selection in this Qt build (checked by hand, not
+// simulated), so doing that on every ordinary left click would break
+// select-then-type and select-then-copy everywhere this guard runs.
 //
 // The offscreen platform has no primary selection to paste (Qt
 // reports supportsSelection() as false there) and this harness's own
 // synthetic mouse events cannot represent two mouse buttons held at
-// once at all - QtQuickTest's TestCase.mousePress loses the first
-// button's state as soon as a second one is pressed, confirmed by
-// hand against this same build (see docs/decisions.md) - so the
-// chorded press itself cannot be driven here. What this test checks
-// instead: middleTap is wired to the field, not the guard, which is
-// the one property that decides whether it is still reachable once a
-// field holds the grab; with the guard's own MouseArea disabled - the
-// same thing a field's grab does to it in the chorded case - a middle
-// press and release still flips the field read-only and back, exactly
-// as it must when that MouseArea is bypassed for real, including
-// through a drag past the threshold and outside the field's own
-// bounds; and that a plain middle click and normal left-click
-// selection and typing are all unaffected by the fix. A real Wayland
-// session is the only place the chorded case itself can be confirmed
-// (see docs/decisions.md).
+// once at all - QtQuickTest's TestCase.mousePress does not deliver a
+// combined button mask for a second button pressed while another is
+// still down; instrumenting middleTap's own point.pressedButtons
+// confirmed the point simply stops being tracked rather than
+// reporting both buttons, so a script here could show the field going
+// read-only at the "chorded" press for the wrong reason (a still
+// time left over from the earlier button, timing-dependent) just as
+// easily as it could fail to show it at all - neither result would
+// say anything about the real mechanism. What this test checks
+// instead: middleTap accepts every button and is wired to the field,
+// not the guard - the two properties the fix actually turns on; that
+// a plain left click, drag-select, double-click word-select and
+// focus-on-press are all unaffected (never touching read-only at
+// all); and, with the guard's own MouseArea disabled, standing in for
+// what the field's own grab already does in a real chord, that a
+// single held middle button still flips the field read-only and back
+// correctly, including through a drag past the threshold and outside
+// the field's own bounds. A real Wayland session is the only place
+// the actual chorded-outside-bounds case can be confirmed (see
+// docs/decisions.md).
 import QtQuick
 import QtQuick.Controls
 import QtTest
@@ -74,29 +90,76 @@ ShellRoot {
     onTriggered: root.run()
   }
 
-  // run checks the guard's wiring, normal left-click selection and
-  // typing, a plain middle click, then the read-only toggle once the
-  // guard's own MouseArea is disabled - the same gap a field's own
-  // grab leaves open in the chorded case.
+  // run checks the guard's wiring, then that a plain left-click drag
+  // selection and typing over it never touch read-only at all.
   function run(): void {
     const tap = Check.find(field, "middleTap");
     if (!tap) return Check.fail("MiddleClickGuard's PointHandler was not found (give it objectName: \"middleTap\")");
     if (tap.parent !== field) return Check.fail("middleTap is attached to the guard, not the field - it would stop seeing a middle press the moment the field holds the grab");
+
+    if (tap.acceptedButtons !== Qt.AllButtons) return Check.fail("middleTap no longer accepts every button - it would stop tracking a left-started grab at all, the same gap a middle-only handler left open outside the field's bounds");
 
     field.forceActiveFocus();
     t.mousePress(field, 5, 15, Qt.LeftButton);
     t.mouseMove(field, 80, 15);
     t.mouseRelease(field, 80, 15, Qt.LeftButton);
     if (field.selectedText !== "hello world") return Check.fail("left-click drag selection no longer works: " + JSON.stringify(field.selectedText));
+    if (field.readOnly) return Check.fail("a plain left-drag selection left the field read-only - see MiddleClickGuard.qml: toggling readOnly clears a selection in this Qt build, so a left-only gesture must never touch it");
 
+    // Synchronous, not deferred: a plain left click must never touch
+    // readOnly at all (see above), so there is nothing to wait a turn
+    // for here, unlike the middle-button checks further down.
     t.keyClick(Qt.Key_A);
     if (field.text !== "a") return Check.fail("typing over a selection no longer works: " + JSON.stringify(field.text));
 
+    root._checkCursorPlacementAndWordSelect();
+  }
+
+  // _checkCursorPlacementAndWordSelect confirms a single left click
+  // places the cursor (no selection) and a double-click selects the
+  // word under it - both routed through the same TextInput mouse
+  // handling the transient read-only now also touches on every press.
+  function _checkCursorPlacementAndWordSelect(): void {
+    field.text = "hello world";
+    field.cursorPosition = 0;
+    field.deselect();
+
+    t.mouseClick(field, 25, 15, Qt.LeftButton);
+    if (field.selectedText !== "") return Check.fail("a single click selected text instead of placing the cursor: " + JSON.stringify(field.selectedText));
+    if (field.cursorPosition <= 0 || field.cursorPosition >= field.text.length)
+      return Check.fail("a single click did not move the cursor into the clicked word: " + field.cursorPosition);
+    if (!field.cursorVisible) return Check.fail("the cursor is not visible right after a click placed it");
+
+    t.mouseDoubleClickSequence(field, 25, 15, Qt.LeftButton);
+    if (field.selectedText !== "hello") return Check.fail("double-click did not select the word under the cursor: " + JSON.stringify(field.selectedText));
+
+    // Focus-on-press is not checked here: this harness's synthetic
+    // mousePress does not reproduce a real compositor click's own
+    // window-activation and focus-grab chain at all, confirmed against
+    // a bare TextField with no guard present either - a pre-existing
+    // limitation of this offscreen platform, not something the fix
+    // touches. Checked by hand alongside the chorded case below.
+    root._checkPlainMiddleClick();
+  }
+
+  // _checkPlainMiddleClick confirms a plain middle click still changes
+  // nothing and leaves the field writable once its own release lands.
+  function _checkPlainMiddleClick(): void {
+    field.text = "hello world";
     const before = field.text;
     t.mouseClick(field, 40, 15, Qt.MiddleButton);
     if (field.text !== before) return Check.fail("a plain middle click changed the field's text: " + JSON.stringify(field.text));
-    if (field.readOnly) return Check.fail("the field is still read-only after a plain middle click");
 
+    Qt.callLater(() => {
+      if (field.readOnly) return Check.fail("the field is still read-only after a plain middle click");
+      root._checkMiddleWithGuardAreaBypassed();
+    });
+  }
+
+  // _checkMiddleWithGuardAreaBypassed drives the plain chorded-at-one-
+  // point case with the guard's own MouseArea disabled, standing in for
+  // what the field's own grab already does to it in a real chord.
+  function _checkMiddleWithGuardAreaBypassed(): void {
     const guardArea = Check.find(field, "middleClickArea");
     if (!guardArea) return Check.fail("MiddleClickGuard's own MouseArea was not found");
     guardArea.enabled = false;

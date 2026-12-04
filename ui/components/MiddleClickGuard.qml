@@ -50,24 +50,70 @@ Item {
   // gesturePolicy cancels the tap - pressed goes false, restoring
   // writability - the moment the pointer passes the drag threshold,
   // while the middle button is still physically down. PointHandler
-  // has no such gesture recognition: active tracks the point's own
-  // press/release regardless of movement or leaving the field's
-  // bounds, which is exactly what guarding a still-held button needs.
+  // has no such gesture recognition: its point tracks press/release
+  // regardless of movement or leaving the field's bounds, which is
+  // exactly what guarding a still-held button needs.
+  //
+  // acceptedButtons is Qt.AllButtons, not just the middle one: a
+  // middle press chorded with a button the field already holds can
+  // land outside the field's own bounds - the pointer carried there
+  // by an earlier left-drag before middle ever went down - and a
+  // handler that only accepts the middle button is never given the
+  // chance to engage with the point at all until it already holds a
+  // grab on it, which (unlike the already-grabbed-field case the
+  // first fix covered) it does not yet have the first time a button
+  // other than middle starts the gesture. Accepting every button lets
+  // this handler's own point start tracking on the very first press,
+  // always made inside the field the ordinary way, so it is already
+  // grabbed and kept informed of every later press or release of
+  // another button, wherever the pointer ends up, by the time middle
+  // comes into it.
+  //
+  // What actually sets the field read-only is narrower than "any
+  // button down", on purpose: toggling readOnly, in either direction,
+  // clears any text selection a plain left-drag just made (checked by
+  // hand against this exact Qt build - not merely moving the cursor;
+  // the selection itself is gone), so doing that on every ordinary
+  // click would break select-then-type and select-then-copy for every
+  // field this guard protects. point.pressedButtons - the buttons
+  // actually down on the point right now, independent of which one
+  // the handler itself was first grabbed by - decides it instead:
+  // read-only turns on only once Qt.MiddleButton joins the held set,
+  // and off again once it leaves it, leaving a left-only (or right-
+  // only) gesture untouched throughout.
   PointHandler {
     id: middleTap
     objectName: "middleTap"
     parent: root.parent
     target: null
-    acceptedButtons: Qt.MiddleButton
+    acceptedButtons: Qt.AllButtons
     acceptedDevices: PointerDevice.Mouse
-    onActiveChanged: {
+
+    // _middleHeld is whether Qt.MiddleButton was part of the point's
+    // own pressedButtons the last time this ran, so a change is acted
+    // on exactly once rather than on every unrelated point update.
+    property bool _middleHeld: false
+
+    // _setMiddleHeld applies a new middleHeld reading: sets the field
+    // read-only the instant middle joins the held set, and restores it
+    // once it leaves - covering both a real release and the point
+    // simply ending (losing its grab) while middle was still down.
+    function _setMiddleHeld(middleHeld: bool): void {
+      if (middleHeld === middleTap._middleHeld) return;
+
+      middleTap._middleHeld = middleHeld;
       if (!root._field) return;
-      if (active) {
+      if (middleHeld) {
         root._wasReadOnly = root._field.readOnly;
         root._field.readOnly = true;
         return;
       }
       Qt.callLater(root._restore);
+    }
+
+    onPointChanged: middleTap._setMiddleHeld((point.pressedButtons & Qt.MiddleButton) !== 0)
+    onActiveChanged: {
+      if (!active) middleTap._setMiddleHeld(false);
     }
   }
 }
