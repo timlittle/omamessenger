@@ -102,6 +102,111 @@ func TestCapMessageSize_DropsSpanURLsBeforeTheSpansThemselves(t *testing.T) {
 	}
 }
 
+// TestCapMessageSize_DropsSpansEntirelyWhenClearingURLsIsNotEnough
+// reproduces the step clearing a span's own URL alone cannot reach: a
+// flood of spans still carries too much overhead even with no URL at
+// all, so the spans themselves must go.
+func TestCapMessageSize_DropsSpansEntirelyWhenClearingURLsIsNotEnough(t *testing.T) {
+	t.Parallel()
+
+	spans := make([]domain.Span, 20_000)
+	for i := range spans {
+		spans[i] = domain.Span{Kind: domain.SpanLink, Start: 0, End: 1, URL: "https://x"}
+	}
+	m := domain.Message{ID: "m1", Text: "hi", Formatting: spans}
+
+	got := domain.CapMessageSize(m)
+
+	if len(got.Formatting) != 0 {
+		t.Fatalf("Formatting = %d spans, want all dropped once clearing their URLs was not enough", len(got.Formatting))
+	}
+	size, err := domain.EncodedSize(got)
+	if err != nil {
+		t.Fatalf("EncodedSize: %v", err)
+	}
+	if size > domain.MaxMessageEventBytes {
+		t.Fatalf("CapMessageSize result encodes to %d bytes, want <= %d", size, domain.MaxMessageEventBytes)
+	}
+}
+
+// TestCapMessageSize_DropsTheThumbnailWhenDroppingFormattingIsNotEnough
+// reproduces a message with no formatting or mentions at all, just an
+// oversized inline thumbnail: once formatting has nothing left to
+// give, the thumbnail is the next to go.
+func TestCapMessageSize_DropsTheThumbnailWhenDroppingFormattingIsNotEnough(t *testing.T) {
+	t.Parallel()
+
+	m := domain.Message{ID: "m1", Text: "hi", Media: &domain.Media{Kind: domain.MediaLink, Thumb: strings.Repeat("t", 600_000)}}
+
+	got := domain.CapMessageSize(m)
+
+	if got.Media == nil {
+		t.Fatal("Media was dropped entirely, want it kept with its thumbnail cleared")
+	}
+	if got.Media.Thumb != "" {
+		t.Errorf("Thumb = %d bytes, want it cleared", len(got.Media.Thumb))
+	}
+	size, err := domain.EncodedSize(got)
+	if err != nil {
+		t.Fatalf("EncodedSize: %v", err)
+	}
+	if size > domain.MaxMessageEventBytes {
+		t.Fatalf("CapMessageSize result encodes to %d bytes, want <= %d", size, domain.MaxMessageEventBytes)
+	}
+}
+
+// TestCapMessageSize_DropsTheDescriptionWhenDroppingTheThumbnailIsNotEnough
+// reproduces a message whose oversized part is its link preview's own
+// description rather than its thumbnail: clearing an already-empty
+// thumbnail does nothing, so the description is the next to go.
+func TestCapMessageSize_DropsTheDescriptionWhenDroppingTheThumbnailIsNotEnough(t *testing.T) {
+	t.Parallel()
+
+	m := domain.Message{ID: "m1", Text: "hi", Media: &domain.Media{Kind: domain.MediaLink, Description: strings.Repeat("d", 600_000)}}
+
+	got := domain.CapMessageSize(m)
+
+	if got.Media == nil {
+		t.Fatal("Media was dropped entirely, want it kept with its description cleared")
+	}
+	if got.Media.Description != "" {
+		t.Errorf("Description = %d bytes, want it cleared", len(got.Media.Description))
+	}
+	size, err := domain.EncodedSize(got)
+	if err != nil {
+		t.Fatalf("EncodedSize: %v", err)
+	}
+	if size > domain.MaxMessageEventBytes {
+		t.Fatalf("CapMessageSize result encodes to %d bytes, want <= %d", size, domain.MaxMessageEventBytes)
+	}
+}
+
+// TestCapMessageSize_DropsMentionsAsALastResort reproduces the final
+// fallback: a message whose oversized part is its mentions, with
+// nothing else to drop first, still ends up under budget once they
+// are cleared, and its own text is kept regardless.
+func TestCapMessageSize_DropsMentionsAsALastResort(t *testing.T) {
+	t.Parallel()
+
+	m := domain.Message{ID: "m1", Text: "hi", Mentions: []domain.Mention{{Name: strings.Repeat("m", 600_000)}}}
+
+	got := domain.CapMessageSize(m)
+
+	if len(got.Mentions) != 0 {
+		t.Fatalf("Mentions = %d entries, want them dropped as a last resort", len(got.Mentions))
+	}
+	if got.Text != "hi" {
+		t.Errorf("Text = %q, want it kept", got.Text)
+	}
+	size, err := domain.EncodedSize(got)
+	if err != nil {
+		t.Fatalf("EncodedSize: %v", err)
+	}
+	if size > domain.MaxMessageEventBytes {
+		t.Fatalf("CapMessageSize result encodes to %d bytes, want <= %d", size, domain.MaxMessageEventBytes)
+	}
+}
+
 // TestCapMessageSize_KeepsAMediaOnlyMessageWhole confirms a message
 // with no formatting or mentions at all - just text and a link
 // preview's thumbnail and description, each already at its own

@@ -30,7 +30,7 @@ func (in *Ingest) PollUpdated(ctx context.Context, accountID, conversationRemote
 		return
 	}
 
-	in.scheduleMessageUpdate(updated)
+	in.scheduleMessageUpdate(ctx, updated)
 }
 
 // PollUpdatedBy is the same as PollUpdated, but first drops the

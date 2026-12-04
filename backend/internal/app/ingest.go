@@ -12,24 +12,6 @@ import (
 	"github.com/timlittle/omamessenger/backend/internal/store"
 )
 
-// markReadDebounce delays telling a conversation's service it was read
-// while the user keeps chatting, so a burst of arriving messages produces
-// one MarkRead call instead of one per message.
-const markReadDebounce = 500 * time.Millisecond
-
-// markReadTimeout bounds the debounced MarkRead call, so a connector that
-// never answers cannot leave the timer's goroutine running forever.
-const markReadTimeout = 10 * time.Second
-
-// coalesceWindow bounds how often a message.updated event is sent for
-// the same message id. A reaction toggle or a poll vote can repeat
-// many times a second on a message near the UI's own size caps,
-// publishing it in full every time; coalescing to at most one event
-// per id per window, carrying the latest state, protects the shell
-// from a flood of near-duplicate multi-hundred-kilobyte parses (see
-// docs/decisions.md).
-const coalesceWindow = 250 * time.Millisecond
-
 // Ingest stores updates from connectors and publishes them to the UI.
 // Updates for unknown accounts or conversations are dropped: a connector
 // reports a conversation before its messages. Storage errors are dropped
@@ -94,10 +76,7 @@ func (in *Ingest) Run(ctx context.Context) {
 		in.pendingRead.Stop()
 		in.pendingRead = nil
 	}
-	for id, p := range in.pendingUpdates {
-		p.timer.Stop()
-		delete(in.pendingUpdates, id)
-	}
+	in.stopPendingMessageUpdates()
 	in.mu.Unlock()
 
 	in.flushes.Wait()
@@ -323,7 +302,7 @@ func (in *Ingest) Reacted(ctx context.Context, accountID, conversationRemoteID, 
 		return
 	}
 
-	in.scheduleMessageUpdate(updated)
+	in.scheduleMessageUpdate(ctx, updated)
 }
 
 // Deleted removes stored messages and publishes a removal for each one,
@@ -583,145 +562,6 @@ func (in *Ingest) Looked(ctx context.Context, conv domain.Conversation) {
 
 	in.events.conversationChanged(ctx, conv.ID, before)
 	in.scheduleMarkRead(conv, conv.Unread)
-}
-
-// scheduleMarkRead reports conv as read to its service after
-// markReadDebounce, extending the wait if another message arrives first
-// so a burst produces one call rather than one per message. unread adds
-// to the count flushMarkRead finally reports: conv's own Unread field is
-// stale by the time this runs, already cleared locally by the MarkRead
-// call that precedes it, so accumulating here is the only way the
-// service ends up told how many messages the whole burst actually left
-// it to send a read receipt for.
-func (in *Ingest) scheduleMarkRead(conv domain.Conversation, unread int) {
-	in.mu.Lock()
-	defer in.mu.Unlock()
-
-	in.pendingConv = conv
-	in.pendingUnread += unread
-	if in.pendingRead != nil {
-		in.pendingRead.Reset(markReadDebounce)
-		return
-	}
-
-	in.pendingRead = time.AfterFunc(markReadDebounce, in.flushMarkRead)
-}
-
-// flushMarkRead sends the debounced MarkRead call for the most recently
-// scheduled conversation, on its own context: nothing in whichever call
-// triggered the schedule survives the wait, so it starts from
-// context.Background() rather than reusing a request's own context.
-// Run's shutdown channel is watched alongside markReadTimeout, so a
-// flush in flight when the helper shuts down cancels its call at once
-// instead of running for up to markReadTimeout past shutdown. With read
-// receipts off, the local clear this debounce followed already stands
-// on its own, so the service is never told; see Settings.ReadReceipts.
-func (in *Ingest) flushMarkRead() {
-	in.flushes.Add(1)
-	defer in.flushes.Done()
-
-	in.mu.Lock()
-	conv := in.pendingConv
-	conv.Unread = in.pendingUnread
-	in.pendingRead = nil
-	in.pendingUnread = 0
-	shutdown := in.shutdown
-	in.mu.Unlock()
-
-	settings, _, _ := in.ui.snapshot()
-	if !settings.ReadReceipts {
-		return
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), markReadTimeout)
-	defer cancel()
-
-	done := make(chan struct{})
-	defer close(done)
-	go func() {
-		select {
-		case <-shutdown:
-			cancel()
-		case <-done:
-		}
-	}()
-
-	_ = in.dispatcher.MarkRead(ctx, conv) // best effort; a later Unread sync corrects any miss
-}
-
-// pendingMessageUpdate is one message's coalesced message.updated
-// event, waiting out coalesceWindow with msg holding whatever the most
-// recent call to scheduleMessageUpdate reported.
-type pendingMessageUpdate struct {
-	timer *time.Timer
-	msg   domain.Message
-}
-
-// scheduleMessageUpdate coalesces a message.updated event for msg: a
-// reaction or poll update that arrives again for the same message id
-// before coalesceWindow has passed just replaces the state this will
-// publish and restarts the wait (trailing edge), rather than sending a
-// fresh event for every call. Call it in place of events.publish once
-// a caller has confirmed msg's own stored state actually changed.
-func (in *Ingest) scheduleMessageUpdate(msg domain.Message) {
-	in.mu.Lock()
-	defer in.mu.Unlock()
-
-	if p, ok := in.pendingUpdates[msg.ID]; ok {
-		p.msg = msg
-		p.timer.Reset(coalesceWindow)
-		return
-	}
-
-	if in.pendingUpdates == nil {
-		in.pendingUpdates = map[string]*pendingMessageUpdate{}
-	}
-
-	p := &pendingMessageUpdate{msg: msg}
-	p.timer = time.AfterFunc(coalesceWindow, func() { in.flushMessageUpdate(msg.ID) })
-	in.pendingUpdates[msg.ID] = p
-}
-
-// flushMessageUpdate publishes id's coalesced update once
-// coalesceWindow has passed, with whatever state was most recently
-// scheduled for it. It does nothing if cancelMessageUpdate already
-// removed the pending entry - the message was deleted while this
-// update was still waiting - and runs on its own background context,
-// the same reasoning as flushMarkRead: nothing in whichever call
-// scheduled it survives the wait.
-func (in *Ingest) flushMessageUpdate(id string) {
-	in.flushes.Add(1)
-	defer in.flushes.Done()
-
-	in.mu.Lock()
-	p, ok := in.pendingUpdates[id]
-	if ok {
-		delete(in.pendingUpdates, id)
-	}
-	in.mu.Unlock()
-
-	if !ok {
-		return
-	}
-
-	in.events.publish(context.Background(), EventMessageUpdated, p.msg)
-}
-
-// cancelMessageUpdate drops id's coalesced update, if any, without
-// publishing it: Deleted calls this before publishing a removal, so a
-// pending reaction or poll update can never reach the UI for a message
-// it has already been told is gone.
-func (in *Ingest) cancelMessageUpdate(id string) {
-	in.mu.Lock()
-	defer in.mu.Unlock()
-
-	p, ok := in.pendingUpdates[id]
-	if !ok {
-		return
-	}
-
-	p.timer.Stop()
-	delete(in.pendingUpdates, id)
 }
 
 // missedAfter is how long before its arrival a message must have been
