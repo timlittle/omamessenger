@@ -14,8 +14,9 @@
 //     at whatever the helper's own clipboard.readText already caps at
 //   - `ContextMenu.menu: null`, removing Qt's own right-click "Paste"
 //     outright
-//   - a child `MiddleClickGuard {}`, swallowing the primary-selection
-//     middle-click paste
+//   - a child `FieldMouse {}`, which drives every mouse interaction
+//     itself so the field's own mouse handling - where the
+//     primary-selection middle-click paste runs - never sees a press
 // A single-line field also falls through to `root.routeKey` in its own
 // `Keys.onPressed`, the one thing that lets Ctrl+V and Shift+Insert
 // reach Panel.qml's own "field.paste" dispatch (see Keymap.js and
@@ -60,7 +61,7 @@ const path = require('node:path');
 const UI_ROOT = path.resolve(__dirname, '../../ui');
 
 // COMPOSER_FIELD is the one field this test does not require
-// maximumLength or a MiddleClickGuard from; see the file comment above.
+// maximumLength or a FieldMouse from; see the file comment above.
 const COMPOSER_FIELD = { file: 'components/Composer.qml', objectName: 'composerInput' };
 
 // FIELD_PATTERN matches the start of a TextField, TextArea or TextInput
@@ -138,19 +139,18 @@ test('every editable field removes Qt\'s own right-click paste menu', () => {
     `the clipboard in-process, with no size or time limit of its own:\n  ${offenders.join('\n  ')}`);
 });
 
-test('every editable field swallows a middle-click with MiddleClickGuard', () => {
-  // The composer's own TextArea used to swallow middle-click a
-  // different way (the spellRightClick MouseArea next to it also
-  // claiming Qt.MiddleButton), but that sibling MouseArea is never
-  // reached for a middle click chorded with a button the field
-  // already holds (see MiddleClickGuard.qml and docs/decisions.md),
-  // so it now uses the same shared guard as every other field.
+test('every editable field hands its mouse handling to FieldMouse', () => {
+  // Every field, the composer included, now uses the same shared
+  // FieldMouse: a MouseArea accepting every button so the field's own
+  // TextInput/TextEdit mouse handling - where a middle-click pastes
+  // the Wayland primary selection - never receives a press at all (see
+  // FieldMouse.qml and docs/decisions.md).
   const offenders = fields()
-    .filter((f) => !/MiddleClickGuard\s*\{/.test(f.block))
+    .filter((f) => !/FieldMouse\s*\{/.test(f.block))
     .map((f) => `${f.file} (${f.objectName || 'unnamed'})`);
 
   assert.deepEqual(offenders, [],
-    `${offenders.length} field(s) with no MiddleClickGuard, so a middle-click still pastes the Wayland primary ` +
+    `${offenders.length} field(s) with no FieldMouse, so a middle-click still pastes the Wayland primary ` +
     `selection straight through Qt's own unbounded reader:\n  ${offenders.join('\n  ')}`);
 });
 
@@ -198,7 +198,7 @@ test('a deliberately broken expectation is caught: a field with no isPasteKey in
 });
 
 test('a deliberately broken expectation is caught: a field missing maximumLength fails', () => {
-  const src = 'Item {\n  Ui.TextField {\n    objectName: "x"\n    ContextMenu.menu: null\n    MiddleClickGuard {}\n  }\n}\n';
+  const src = 'Item {\n  Ui.TextField {\n    objectName: "x"\n    ContextMenu.menu: null\n    FieldMouse {}\n  }\n}\n';
   const match = [...src.matchAll(FIELD_PATTERN)][0];
   const block = blockFor(src, match.index + match[0].length - 1);
 

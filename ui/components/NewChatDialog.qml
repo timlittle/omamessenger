@@ -138,6 +138,8 @@ Item {
           maximumLength: Limits.CONTACT_QUERY
           // Removed so paste always goes through the bounded routeKey path below.
           ContextMenu.menu: null
+          // FieldMouse below drives mouse interaction; this is defence in depth (see docs/decisions.md).
+          selectByMouse: false
 
           Keys.priority: Keys.BeforeItem
           Keys.onPressed: event => {
@@ -157,7 +159,7 @@ Item {
             if (root.windowActive) root._searchHadFocus = false;
           }
 
-          MiddleClickGuard {}
+          FieldMouse {}
         }
       }
 

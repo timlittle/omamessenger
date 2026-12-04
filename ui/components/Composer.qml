@@ -811,7 +811,10 @@ Item {
             opacity: root.writing ? 1.0 : root.dimmedOpacity
             wrapMode: TextEdit.WrapAtWordBoundaryOrAnywhere
             textFormat: TextEdit.PlainText
-            selectByMouse: true
+            // FieldMouse below drives every mouse interaction itself;
+            // this is defence in depth, not what blocks the field's
+            // own mouse handling (see docs/decisions.md).
+            selectByMouse: false
             placeholderText: root.blocked ? "Blocked" : "Message"
             // Qt's right-click "Paste" menu reads the clipboard
             // in-process with no size limit; removed outright (see docs/decisions.md).
@@ -938,29 +941,13 @@ Item {
               }
             }
 
-            // spellRightClick opens the spelling picker for the word
-            // under a right-click, passing other mouse input through.
-            // Middle-click is handled by MiddleClickGuard below, the
-            // same shared guard every other field uses (see
-            // docs/decisions.md).
-            MouseArea {
-              id: spellRightClick
-              objectName: "spellRightClickArea"
-              anchors.fill: parent
-              acceptedButtons: Qt.LeftButton | Qt.RightButton
-              propagateComposedEvents: true
-              onPressed: mouse => {
-                if (mouse.button !== Qt.RightButton) {
-                  mouse.accepted = false
-                  return
-                }
-
-                root._openSpellPickerAt(area.positionAt(mouse.x, mouse.y))
-                mouse.accepted = true
-              }
+            // FieldMouse drives every click, drag and double-click
+            // itself (see docs/decisions.md); a right click opens the
+            // spelling picker for whichever word it landed on, the
+            // same way spellRightClickArea used to.
+            FieldMouse {
+              onRightClicked: position => root._openSpellPickerAt(position)
             }
-
-            MiddleClickGuard {}
           }
         }
       }

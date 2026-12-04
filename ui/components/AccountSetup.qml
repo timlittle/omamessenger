@@ -231,6 +231,8 @@ Item {
             maximumLength: Limits.API_ID
             // No context menu: its Paste would bypass the helper's size-limited clipboard read.
             ContextMenu.menu: null
+            // FieldMouse below drives mouse interaction; this is defence in depth (see docs/decisions.md).
+            selectByMouse: false
             KeyNavigation.tab: hashFieldInner
             Keys.priority: Keys.BeforeItem
             // Route every paste key, even if rebound, through the helper's bounded paste.
@@ -250,7 +252,7 @@ Item {
               if (root.windowActive) root._focusedField = "";
             }
 
-            MiddleClickGuard {}
+            FieldMouse {}
           }
 
           Ui.TextField {
@@ -261,6 +263,8 @@ Item {
             placeholderText: "API hash"
             maximumLength: Limits.API_HASH
             ContextMenu.menu: null
+            // FieldMouse below drives mouse interaction; this is defence in depth (see docs/decisions.md).
+            selectByMouse: false
             Keys.priority: Keys.BeforeItem
             // Route every paste key, even if rebound, through the helper's bounded paste.
             Keys.onPressed: event => {
@@ -278,7 +282,7 @@ Item {
               if (root.windowActive) root._focusedField = "";
             }
 
-            MiddleClickGuard {}
+            FieldMouse {}
           }
         }
       }
@@ -308,6 +312,8 @@ Item {
           password: root._field ? root._field.password : false
           maximumLength: Limits.SETUP_ANSWER
           ContextMenu.menu: null
+          // FieldMouse below drives mouse interaction; this is defence in depth (see docs/decisions.md).
+          selectByMouse: false
           Keys.priority: Keys.BeforeItem
           // Route every paste key, even if rebound, through the helper's bounded paste.
           Keys.onPressed: event => {
@@ -326,7 +332,7 @@ Item {
             if (root.windowActive) root._focusedField = "";
           }
 
-          MiddleClickGuard {}
+          FieldMouse {}
         }
       }
 

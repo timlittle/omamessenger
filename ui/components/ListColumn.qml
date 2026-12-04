@@ -144,6 +144,8 @@ ColumnLayout {
       // with no limit; routed through the helper instead (see
       // docs/decisions.md), so remove it.
       ContextMenu.menu: null
+      // FieldMouse below drives mouse interaction; this is defence in depth (see docs/decisions.md).
+      selectByMouse: false
 
       Keys.priority: Keys.BeforeItem
       Keys.onPressed: event => {
@@ -163,7 +165,7 @@ ColumnLayout {
       // windowActive is already false by then.
       onActiveFocusChanged: if (!activeFocus && root.windowActive) root._editingSearch = false
 
-      MiddleClickGuard {}
+      FieldMouse {}
     }
   }
 

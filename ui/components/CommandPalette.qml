@@ -101,6 +101,8 @@ Item {
           // unbounded; routeKey already routes paste through the
           // helper's bounded path instead (see docs/decisions.md).
           ContextMenu.menu: null
+          // FieldMouse below drives mouse interaction; this is defence in depth (see docs/decisions.md).
+          selectByMouse: false
           Keys.priority: Keys.BeforeItem
           Keys.onPressed: event => {
             // Caught ahead of routeKey so a rebound field.paste in
@@ -119,7 +121,7 @@ Item {
             if (root.windowActive) root._fieldHadFocus = false;
           }
 
-          MiddleClickGuard {}
+          FieldMouse {}
         }
       }
 

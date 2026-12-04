@@ -146,6 +146,8 @@ Item {
           // The native paste menu reads the clipboard unbounded, so remove it;
           // routeKey below routes paste through the helper instead (see docs/decisions.md).
           ContextMenu.menu: null
+          // FieldMouse below drives mouse interaction; this is defence in depth (see docs/decisions.md).
+          selectByMouse: false
           Keys.priority: Keys.BeforeItem
           // Catch any paste key ahead of routeKey, so a rebound field.paste
           // in keys.conf cannot resurrect the unbounded native paste().
@@ -169,7 +171,7 @@ Item {
             if (root.windowActive) root._aliasHadFocus = false;
           }
 
-          MiddleClickGuard {}
+          FieldMouse {}
         }
       }
 
