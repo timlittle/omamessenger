@@ -185,14 +185,15 @@ Item {
   // _searchResults holds the server's matches for the active query.
   property var _searchResults: []
 
-  // _pendingConversationUpdates queues conversation.updated events by
-  // id, latest reported state per id wins, for _flushSync to apply in
-  // one pass: a sender's single message can fan out into many events,
-  // and applying each straight to _all cost an upsert, a cap check and
-  // a reassignment of _all (which re-evaluates railItems and the
-  // palette bindings) per event - K times the cost one batched pass
-  // needs. null while no update is queued, a Map once one is (see
-  // docs/decisions.md).
+  // _pendingConversationUpdates queues a conversation update by id,
+  // latest reported state per id wins, for _flushSync to apply in one
+  // pass: a sender's single message can fan out into many
+  // conversation.updated events, and a bulk command (archive-all) into
+  // one reply per conversation; applying each straight to _all cost an
+  // upsert, a cap check and a reassignment of _all (which re-evaluates
+  // railItems and the palette bindings) per update - K times the cost
+  // one batched pass needs. null while no update is queued, a Map once
+  // one is (see docs/decisions.md).
   property var _pendingConversationUpdates: null
 
   // _pendingFoldBeforeIds is visibleIds(), captured once for the whole
@@ -829,44 +830,22 @@ Item {
   // at once), so their model sync is batched; account.removed is rare
   // and runs at once.
   function _dispatchEvent(name: string, data: var): void {
-    if (name === "conversation.updated") root._applyConversationUpdatedFromEvent(data);
+    if (name === "conversation.updated") root._applyConversationUpdated(data);
     else if (name === "unread.changed") root._scheduleSync();
     else if (name === "account.removed") root._dropAccount(data.accountId);
   }
 
-  // _applyConversationUpdated upserts one conversation into the full list
-  // and, while it is already part of the active search, into the search
-  // results too, then folds it away at once if hiding or archiving just
-  // dropped it from the standard list. Used for a reply to the user's own
-  // request, so the model sync runs at once: the user is waiting on it.
+  // _applyConversationUpdated queues conversation into
+  // _pendingConversationUpdates for _flushSync to apply - along with
+  // every other reply or event landing in the same tick - in one pass
+  // (see _pendingConversationUpdates above and docs/decisions.md).
+  // Every caller that updates one conversation goes through this, a
+  // live conversation.updated event, a reply to the user's own request
+  // (mute, pin, archive, hide, …) or a bulk command's per-conversation
+  // reply (archive-all), so N replies landing together still cost one
+  // pass: a single user action still reads as immediate, applying on
+  // the same tick's Qt.callLater rather than later.
   function _applyConversationUpdated(conversation: var): void {
-    const beforeIds = root.visibleIds();
-    root._upsertConversation(conversation);
-    root._syncModel();
-    root._foldIfNeeded(conversation.id, beforeIds);
-  }
-
-  // _upsertConversation inserts or replaces conversation in _all, and in
-  // _searchResults while it is already part of the active search, then
-  // applies the row cap (see ConversationCap.capConversations): a hostile
-  // service flooding the account with new conversations must never grow
-  // _all past _rowCap, however many events it takes to do it.
-  function _upsertConversation(conversation: var): void {
-    root._all = ConversationCap.capConversations(
-      ListSync.upsertById(root._all, conversation, Rail.compareConversations), root._rowCap);
-
-    if (root.query.length > 0 && root._searchResults.some((c) => c.id === conversation.id)) {
-      root._searchResults = ListSync.upsertById(root._searchResults, conversation, Rail.compareConversations);
-    }
-  }
-
-  // _applyConversationUpdatedFromEvent is conversation.updated's own
-  // handling when the event comes from the helper rather than from a
-  // reply to this controller's own request: O(1), just queuing the
-  // update into _pendingConversationUpdates for _flushSync to apply -
-  // along with every other update that lands in the same tick - in one
-  // pass (see _pendingConversationUpdates above and docs/decisions.md).
-  function _applyConversationUpdatedFromEvent(conversation: var): void {
     if (root._pendingConversationUpdates === null) {
       root._pendingConversationUpdates = new Map();
       root._pendingFoldBeforeIds = root.visibleIds();
@@ -922,10 +901,15 @@ Item {
     root._foldPendingIds(pending.keys(), beforeIds);
   }
 
-  // _foldPendingIds runs the fold check (see _foldIfNeeded) for every
-  // id in a just-applied batch against one shared before/after
-  // snapshot, rather than recomputing _visible() once per id the way
-  // calling _foldIfNeeded itself in a loop would.
+  // _foldPendingIds moves the highlight off, and reports
+  // conversationFolded for, every id in a just-applied batch whose row
+  // has just vanished from the standard list (hidden or archived while
+  // visible): the neighbouring row it left behind takes the highlight,
+  // by id, never by index. Checked against one shared before/after
+  // snapshot for the whole batch, rather than recomputing _visible()
+  // once per id. The caller finds out through conversationFolded, so it
+  // can close id instead of opening the neighbour onto it, which would
+  // mark the neighbour read.
   function _foldPendingIds(ids: var, beforeIds: var): void {
     const beforeSet = new Set(beforeIds);
     const afterIds = new Set(root._visible().map((c) => c.id));
@@ -941,24 +925,6 @@ Item {
 
       root.conversationFolded(id);
     }
-  }
-
-  // _foldIfNeeded moves the highlight off id once its row has just
-  // vanished from the standard list: the neighbouring row it left behind
-  // takes the highlight, by id, never by index. A query or show-all keeps
-  // every row in view, so this is a no-op then. The caller finds out
-  // through conversationFolded, so it can close id instead of opening the
-  // neighbour onto it, which would mark the neighbour read.
-  function _foldIfNeeded(id: string, beforeIds: var): void {
-    if (!beforeIds.includes(id) || root._visible().some((c) => c.id === id)) return;
-
-    if (root.selectedId === id) {
-      const neighbor = Selection.afterRemoval(beforeIds, id);
-      root.selectedId = neighbor;
-      root._saveUiState({ selectedId: neighbor });
-    }
-
-    root.conversationFolded(id);
   }
 
   // _start restores the saved list state and loads the conversations once

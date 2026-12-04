@@ -263,6 +263,60 @@ ShellRoot {
     }
   }
 
+  // bulkArchiveService backs checkArchiveAllReadAppliesInOnePass: a
+  // few thousand read, unpinned, unarchived chats, the shape that made
+  // "Archive all read" send one conversations.setArchived request per
+  // chat and apply each reply to the model synchronously, an O(n) pass
+  // over every row per reply, O(n²) overall, on the shell's own GUI
+  // thread. setArchivedCalls counts the requests the protocol itself
+  // still makes, one per chat; bulkArchiveAllChangeCount (below) counts
+  // how many times the model actually paid for that.
+  QtObject {
+    id: bulkArchiveService
+
+    property string status: "ready"
+    property var accounts: []
+    property var uiState: ({ railKey: "all", selectedId: "", query: "", drafts: {} })
+    property var conversations: Array.from({ length: 3000 }, (_, i) => ({
+      id: "bulk-" + i, title: "Bulk " + i, lastActivity: Date.now() - i, unread: 0,
+      pinned: false, archived: false, hidden: false
+    }))
+    property int setArchivedCalls: 0
+
+    signal event(string name, var data)
+
+    function request(method: string, params: var, callback: var): void {
+      if (method === "conversations.list") {
+        callback(null, bulkArchiveService.conversations);
+        return;
+      }
+      if (method === "conversations.setArchived") {
+        bulkArchiveService.setArchivedCalls++;
+        const index = bulkArchiveService.conversations.findIndex((c) => c.id === params.conversationId);
+        const updated = Object.assign({}, bulkArchiveService.conversations[index], { archived: params.archived });
+        bulkArchiveService.conversations[index] = updated;
+        callback(null, updated);
+      }
+    }
+  }
+
+  ListController {
+    id: bulkArchiveList
+    service: bulkArchiveService
+  }
+
+  // bulkArchiveAllChangeCount counts bulkArchiveList's own allChanged,
+  // the spy checkArchiveAllReadAppliesInOnePass reads.
+  property int bulkArchiveAllChangeCount: 0
+
+  Connections {
+    target: bulkArchiveList
+
+    function onAllChanged(): void {
+      root.bulkArchiveAllChangeCount++;
+    }
+  }
+
   // orderedService answers conversations.list with a mix of pinned,
   // archived and plain chats, to check ordering and visibility.
   QtObject {
@@ -787,9 +841,11 @@ ShellRoot {
   }
 
   // checkFoldOnHide opens the second of three chats, hides it, and checks
-  // it disappears from the standard list immediately, the highlight moves
-  // to its neighbour, the conversation pane closes rather than opening
-  // the neighbour, and no mark-read ever fires beyond the original open.
+  // it disappears from the standard list once the reply's own row
+  // update has had a tick to land (see ListController._scheduleSync),
+  // the highlight moves to its neighbour, the conversation pane closes
+  // rather than opening the neighbour, and no mark-read ever fires
+  // beyond the original open.
   function checkFoldOnHide(): void {
     foldConversation.open(foldList.findConversation("f2"));
     if (foldConversation.activeId !== "f2" || foldList.selectedId !== "f2") {
@@ -802,11 +858,16 @@ ShellRoot {
     }
 
     foldList.run("chat.hide");
+    stepper.retry(() => root._checkFoldOnHideFirst());
+  }
 
+  // _checkFoldOnHideFirst is checkFoldOnHide's own continuation, run
+  // once the first hide reply above has had a tick to reach the model.
+  function _checkFoldOnHideFirst(): void {
     const ids = [];
     for (let i = 0; i < foldList.model.count; i++) ids.push(foldList.model.get(i).id);
     if (JSON.stringify(ids) !== '["f1","f3"]') {
-      Check.fail("hiding the open chat did not drop it from the standard list at once: " + JSON.stringify(ids));
+      Check.fail("hiding the open chat did not drop it from the standard list: " + JSON.stringify(ids));
       return;
     }
     if (foldList.selectedId !== "f3") {
@@ -826,6 +887,12 @@ ShellRoot {
     // f3 is now the last row; hiding it should fall back to the one
     // before it instead of a next row that no longer exists.
     foldList.run("chat.hide");
+    stepper.retry(() => root._checkFoldOnHideSecond());
+  }
+
+  // _checkFoldOnHideSecond is checkFoldOnHide's own continuation, run
+  // once the second hide reply above has had a tick to reach the model.
+  function _checkFoldOnHideSecond(): void {
     const idsAfter = [];
     for (let i = 0; i < foldList.model.count; i++) idsAfter.push(foldList.model.get(i).id);
     if (JSON.stringify(idsAfter) !== '["f1"]' || foldList.selectedId !== "f1") {
@@ -944,7 +1011,16 @@ ShellRoot {
 
     // "u" undoes the archive through conversations.setArchived with
     // archived false, the same call unarchiving directly would make.
+    // The reply's own row update applies on the next tick (see
+    // ListController._scheduleSync), so wait for it before reading the
+    // row back.
     archiveList.run("chat.undo");
+    stepper.retry(() => root._checkArchiveUndo());
+  }
+
+  // _checkArchiveUndo is checkArchive's own continuation, run once the
+  // undo reply above has had a tick to reach the model.
+  function _checkArchiveUndo(): void {
     if (JSON.stringify(archiveService.archivedIds) !== '["a1","a1"]' || archiveList.findConversation("a1").archived) {
       Check.fail("chat.undo after an archive did not unarchive a1: archivedIds " + JSON.stringify(archiveService.archivedIds));
       return;
@@ -954,13 +1030,19 @@ ShellRoot {
     // this scenario can continue exactly as it did before undo existed.
     // The first archive already moved the cursor off a1, onto its
     // neighbour, the moment it dropped out of the standard list (see
-    // _foldIfNeeded), so the cursor is put back on it explicitly.
+    // _foldPendingIds), so the cursor is put back on it explicitly.
     archiveService.archivedIds = [];
     archiveService.markReadCalls = 0;
     archiveList.selectId("a1");
     archiveList.run("chat.archiveRead");
     archiveList.run("archiveAll.accept");
 
+    stepper.retry(() => root._checkArchiveSingle());
+  }
+
+  // _checkArchiveSingle is checkArchive's own continuation, run once
+  // the single archive reply above has had a tick to reach the model.
+  function _checkArchiveSingle(): void {
     const idsAfterSingle = [];
     for (let i = 0; i < archiveList.model.count; i++) idsAfterSingle.push(archiveList.model.get(i).id);
     if (idsAfterSingle.includes("a1")) {
@@ -984,7 +1066,21 @@ ShellRoot {
     archiveList.run("list.archiveAllRead");
     archiveList.run("archiveAll.accept");
 
-    if (archiveList.archiveAllOpen || JSON.stringify(archiveService.archivedIds) !== '["a1","a4"]') {
+    if (archiveList.archiveAllOpen) {
+      Check.fail("confirming archive-all did not close the question");
+      return;
+    }
+
+    // Every chat's own reply now applies in one pass on the next tick -
+    // the whole point of routing a bulk command's replies through the
+    // batched queue (see ListController._applyConversationUpdated).
+    stepper.retry(() => root._checkArchiveBulk());
+  }
+
+  // _checkArchiveBulk is checkArchive's own continuation, run once the
+  // bulk archive-all replies above have had a tick to reach the model.
+  function _checkArchiveBulk(): void {
+    if (JSON.stringify(archiveService.archivedIds) !== '["a1","a4"]') {
       Check.fail("confirming archive-all did not archive exactly the offered chat: archivedIds "
         + JSON.stringify(archiveService.archivedIds));
       return;
@@ -1016,6 +1112,16 @@ ShellRoot {
       Check.fail("chat.archiveRead asked before unarchiving an already-archived chat");
       return;
     }
+
+    stepper.retry(() => root._checkArchiveReadToggleResult(archivedIdsBefore));
+  }
+
+  // _checkArchiveReadToggleResult is
+  // checkArchiveReadTogglesAnAlreadyArchivedChat's own continuation, run
+  // once the unarchive reply above has had a tick to reach the model.
+  // archivedIdsBefore is how many setArchived calls the service had
+  // already seen when the shortcut ran.
+  function _checkArchiveReadToggleResult(archivedIdsBefore: int): void {
     if (archiveList.findConversation("a1").archived) {
       Check.fail("chat.archiveRead did not unarchive the already-archived chat");
       return;
@@ -1041,6 +1147,14 @@ ShellRoot {
     snoozeList.selectId("s1");
     snoozeList.run("chat.snoozeLaterToday");
 
+    // The reply's own row update applies on the next tick (see
+    // ListController._scheduleSync).
+    stepper.retry(() => root._checkSnoozeHidden());
+  }
+
+  // _checkSnoozeHidden is checkSnooze's own continuation, run once the
+  // snooze reply above has had a tick to reach the model.
+  function _checkSnoozeHidden(): void {
     const idsSnoozed = [];
     for (let i = 0; i < snoozeList.model.count; i++) idsSnoozed.push(snoozeList.model.get(i).id);
     if (idsSnoozed.includes("s1")) {
@@ -1051,9 +1165,8 @@ ShellRoot {
     const snoozed = snoozeService.conversations.find((c) => c.id === "s1");
     snoozeService.event("conversation.updated", Object.assign({}, snoozed, { reminderAt: Date.now() - 1000 }));
 
-    // The event's own model sync is batched (see
-    // ListController._scheduleSync), so give it a tick to land before
-    // reading the model.
+    // The event's own model sync is batched too, so give it another
+    // tick to land before reading the model.
     stepper.retry(() => root._checkSnoozeDue());
   }
 
@@ -1075,6 +1188,12 @@ ShellRoot {
 
     snoozeList.selectId("s1"); // it fell off the cursor when it was the only, now-hidden row
     snoozeList.run("chat.unsnooze");
+    stepper.retry(() => root._checkSnoozeUnsnoozed());
+  }
+
+  // _checkSnoozeUnsnoozed is checkSnooze's own continuation, run once
+  // the unsnooze reply above has had a tick to reach the model.
+  function _checkSnoozeUnsnoozed(): void {
     if (snoozeList.model.count !== 1 || snoozeList.model.get(0).reminderDue) {
       Check.fail("unsnoozing did not clear the reminder mark");
       return;
@@ -1110,18 +1229,34 @@ ShellRoot {
         + JSON.stringify(blockService.blockedIds));
       return;
     }
-    if (!blockList.model.get(0).blocked) {
-      Check.fail("the blocked chat's own row was not updated");
-      return;
-    }
     if (blockList.notice !== "Blocked Spammer · u to undo") {
       Check.fail("confirming chat.block left notice \"" + blockList.notice + "\", want the undo notice");
+      return;
+    }
+
+    // The reply's own row update applies on the next tick (see
+    // ListController._scheduleSync), so wait for it before reading the
+    // row back.
+    stepper.retry(() => root._checkBlockRowUpdated());
+  }
+
+  // _checkBlockRowUpdated is checkBlock's own continuation, run once
+  // the block reply above has had a tick to reach the model.
+  function _checkBlockRowUpdated(): void {
+    if (!blockList.model.get(0).blocked) {
+      Check.fail("the blocked chat's own row was not updated");
       return;
     }
 
     // "u" undoes the block exactly through contacts.unblock, the same
     // call chat.unblock itself makes.
     blockList.run("chat.undo");
+    stepper.retry(() => root._checkBlockUndo());
+  }
+
+  // _checkBlockUndo is checkBlock's own continuation, run once the
+  // undo reply above has had a tick to reach the model.
+  function _checkBlockUndo(): void {
     if (JSON.stringify(blockService.blockedIds) !== '["b1 true","b1 false"]' || blockList.model.get(0).blocked) {
       Check.fail("chat.undo after a block did not unblock through contacts.unblock: blockedIds "
         + JSON.stringify(blockService.blockedIds));
@@ -1132,9 +1267,23 @@ ShellRoot {
     // itself the way it always has.
     blockList.run("chat.block");
     blockList.run("blockConfirm.accept");
-    blockList.clearNotice();
 
+    // chat.unblock below reads the row back to tell whether there is
+    // anything to unblock, so this block must have landed first.
+    stepper.retry(() => root._checkBlockReblocked());
+  }
+
+  // _checkBlockReblocked is checkBlock's own continuation, run once the
+  // second block reply above has had a tick to reach the model.
+  function _checkBlockReblocked(): void {
+    blockList.clearNotice();
     blockList.run("chat.unblock");
+    stepper.retry(() => root._checkBlockUnblocked());
+  }
+
+  // _checkBlockUnblocked is checkBlock's own continuation, run once the
+  // unblock reply above has had a tick to reach the model.
+  function _checkBlockUnblocked(): void {
     if (JSON.stringify(blockService.blockedIds) !== '["b1 true","b1 false","b1 true","b1 false"]' || blockList.model.get(0).blocked) {
       Check.fail("chat.unblock did not unblock at once, with no confirmation needed: blockedIds "
         + JSON.stringify(blockService.blockedIds));
@@ -1156,6 +1305,13 @@ ShellRoot {
       Check.fail("confirming chat.reportSpam did not report the contact as spam");
       return;
     }
+
+    stepper.retry(() => root._checkBlockSpamHidden());
+  }
+
+  // _checkBlockSpamHidden is checkBlock's own continuation, run once
+  // the spam-report reply above has had a tick to reach the model.
+  function _checkBlockSpamHidden(): void {
     if (blockList.model.count !== 0) {
       Check.fail("reporting spam did not hide the conversation from the standard list: " + blockList.model.count);
       return;
@@ -1285,12 +1441,30 @@ ShellRoot {
         + JSON.stringify(soundService.setCalls));
       return;
     }
+
+    // The reply's own row update applies on the next tick (see
+    // ListController._scheduleSync), so wait for it before reading the
+    // row back.
+    stepper.retry(() => root._checkNotificationSoundSet());
+  }
+
+  // _checkNotificationSoundSet is checkNotificationSound's own
+  // continuation, run once the set-sound reply above has had a tick to
+  // reach the model.
+  function _checkNotificationSoundSet(): void {
     if (soundList.findConversation("n1").notificationSound !== "custom") {
       Check.fail("the row was not updated with the helper's own reply");
       return;
     }
 
     soundList.run("chat.resetNotificationSound");
+    stepper.retry(() => root._checkNotificationSoundReset());
+  }
+
+  // _checkNotificationSoundReset is checkNotificationSound's own
+  // continuation, run once the reset reply above has had a tick to
+  // reach the model.
+  function _checkNotificationSoundReset(): void {
     if (soundService.resetCalls !== 1 || soundList.findConversation("n1").notificationSound !== "") {
       Check.fail("chat.resetNotificationSound did not clear the conversation's own sound: resetCalls "
         + soundService.resetCalls + ", row " + JSON.stringify(soundList.findConversation("n1")));
@@ -1430,6 +1604,47 @@ ShellRoot {
     }
     if (floodList.model.count > 50) {
       Check.fail("a flood of conversation.updated events grew the model past the row cap: " + floodList.model.count);
+      return;
+    }
+
+    root.checkArchiveAllReadAppliesInOnePass();
+  }
+
+  // checkArchiveAllReadAppliesInOnePass runs "Archive all read" over
+  // bulkArchiveService's 3000 read chats and checks the resulting
+  // conversations.setArchived replies - one per chat, the protocol
+  // unchanged - still only reassign _all once for the whole batch, the
+  // same one-pass guarantee a live event burst already gets (see
+  // checkConversationUpdateBurstAppliesInOnePass below).
+  function checkArchiveAllReadAppliesInOnePass(): void {
+    root.bulkArchiveAllChangeCount = 0;
+    bulkArchiveList.run("list.archiveAllRead");
+
+    if (!bulkArchiveList.archiveAllOpen || bulkArchiveList.archiveAllCount !== 3000) {
+      Check.fail("archive-all should offer every one of the 3000 read chats: open "
+        + bulkArchiveList.archiveAllOpen + ", count " + bulkArchiveList.archiveAllCount);
+      return;
+    }
+
+    bulkArchiveList.run("archiveAll.accept");
+    stepper.retry(() => root._checkArchiveAllReadAppliesInOnePassResult());
+  }
+
+  // _checkArchiveAllReadAppliesInOnePassResult is
+  // checkArchiveAllReadAppliesInOnePass's own continuation, run once
+  // every reply of the batch above has had a tick to land.
+  function _checkArchiveAllReadAppliesInOnePassResult(): void {
+    if (bulkArchiveService.setArchivedCalls !== 3000) {
+      Check.fail("archive-all should still send one conversations.setArchived request per chat, got "
+        + bulkArchiveService.setArchivedCalls);
+      return;
+    }
+    if (bulkArchiveList.model.count !== 0) {
+      Check.fail("every read chat should be archived out of the standard list, " + bulkArchiveList.model.count + " remain");
+      return;
+    }
+    if (root.bulkArchiveAllChangeCount !== 1) {
+      Check.fail("3000 archive-all replies landing together reassigned _all " + root.bulkArchiveAllChangeCount + " times, want 1");
       return;
     }
 
