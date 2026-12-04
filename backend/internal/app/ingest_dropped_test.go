@@ -16,6 +16,62 @@ import (
 	"github.com/timlittle/omamessenger/backend/internal/domain"
 )
 
+// TestContact_LogsARefusedContact confirms a contact whose remote id
+// runs past domain.MaxRemoteIDLength is logged by account, never by
+// its remote id, which can be a phone number.
+func TestContact_LogsARefusedContact(t *testing.T) {
+	t.Parallel()
+
+	f, ctx := freshFixture(t)
+	huge := strings.Repeat("9", domain.MaxRemoteIDLength+1)
+	f.ingest.Contact(ctx, domain.Contact{AccountID: "wa", RemoteID: huge, Name: "Alex"})
+
+	lines := f.logger.take()
+	if len(lines) != 1 || !strings.Contains(lines[0], "contact") || !strings.Contains(lines[0], "wa") {
+		t.Fatalf("logged lines = %v, want one mentioning the dropped contact and its account", lines)
+	}
+	if strings.Contains(lines[0], huge) {
+		t.Errorf("logged line %q named the remote id", lines[0])
+	}
+}
+
+// TestConversationRemoteIDChanged_LogsAnOversizedNewID confirms a
+// connector's resolved remote id that runs past
+// domain.MaxRemoteIDLength is logged by account, never by the remote
+// id itself, and never stored.
+func TestConversationRemoteIDChanged_LogsAnOversizedNewID(t *testing.T) {
+	t.Parallel()
+
+	f, ctx := freshFixture(t)
+	placeholder, _, err := f.store.EnsureConversation(ctx, domain.Conversation{
+		AccountID: "wa", RemoteID: "user:42:0", Title: "Telegram user", Kind: domain.KindDirect,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.published.take()
+
+	huge := strings.Repeat("9", domain.MaxRemoteIDLength+1)
+	f.ingest.ConversationRemoteIDChanged(ctx, "wa", "user:42:0", huge)
+
+	lines := f.logger.take()
+	if len(lines) != 1 || !strings.Contains(lines[0], "wa") {
+		t.Fatalf("logged lines = %v, want one mentioning the account", lines)
+	}
+	if strings.Contains(lines[0], huge) {
+		t.Errorf("logged line %q named the remote id", lines[0])
+	}
+
+	if got := f.published.take(); len(got) != 0 {
+		t.Errorf("events = %v, want none", got)
+	}
+
+	unchanged, err := f.store.Conversation(ctx, placeholder.ID)
+	if err != nil || unchanged.RemoteID != "user:42:0" {
+		t.Errorf("conversation after the rejected upgrade = %+v, %v; want remote id unchanged", unchanged, err)
+	}
+}
+
 // TestConversation_LogsARefusedConversation confirms an invalid
 // conversation (missing account, remote id or title) is logged by
 // service, never by title or remote id.

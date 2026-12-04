@@ -6,6 +6,7 @@ package whatsapp
 
 import (
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -40,6 +41,31 @@ func TestHandleMessage_ReportsIncomingContentAndItsConversation(t *testing.T) {
 	}
 	if !sink.Has("incoming 15551234567@s.whatsapp.net M1") {
 		t.Errorf("events = %q, want the message reported as incoming", sink.Lines())
+	}
+}
+
+// TestHandleMessage_DropsAHugeJIDWithoutStoring confirms a chat JID
+// whose user part runs past domain.MaxRemoteIDLength - something
+// whatsmeow's own JID parsing lets a hostile or corrupt report grow to
+// its 16 MiB frame size, far past any real chat id - is dropped by
+// chatID before ensureChat ever reports it, rather than being stored
+// and republished in every conversation.updated.
+func TestHandleMessage_DropsAHugeJIDWithoutStoring(t *testing.T) {
+	t.Parallel()
+
+	c, dev, sink, media := handlerMediaFixture(t)
+
+	huge := strings.Repeat("9", domain.MaxRemoteIDLength+1)
+	info := liveInfo()
+	info.Chat = types.NewJID(huge, types.DefaultUserServer)
+	info.Sender = info.Chat
+
+	c.handleMessage(t.Context(), sink, dev, media, &events.Message{Info: info, Message: &waE2E.Message{Conversation: strPtr("hi")}})
+
+	for _, line := range sink.Lines() {
+		if strings.Contains(line, huge) {
+			t.Errorf("events = %q, want the oversized jid never reported", sink.Lines())
+		}
 	}
 }
 

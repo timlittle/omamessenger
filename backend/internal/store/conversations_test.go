@@ -3,6 +3,7 @@ package store_test
 import (
 	"errors"
 	"maps"
+	"strings"
 	"testing"
 
 	"github.com/timlittle/omamessenger/backend/internal/domain"
@@ -107,10 +108,12 @@ func TestEnsureConversation_RejectsMissingFields(t *testing.T) {
 	t.Parallel()
 
 	s := openStore(t)
+	huge := strings.Repeat("9", domain.MaxRemoteIDLength+1) + "@s.whatsapp.net"
 	for _, c := range []domain.Conversation{
 		{RemoteID: "remote", Title: "Title"},
 		{AccountID: "wa", Title: "Title"},
 		{AccountID: "wa", RemoteID: "remote"},
+		{AccountID: "wa", RemoteID: huge, Title: "Title"},
 	} {
 		if _, _, err := s.EnsureConversation(t.Context(), c); !errors.Is(err, store.ErrInvalidConversation) {
 			t.Errorf("EnsureConversation(%+v) = %v, want ErrInvalidConversation", c, err)

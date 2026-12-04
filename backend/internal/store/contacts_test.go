@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/timlittle/omamessenger/backend/internal/domain"
+	"github.com/timlittle/omamessenger/backend/internal/store"
 )
 
 func TestUpsertContact_RenamesExisting(t *testing.T) {
@@ -134,5 +135,26 @@ func TestContact_CapsAStoredNameOnRead(t *testing.T) {
 	}
 	if len(contacts) != 1 || domain.UTF16Len(contacts[0].Name) != domain.MaxDisplayNameLength {
 		t.Errorf("Contacts()[0].Name length = %d, want %d", domain.UTF16Len(contacts[0].Name), domain.MaxDisplayNameLength)
+	}
+}
+
+// TestUpsertContact_RejectsOversizedRemoteID confirms a contact whose
+// remote id runs past domain.MaxRemoteIDLength is refused rather than
+// stored, the same cap EnsureConversation gives a chat id.
+func TestUpsertContact_RejectsOversizedRemoteID(t *testing.T) {
+	t.Parallel()
+
+	s := openStore(t)
+	ctx := t.Context()
+	addAccount(t, s, "wa")
+
+	huge := strings.Repeat("9", domain.MaxRemoteIDLength+1)
+	err := s.UpsertContact(ctx, domain.Contact{AccountID: "wa", RemoteID: huge, Name: "Alex"})
+	if !errors.Is(err, store.ErrInvalidContact) {
+		t.Fatalf("UpsertContact(oversized remote id) = %v, want ErrInvalidContact", err)
+	}
+
+	if _, err := s.Contact(ctx, "wa", huge); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("Contact(oversized remote id) = %v, want ErrNotFound", err)
 	}
 }

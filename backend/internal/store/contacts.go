@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
 	"github.com/timlittle/omamessenger/backend/internal/domain"
 )
@@ -9,8 +11,16 @@ import (
 // contactColumns lists the columns scanContact reads, in order.
 const contactColumns = `account_id,remote_id,name`
 
+// ErrInvalidContact reports a contact without an account id or remote
+// id, or a remote id past domain.MaxRemoteIDLength.
+var ErrInvalidContact = errors.New("contact needs accountId and a remoteId within the length limit")
+
 // UpsertContact records a contact, or renames an existing one.
 func (s *Store) UpsertContact(ctx context.Context, c domain.Contact) error {
+	if !domain.ValidContact(c) {
+		return fmt.Errorf("store: upsert contact: %w", ErrInvalidContact)
+	}
+
 	_, err := s.db.ExecContext(ctx, `INSERT INTO contacts(`+contactColumns+`) VALUES(?,?,?)
 		ON CONFLICT(account_id,remote_id) DO UPDATE SET name=excluded.name`,
 		c.AccountID, c.RemoteID, c.Name)

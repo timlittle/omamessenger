@@ -74,6 +74,13 @@ func chatID(ctx context.Context, dev device, media *mediaStore, jid types.JID) s
 	}
 
 	own := remoteID(jid)
+	// whatsmeow's own JID parsing allows a user part up to the frame size
+	// it reads (16 MiB), far past any real chat id; dropped here, before
+	// it is ever cached, aliased to disk or handed to the store (see
+	// docs/decisions.md).
+	if len(own) > domain.MaxRemoteIDLength {
+		return ""
+	}
 	if media == nil {
 		return remoteID(phoneFormOf(ctx, dev, jid))
 	}

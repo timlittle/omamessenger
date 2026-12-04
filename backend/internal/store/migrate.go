@@ -230,6 +230,21 @@ var migrations = []migrationStep{
 	{sql: `UPDATE conversations SET disappearing_timer = 0
 		WHERE kind = 'group'
 			AND account_id IN (SELECT id FROM accounts WHERE service IN ('whatsapp', 'signal'));`},
+	// Before domain.ValidConversation and domain.ValidContact checked a
+	// remote id's own length, a hostile or corrupt chat report (such as
+	// a WhatsApp JID whatsmeow's own parsing lets run to its 16 MiB
+	// frame size) could be stored and republished to the UI on every
+	// conversations.list and conversation.updated. 64 repeats
+	// domain.MaxRemoteIDLength, which a plain SQL migration cannot
+	// reference directly. Messages are removed explicitly rather than
+	// left to ON DELETE CASCADE, so this does not depend on the
+	// foreign_keys pragma being on when it runs.
+	{sql: `DELETE FROM scheduled_messages WHERE conversation_id IN
+			(SELECT id FROM conversations WHERE length(remote_id) > 64);
+		DELETE FROM messages WHERE conversation_id IN
+			(SELECT id FROM conversations WHERE length(remote_id) > 64);
+		DELETE FROM conversations WHERE length(remote_id) > 64;
+		DELETE FROM contacts WHERE length(remote_id) > 64;`},
 }
 
 // ErrSchemaTooNew reports a database written by a newer helper. Opening it

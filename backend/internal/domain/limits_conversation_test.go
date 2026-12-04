@@ -6,6 +6,7 @@ package domain_test
 // field capped in place.
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/timlittle/omamessenger/backend/internal/domain"
@@ -44,6 +45,58 @@ func TestValidConversation_RejectsMissingField(t *testing.T) {
 
 			if domain.ValidConversation(tt.c) {
 				t.Errorf("ValidConversation(%+v) = true, want false", tt.c)
+			}
+		})
+	}
+}
+
+// TestValidConversation_RejectsOversizedRemoteID confirms a chat id
+// past MaxRemoteIDLength is rejected, the same as whatsmeow's own JID
+// parsing would let a hostile or corrupt chat report grow a remote id
+// well past any real chat's.
+func TestValidConversation_RejectsOversizedRemoteID(t *testing.T) {
+	t.Parallel()
+
+	huge := strings.Repeat("9", domain.MaxRemoteIDLength+1) + "@s.whatsapp.net"
+	c := domain.Conversation{AccountID: "acc1", RemoteID: huge, Title: "Alex"}
+	if domain.ValidConversation(c) {
+		t.Errorf("ValidConversation(%+v) = true, want false", c)
+	}
+}
+
+// TestValidContact_AcceptsAccountAndRemoteID confirms a contact
+// carrying both required fields passes.
+func TestValidContact_AcceptsAccountAndRemoteID(t *testing.T) {
+	t.Parallel()
+
+	c := domain.Contact{AccountID: "acc1", RemoteID: "r1", Name: "Alex"}
+	if !domain.ValidContact(c) {
+		t.Errorf("ValidContact(%+v) = false, want true", c)
+	}
+}
+
+// TestValidContact_RejectsMissingFieldOrOversizedRemoteID confirms a
+// contact missing its account id or remote id, or whose remote id runs
+// past MaxRemoteIDLength, is rejected.
+func TestValidContact_RejectsMissingFieldOrOversizedRemoteID(t *testing.T) {
+	t.Parallel()
+
+	huge := strings.Repeat("9", domain.MaxRemoteIDLength+1)
+	tests := []struct {
+		name string
+		c    domain.Contact
+	}{
+		{"missing account", domain.Contact{RemoteID: "r1", Name: "Alex"}},
+		{"missing remote id", domain.Contact{AccountID: "acc1", Name: "Alex"}},
+		{"oversized remote id", domain.Contact{AccountID: "acc1", RemoteID: huge, Name: "Alex"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			if domain.ValidContact(tt.c) {
+				t.Errorf("ValidContact(%+v) = true, want false", tt.c)
 			}
 		})
 	}

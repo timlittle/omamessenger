@@ -121,7 +121,23 @@ func (in *Ingest) AccountStatus(ctx context.Context, accountID, status, detail s
 // domain.CapDisplayName).
 func (in *Ingest) Contact(ctx context.Context, c domain.Contact) {
 	c.Name = domain.CapDisplayName(c.Name)
-	_ = in.store.UpsertContact(ctx, c) // see the Ingest comment on dropped errors
+
+	err := in.store.UpsertContact(ctx, c)
+	if err != nil && errors.Is(err, store.ErrInvalidContact) {
+		in.logDroppedContact(c.AccountID)
+	}
+	// Any other storage error is dropped too; see the Ingest comment above.
+}
+
+// logDroppedContact logs that a contact with an oversized remote id was
+// dropped, named only by the account it belongs to (see privacy.md):
+// never the remote id itself, which can be a phone number.
+func (in *Ingest) logDroppedContact(accountID string) {
+	if in.logger == nil || !in.drops.allow("contact:"+accountID) {
+		return
+	}
+
+	in.logger.Printf("ingest: dropped contact (account=%s, reason=invalid)", accountID)
 }
 
 // Conversation records a conversation and publishes it. Title is
@@ -490,10 +506,24 @@ func (in *Ingest) SenderName(ctx context.Context, accountID, senderRemoteID, nam
 func (in *Ingest) ConversationRemoteIDChanged(ctx context.Context, accountID, oldRemoteID, newRemoteID string) {
 	conv, err := in.store.UpgradeConversationRemoteID(ctx, accountID, oldRemoteID, newRemoteID)
 	if err != nil {
+		if errors.Is(err, store.ErrInvalidConversation) {
+			in.logDroppedRemoteIDUpgrade(accountID)
+		}
 		return
 	}
 
 	in.events.publish(ctx, EventConversationUpdated, conv)
+}
+
+// logDroppedRemoteIDUpgrade logs that a connector's resolved
+// conversation remote id was too long to store, named only by the
+// account it belongs to (see privacy.md): never the remote id itself.
+func (in *Ingest) logDroppedRemoteIDUpgrade(accountID string) {
+	if in.logger == nil || !in.drops.allow("remote id upgrade:"+accountID) {
+		return
+	}
+
+	in.logger.Printf("ingest: dropped conversation remote id upgrade (account=%s, reason=invalid)", accountID)
 }
 
 // AuthStep publishes what an account's sign-in needs from the user.

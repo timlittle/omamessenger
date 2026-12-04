@@ -3,9 +3,11 @@ package store_test
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/timlittle/omamessenger/backend/internal/domain"
+	"github.com/timlittle/omamessenger/backend/internal/store"
 )
 
 // TestUpgradeConversationRemoteID_RenamesInPlace proves the simple case
@@ -173,5 +175,34 @@ func TestUpgradeConversationRemoteID_SameIDIsANoOp(t *testing.T) {
 	got, err := s.UpgradeConversationRemoteID(ctx, "tg", "user:42:67890", "user:42:67890")
 	if err != nil || got.ID != conv.ID {
 		t.Errorf("UpgradeConversationRemoteID(same id) = %+v, %v; want %q unchanged", got, err, conv.ID)
+	}
+}
+
+// TestUpgradeConversationRemoteID_RejectsOversizedNewID confirms a
+// resolved id past domain.MaxRemoteIDLength is refused, the same cap
+// EnsureConversation gives a remote id arriving for the first time,
+// rather than being written straight into the conversation's row.
+func TestUpgradeConversationRemoteID_RejectsOversizedNewID(t *testing.T) {
+	t.Parallel()
+
+	s := openStore(t)
+	ctx := t.Context()
+	addAccount(t, s, "tg")
+
+	placeholder, _, err := s.EnsureConversation(ctx, domain.Conversation{
+		AccountID: "tg", RemoteID: "user:42:0", Title: "Telegram user", Kind: domain.KindDirect,
+	})
+	if err != nil {
+		t.Fatalf("EnsureConversation: %v", err)
+	}
+
+	huge := strings.Repeat("9", domain.MaxRemoteIDLength+1)
+	if _, err := s.UpgradeConversationRemoteID(ctx, "tg", "user:42:0", huge); !errors.Is(err, store.ErrInvalidConversation) {
+		t.Errorf("UpgradeConversationRemoteID(oversized) = %v, want ErrInvalidConversation", err)
+	}
+
+	got, err := s.Conversation(ctx, placeholder.ID)
+	if err != nil || got.RemoteID != "user:42:0" {
+		t.Errorf("Conversation after rejected upgrade = %+v, %v; want remote id unchanged", got, err)
 	}
 }

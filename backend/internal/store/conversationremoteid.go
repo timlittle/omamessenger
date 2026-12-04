@@ -7,6 +7,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/timlittle/omamessenger/backend/internal/domain"
 )
@@ -16,8 +17,14 @@ import (
 // resolves a better id for one already stored under an older one. If a
 // conversation already exists under newRemoteID, the two are merged
 // instead. It reports domain.ErrNotFound when no conversation has
-// oldRemoteID.
+// oldRemoteID, and ErrInvalidConversation when newRemoteID runs past
+// domain.MaxRemoteIDLength, the same cap EnsureConversation gives a
+// remote id arriving for the first time.
 func (s *Store) UpgradeConversationRemoteID(ctx context.Context, accountID, oldRemoteID, newRemoteID string) (domain.Conversation, error) {
+	if len(newRemoteID) > domain.MaxRemoteIDLength {
+		return domain.Conversation{}, fmt.Errorf("store: upgrade conversation remote id: %w", ErrInvalidConversation)
+	}
+
 	if oldRemoteID == newRemoteID {
 		return s.ConversationByRemote(ctx, accountID, oldRemoteID)
 	}

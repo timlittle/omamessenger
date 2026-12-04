@@ -119,11 +119,21 @@ func HasText(m Message) bool {
 
 // ValidConversation reports whether c carries everything the store
 // needs to keep it, and every later message for it: an account id, a
-// remote id and a title. store.EnsureConversation and
+// remote id within MaxRemoteIDLength and a title. store.EnsureConversation and
 // connectortest.Sink both call this, so a connector that reports an
-// untitled chat is caught the same way in a real run and in its tests.
+// untitled chat, or a remote id a hostile or corrupt chat report grew
+// past any real service's own id, is caught the same way in a real
+// run and in its tests.
 func ValidConversation(c Conversation) bool {
-	return c.AccountID != "" && c.RemoteID != "" && c.Title != ""
+	return c.AccountID != "" && c.RemoteID != "" && len(c.RemoteID) <= MaxRemoteIDLength && c.Title != ""
+}
+
+// ValidContact reports whether c carries an account id and a remote id
+// store.UpsertContact can safely persist: both non-empty, and RemoteID
+// no longer than MaxRemoteIDLength, the same bound every other stored
+// remote identifier gets.
+func ValidContact(c Contact) bool {
+	return c.AccountID != "" && c.RemoteID != "" && len(c.RemoteID) <= MaxRemoteIDLength
 }
 
 // MaxPreviewLength bounds a conversation's own Preview, in UTF-16 code
