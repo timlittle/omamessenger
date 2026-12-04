@@ -406,14 +406,15 @@ func CapPoll(poll Poll) Poll {
 	return poll
 }
 
-// capPoll bounds a poll's question length, option count and each
-// option's text length, in place. It does nothing for a nil poll.
+// capPoll bounds a poll's question length, option count, each option's
+// own ID and text length, in place. It does nothing for a nil poll.
 func capPoll(poll *Poll) {
 	if poll == nil {
 		return
 	}
 
 	poll.Question = capText(poll.Question, MaxPollQuestionLength)
+	poll.Options = dropOversizedPollOptionIDs(poll.Options)
 	if len(poll.Options) > MaxPollOptions {
 		poll.Options = poll.Options[:MaxPollOptions]
 	}
@@ -421,6 +422,26 @@ func capPoll(poll *Poll) {
 	for i, opt := range poll.Options {
 		poll.Options[i].Text = capText(opt.Text, MaxPollOptionTextLength)
 	}
+}
+
+// dropOversizedPollOptionIDs drops any option whose own ID runs past
+// MaxRemoteIDLength, rather than truncating it: a connector (Telegram's
+// pollOptionID, which base64-encodes the service's raw option bytes)
+// turns the id back into the bytes a vote needs, so a shortened id
+// would no longer match the real option. Each option's own Votes and
+// Chosen travel with it, so dropping the option keeps the poll's
+// tallies and the user's own chosen options consistent automatically.
+func dropOversizedPollOptionIDs(options []PollOption) []PollOption {
+	kept := make([]PollOption, 0, len(options))
+	for _, o := range options {
+		if len(o.ID) > MaxRemoteIDLength {
+			continue
+		}
+
+		kept = append(kept, o)
+	}
+
+	return kept
 }
 
 // capText cuts s to max UTF-16 code units, never splitting a rune or a
@@ -476,44 +497,87 @@ const MaxMessageEventBytes = 512 << 10 // 512 KiB
 // CapMessageSize drops the least essential parts of m, in order, until
 // it encodes under MaxMessageEventBytes: first a formatting span's own
 // URL, then the spans themselves, then a link preview's thumbnail and
-// description, then mentions. m's own text is never touched here - it
-// is already bounded by TruncateIncomingText - so the message always
-// keeps at least its text and media identity. A message already under
-// budget is returned unchanged.
+// description, then mentions, then a poll's own options, then the
+// poll itself. If m is still over budget once every one of those is
+// gone - every other field already at its own per-field cap, escaped
+// into JSON, can still add up past the budget on its own - its text is
+// truncated as a last resort, so the result always encodes at or under
+// MaxMessageEventBytes. A message already under budget is returned
+// unchanged.
 func CapMessageSize(m Message) Message {
 	if fitsMessageEventBudget(m) {
 		return m
 	}
 
-	for i := range m.Formatting {
-		m.Formatting[i].URL = ""
-	}
-	if fitsMessageEventBudget(m) {
-		return m
-	}
-
-	m.Formatting = nil
-	if fitsMessageEventBudget(m) {
-		return m
+	for _, drop := range messageSizeDropSteps {
+		drop(&m)
+		if fitsMessageEventBudget(m) {
+			return m
+		}
 	}
 
-	if m.Media != nil {
-		m.Media.Thumb = ""
-	}
-	if fitsMessageEventBudget(m) {
-		return m
-	}
-
-	if m.Media != nil {
-		m.Media.Description = ""
-	}
-	if fitsMessageEventBudget(m) {
-		return m
-	}
-
-	m.Mentions = nil
+	m.Text = shrinkTextToBudget(m)
 
 	return m
+}
+
+// messageSizeDropSteps is CapMessageSize's own drop order, least to
+// most essential: a formatting span's own URL, the spans themselves,
+// a link preview's thumbnail and description, mentions, a poll's own
+// options, then the poll itself.
+var messageSizeDropSteps = []func(*Message){
+	func(m *Message) {
+		for i := range m.Formatting {
+			m.Formatting[i].URL = ""
+		}
+	},
+	func(m *Message) { m.Formatting = nil },
+	func(m *Message) {
+		if m.Media != nil {
+			m.Media.Thumb = ""
+		}
+	},
+	func(m *Message) {
+		if m.Media != nil {
+			m.Media.Description = ""
+		}
+	},
+	func(m *Message) { m.Mentions = nil },
+	func(m *Message) {
+		if m.Media != nil && m.Media.Poll != nil {
+			m.Media.Poll.Options = nil
+		}
+	},
+	func(m *Message) {
+		if m.Media != nil {
+			m.Media.Poll = nil
+		}
+	},
+}
+
+// shrinkTextToBudget finds the longest prefix of m.Text, cut on a
+// UTF-16-safe boundary the way capText cuts every other text field
+// here, that brings m under MaxMessageEventBytes, and returns it. Every
+// other field m carries at this point is already at or past the floor
+// CapMessageSize gives it, so this is the last lever left: dropping
+// more of them can no longer shrink the encoding. Cutting shrinks the
+// encoding monotonically, so the longest fitting prefix is found by
+// binary search rather than by walking every length.
+func shrinkTextToBudget(m Message) string {
+	full := m.Text
+	lo, hi := 0, UTF16Len(full)
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		m.Text = capText(full, mid)
+		if fitsMessageEventBudget(m) {
+			lo = mid
+			continue
+		}
+
+		hi = mid - 1
+	}
+
+	return capText(full, lo)
 }
 
 // fitsMessageEventBudget reports whether m currently encodes under
