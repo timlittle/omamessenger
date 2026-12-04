@@ -1,11 +1,13 @@
 package app_test
 
-// coalesce_test.go covers the message.updated coalescing in
-// coalesce.go: driven through Reacted, Deleted and Run, since
-// scheduleMessageUpdate and its own timer are unexported.
+// coalesce_test.go covers the message.updated and conversation.updated
+// coalescing in coalesce.go: driven through Reacted, SenderName,
+// Deleted, RemoveAccount and Run, since the coalescer and its own
+// timers are unexported.
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -106,6 +108,76 @@ func TestIngestRun_StopsAPendingCoalescedUpdateOnShutdown(t *testing.T) {
 
 		if got := f.published.take(); len(got) != 0 {
 			t.Errorf("events = %v, want none: shutdown must stop a still-pending coalesced update", got)
+		}
+	})
+}
+
+// TestSenderName_CoalescesFanOutAcrossConversationsIntoOneEventEach
+// reproduces the security finding's first cause directly: one
+// sender's name change, reported several times in quick succession
+// as whatsmeow's push name event itself can repeat, must publish at
+// most one conversation.updated per conversation it touches, rather
+// than one per SenderName call for every one of them.
+func TestSenderName_CoalescesFanOutAcrossConversationsIntoOneEventEach(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f, ctx := freshFixture(t)
+		chats := []domain.Conversation{
+			f.conversation(t, "chat1", "group one", domain.KindGroup),
+			f.conversation(t, "chat2", "group two", domain.KindGroup),
+			f.conversation(t, "chat3", "group three", domain.KindGroup),
+		}
+		for _, chat := range chats {
+			f.ingest.Incoming(ctx, "wa", chat.RemoteID, incoming("m-"+chat.ID, "hi"))
+		}
+		f.published.take()
+
+		for i := 1; i <= 5; i++ {
+			f.ingest.SenderName(ctx, "wa", "alex", fmt.Sprintf("Alex %d", i))
+			time.Sleep(50 * time.Millisecond) // well inside coalesceWindow
+		}
+
+		time.Sleep(time.Second)
+		synctest.Wait()
+
+		got := f.published.take()
+		count := 0
+		for _, name := range got {
+			if name == app.EventConversationUpdated {
+				count++
+			}
+		}
+		if count != len(chats) {
+			t.Errorf("conversation.updated events = %d, want %d: one per conversation the burst touched, not one per SenderName call", count, len(chats))
+		}
+	})
+}
+
+// TestSenderName_PendingConversationUpdateNeverOutlivesAccountRemoval
+// checks the ordering the security finding called out: a
+// conversation.updated still waiting out its coalesce window when the
+// conversation's own account is removed must never publish afterwards
+// and resurrect a conversation the UI was just told is gone.
+func TestSenderName_PendingConversationUpdateNeverOutlivesAccountRemoval(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f, ctx := freshFixture(t)
+		chat := f.conversation(t, "chat", "group", domain.KindGroup)
+		f.ingest.Incoming(ctx, "wa", chat.RemoteID, incoming("m1", "hi"))
+		f.published.take()
+
+		f.ingest.SenderName(ctx, "wa", "alex", "Alexander")
+		if err := f.commands.RemoveAccount(ctx, "wa"); err != nil {
+			t.Fatal(err)
+		}
+
+		if got := f.published.take(); !slices.Contains(got, app.EventAccountRemoved) {
+			t.Fatalf("events = %v, want %s published for the removal", got, app.EventAccountRemoved)
+		}
+
+		time.Sleep(time.Second) // past coalesceWindow
+		synctest.Wait()
+
+		if got := f.published.take(); slices.Contains(got, app.EventConversationUpdated) {
+			t.Errorf("events = %v, want no %s for a conversation whose account was removed before the pending update fired", got, app.EventConversationUpdated)
 		}
 	})
 }

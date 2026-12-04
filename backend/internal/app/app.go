@@ -387,14 +387,31 @@ func New(d Deps) (*Commands, *Ingest) {
 		commands.spell.SetLanguage(state.settings.SpellLanguage)
 	}
 
+	ingest := newIngest(d, events, state, retries)
+	commands.ingest = ingest
+
+	return commands, ingest
+}
+
+// newIngest builds Ingest with its message.updated and
+// conversation.updated coalescers (see coalesce.go) wired to publish
+// through events.
+func newIngest(d Deps, events *events, state *uiState, retries *retrier) *Ingest {
 	ingest := &Ingest{
 		store: d.Store, notifier: d.Notifier, dispatcher: d.Dispatcher, events: events, ui: state,
 		outgoing: d.Outgoing, cache: d.Cache, logger: d.Logger, retries: retries, limiter: d.Limiter,
 		drops: newDropLog(),
 	}
-	commands.ingest = ingest
+	ingest.messageUpdates = newCoalescer(coalesceWindow, func(ctx context.Context, _ string, msg domain.Message) {
+		ingest.events.publish(ctx, EventMessageUpdated, msg)
+	})
+	ingest.conversationUpdates = newCoalescer(coalesceWindow, func(ctx context.Context, id string, _ struct{}) {
+		if _, err := ingest.events.publishConversation(ctx, id); err != nil {
+			return
+		}
+	})
 
-	return commands, ingest
+	return ingest
 }
 
 // Settings are the user's preferences from the Omarchy plugin settings.

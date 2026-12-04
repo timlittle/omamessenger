@@ -36,10 +36,13 @@ type Ingest struct {
 	pendingConv   domain.Conversation
 	pendingUnread int
 
-	// pendingUpdates holds a coalesced message.updated event per message
-	// id, keyed by id, waiting out coalesceWindow before it is actually
-	// published (see scheduleMessageUpdate).
-	pendingUpdates map[string]*pendingMessageUpdate
+	// messageUpdates coalesces a message.updated event per message id
+	// (see scheduleMessageUpdate); conversationUpdates coalesces a
+	// conversation.updated event per conversation id, for SenderName's
+	// own fan-out: one sender's name change can touch every
+	// conversation whose newest message is theirs.
+	messageUpdates      *coalescer[domain.Message]
+	conversationUpdates *coalescer[struct{}]
 
 	// shutdown is the helper's root context's Done channel, set once by
 	// Run. A flush already in flight when the helper shuts down watches
@@ -76,10 +79,14 @@ func (in *Ingest) Run(ctx context.Context) {
 		in.pendingRead.Stop()
 		in.pendingRead = nil
 	}
-	in.stopPendingMessageUpdates()
 	in.mu.Unlock()
 
+	in.messageUpdates.stop()
+	in.conversationUpdates.stop()
+
 	in.flushes.Wait()
+	in.messageUpdates.wait()
+	in.conversationUpdates.wait()
 }
 
 var (
@@ -460,7 +467,11 @@ func (in *Ingest) Typing(ctx context.Context, accountID, conversationRemoteID, n
 // newest message's sender by a stale, generic label picks up a
 // contact, push or business name that only resolved afterwards (see
 // connector.SenderNamer). name is sender-controlled, so it gets the
-// same cap SanitizeIncoming gives a message's own SenderName.
+// same cap SanitizeIncoming gives a message's own SenderName. One
+// sender can be the newest message in many conversations at once, so
+// each conversation.updated this produces is coalesced per
+// conversation id (see scheduleConversationUpdate), rather than sent
+// uncoalesced once per conversation for a single name change.
 func (in *Ingest) SenderName(ctx context.Context, accountID, senderRemoteID, name string) {
 	changed, err := in.store.RefreshSenderName(ctx, accountID, senderRemoteID, domain.CapDisplayName(name))
 	if err != nil {
@@ -468,9 +479,7 @@ func (in *Ingest) SenderName(ctx context.Context, accountID, senderRemoteID, nam
 	}
 
 	for _, id := range changed {
-		if _, err := in.events.publishConversation(ctx, id); err != nil {
-			continue
-		}
+		in.scheduleConversationUpdate(ctx, id)
 	}
 }
 
