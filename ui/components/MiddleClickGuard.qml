@@ -15,9 +15,10 @@ import QtQuick
 // `parent` is set to the field, not left as this guard's own child,
 // so it is one of the field's own attached handlers and still sees
 // the button while the field holds the grab. It flips the field
-// read-only for the instant of the release - the one condition Qt's
-// own native primary-selection paste checks before it runs - then
-// restores it once that release has been delivered.
+// read-only for as long as the middle button is physically down,
+// whatever the pointer does meanwhile - the one condition Qt's own
+// native primary-selection paste checks before it runs - then
+// restores it once the real release has been delivered.
 Item {
   id: root
 
@@ -45,15 +46,23 @@ Item {
     onPressed: (mouse) => { mouse.accepted = true; }
   }
 
-  TapHandler {
+  // middleTap used to be a TapHandler, but TapHandler's default
+  // gesturePolicy cancels the tap - pressed goes false, restoring
+  // writability - the moment the pointer passes the drag threshold,
+  // while the middle button is still physically down. PointHandler
+  // has no such gesture recognition: active tracks the point's own
+  // press/release regardless of movement or leaving the field's
+  // bounds, which is exactly what guarding a still-held button needs.
+  PointHandler {
     id: middleTap
     objectName: "middleTap"
     parent: root.parent
+    target: null
     acceptedButtons: Qt.MiddleButton
     acceptedDevices: PointerDevice.Mouse
-    onPressedChanged: {
+    onActiveChanged: {
       if (!root._field) return;
-      if (pressed) {
+      if (active) {
         root._wasReadOnly = root._field.readOnly;
         root._field.readOnly = true;
         return;
