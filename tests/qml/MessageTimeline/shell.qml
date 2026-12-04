@@ -30,7 +30,11 @@
 // messagesModel and _order out of step with each other; and that a
 // window pinned at its row cap never lets a burst of live messages
 // call messages.list through loadOlder, while a chat under the cap
-// still pages back normally.
+// still pages back normally; and that the stop is sticky - once a
+// byte-cap eviction has happened, a later eviction that leaves the
+// loaded total well under the byte budget must not look like room
+// has freed up and let loadOlder fetch again, until the conversation
+// is reset.
 import QtQuick
 import Quickshell
 import "ui/controllers"
@@ -161,6 +165,13 @@ ShellRoot {
 
   MessageTimeline {
     id: smallTimeline
+  }
+
+  // stickyTimeline is its own, empty MessageTimeline for
+  // checkByteCapEvictionStaysStickyEvenWhenTotalDropsUnderBudget,
+  // isolated from every other check's own state.
+  MessageTimeline {
+    id: stickyTimeline
   }
 
   Timer {
@@ -312,7 +323,67 @@ ShellRoot {
     if (!root.checkAnnotationsStayAlignedThroughInsertAndRemove()) return;
     if (!root.checkGrowOldestThenInsertOlderKeepsRowsInStep()) return;
     if (!root.checkFullWindowFloodNeverCallsLoadOlder()) return;
+    if (!root.checkByteCapEvictionStaysStickyEvenWhenTotalDropsUnderBudget()) return;
     root.checkLoadOlderDropsStaleReply();
+  }
+
+  // checkByteCapEvictionStaysStickyEvenWhenTotalDropsUnderBudget
+  // reproduces the review's own attack shape: a few large rows fill
+  // Timeline.MAX_LOADED_BYTES, then a live message evicts the lot,
+  // leaving the loaded total far under the budget again rather than
+  // pinned right at it. An eviction check that only asked "is the
+  // window full right now" would see room and let hasMore (and so
+  // loadOlder) reopen, giving an attacker who keeps the total
+  // oscillating under the cap the same repeated-fetch cost the row
+  // cap fix closed. The stop must be sticky instead: once any
+  // eviction has happened, hasMore stays false and loadOlder a
+  // no-op, however the byte total moves afterwards, until reset()
+  // clears it. Returns false, having already called Check.fail, on
+  // the first thing that does not hold.
+  function checkByteCapEvictionStaysStickyEvenWhenTotalDropsUnderBudget(): bool {
+    const nearCapText = "x".repeat(Timeline.MAX_LOADED_BYTES - 5000);
+    stickyTimeline.upsert(Object.assign(root.message("big0", 0), { text: nearCapText }), false, "");
+
+    if (stickyTimeline._evictedPastCap) {
+      return Check.fail("a single row under the byte budget must not mark the window as having evicted past its cap");
+    }
+
+    // A second, much smaller message tips the cumulative total over
+    // the budget, evicting big0 entirely and leaving only this small
+    // row loaded - the loaded total afterwards is nowhere near the
+    // cap, exactly the state a moment-by-moment capacity check would
+    // mistake for "room again".
+    stickyTimeline.upsert(Object.assign(root.message("small0", 1), { text: "x".repeat(50000) }), false, "");
+
+    if (!stickyTimeline._evictedPastCap) {
+      return Check.fail("tipping over the byte budget must mark the window as having evicted past its cap");
+    }
+    if (stickyTimeline.hasMore) {
+      return Check.fail("a byte-cap eviction must leave hasMore false even though the loaded total afterwards is far under the budget");
+    }
+
+    countingService.calls = 0;
+    for (let i = 0; i < 20; i++) {
+      stickyTimeline.upsert(Object.assign(root.message("small" + (i + 1), i + 2), { text: "x".repeat(100) }), false, "");
+      stickyTimeline.loadOlder(countingService, "sticky-chat", () => true, false);
+    }
+
+    if (countingService.calls !== 0) {
+      return Check.fail("a burst of small messages after a byte-cap eviction called messages.list " + countingService.calls + " times, want 0 - the stop must stay sticky, not re-check capacity each time");
+    }
+    if (stickyTimeline.hasMore) {
+      return Check.fail("hasMore must still be false after the burst: a byte-cap eviction's stop never lifts on its own");
+    }
+
+    stickyTimeline.reset();
+    if (stickyTimeline._evictedPastCap) {
+      return Check.fail("reset() must clear the sticky eviction flag, so a freshly opened conversation can page back again");
+    }
+    if (!stickyTimeline.hasMore) {
+      return Check.fail("reset() must leave hasMore true, so a freshly opened conversation can page back again");
+    }
+
+    return true;
   }
 
   // checkFullWindowFloodNeverCallsLoadOlder reproduces the security

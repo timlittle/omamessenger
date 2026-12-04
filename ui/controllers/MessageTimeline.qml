@@ -25,6 +25,14 @@ Item {
   // hasMore is true while an older page of messages may still exist.
   property bool hasMore: true
 
+  // _evictedPastCap is true once a row or byte cap eviction has
+  // happened for the conversation now loaded, however the total has
+  // moved since: the stop is sticky, not a moment-by-moment capacity
+  // check, so a flood that nudges the byte total back under the cap
+  // between evictions can never reopen paging (a security finding -
+  // see docs/decisions.md). Cleared only by reset().
+  property bool _evictedPastCap: false
+
   // historyUnavailable is true once a loadOlder page reported that the
   // service could not be reached for older history right now, such as a
   // WhatsApp account whose phone never answered; it resets on the next
@@ -66,6 +74,7 @@ Item {
     root._order = [];
     root._index = ({});
     root.hasMore = true;
+    root._evictedPastCap = false;
     root.historyUnavailable = false;
     root.annotations = [];
     root._loadingMore = false;
@@ -100,14 +109,14 @@ Item {
   // checked before applying the result, the same as loadInitial's, so a
   // reply that arrives after the conversation was closed or switched away
   // from is dropped instead of being spliced into whichever conversation
-  // is open by then. Also a no-op while the loaded window is already
-  // pinned at its row or byte cap: any older page would only be
-  // discarded right back out by _appendOlder, so fetching it is wasted
-  // work a live-message flood must never be able to trigger repeatedly
-  // (a security finding - see docs/decisions.md).
+  // is open by then. Also a no-op once _evictedPastCap: any older page
+  // would only be discarded right back out by _appendOlder, so fetching
+  // it is wasted work a live-message flood must never be able to
+  // trigger repeatedly, and the stop stays in force even if the byte
+  // total later drifts back under the cap - only a reset lifts it (a
+  // security finding - see docs/decisions.md).
   function loadOlder(service: var, conversationId: string, guard: var, isGroup: bool): void {
-    if (root._loadingMore || !root.hasMore || messagesModel.count === 0) return;
-    if (root._atCapacity()) return;
+    if (root._loadingMore || !root.hasMore || root._evictedPastCap || messagesModel.count === 0) return;
 
     root._loadingMore = true;
     const before = root._order[root._order.length - 1].id;
@@ -399,6 +408,7 @@ Item {
       messagesModel.remove(windowed.length, evicted);
       loaded.length = windowed.length;
       root.hasMore = false;
+      root._evictedPastCap = true;
     }
 
     root._order = windowed;
@@ -439,24 +449,19 @@ Item {
   // _evict removes count rows from the oldest end of the model, after
   // root._order has already been windowed down to that same length:
   // the shared tail of upsert's insert and update paths, and of
-  // _resizeBy, whenever windowing just dropped rows past the cap.
-  // hasMore only re-opens when the window still has room once the
-  // dropped rows are gone - while it is pinned at the cap, the next
-  // live message would just evict again, so there is no point loading
-  // older history only to discard it (a security finding - see
-  // docs/decisions.md).
+  // _resizeBy, whenever windowing just dropped rows past the cap. Once
+  // this has happened at all, hasMore stays false for good, sticky
+  // through _evictedPastCap: a later eviction landing just under the
+  // byte budget must not look like room has freed up and reopen
+  // paging, since the next live message would just evict again
+  // either way (a security finding - see docs/decisions.md).
   function _evict(count: int): void {
     if (count <= 0) return;
 
     messagesModel.remove(root._order.length, count);
     root._trimAnnotations(root._order.length);
-    root.hasMore = !root._atCapacity();
-  }
-
-  // _atCapacity reports whether the loaded window is pinned at its row
-  // or byte cap right now (see Timeline.atCapacity).
-  function _atCapacity(): bool {
-    return Timeline.atCapacity(root._order.length, Timeline.totalBytes(root._order), Timeline.MAX_LOADED_ROWS, Timeline.MAX_LOADED_BYTES);
+    root.hasMore = false;
+    root._evictedPastCap = true;
   }
 
   // _reconcile is a cheap defence-in-depth guard: messagesModel and

@@ -165,24 +165,6 @@ function resizeLoaded(order, index, id, bytes, cap, maxBytes, protectId) {
   return { order: windowed, index: evicted > 0 ? reindex(windowed) : index, evicted, protectIdEvicted };
 }
 
-// totalBytes sums order's recorded bytes, the same approximation
-// windowNewest budgets cumulative eviction against.
-function totalBytes(order) {
-  let sum = 0;
-  for (const entry of order) sum += entry.bytes || 0;
-  return sum;
-}
-
-// atCapacity reports whether the loaded window is already pinned at
-// its row or byte cap, with no room for an older page to add anything
-// that would not be evicted right back out: loadOlder must not fetch
-// in this state, and an eviction here must not re-open hasMore, since
-// nothing but another eviction could follow (a security finding - see
-// docs/decisions.md).
-function atCapacity(rowCount, bytes, cap, maxBytes) {
-  return rowCount >= cap || (maxBytes !== undefined && bytes >= maxBytes);
-}
-
 // reindex builds an id -> position map from order, a newest-first list
 // of {id, created} pairs.
 function reindex(order) {

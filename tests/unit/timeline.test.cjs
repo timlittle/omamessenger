@@ -573,44 +573,6 @@ test('windowNewest ignores maxBytes when it is left out', () => {
   assert.strictEqual(Timeline.windowNewest(rows, 100), rows);
 });
 
-// totalBytes: the cumulative size windowNewest and atCapacity budget
-// against.
-
-test('totalBytes sums every row\'s own bytes', () => {
-  const order = [{ id: 'a', bytes: 10 }, { id: 'b', bytes: 5 }, { id: 'c' }];
-  assert.strictEqual(Timeline.totalBytes(order), 15);
-});
-
-test('totalBytes is zero for an empty order', () => {
-  assert.strictEqual(Timeline.totalBytes([]), 0);
-});
-
-// atCapacity: whether the loaded window has room for an older page
-// without discarding it right back out. A security finding found
-// MessageTimeline re-opening hasMore on every eviction even while the
-// window was pinned here, so each live message cost loadOlder a
-// fetch it could only throw away (see docs/decisions.md).
-
-test('atCapacity is false well under either cap', () => {
-  assert.strictEqual(Timeline.atCapacity(10, 100, 2000, 1000), false);
-});
-
-test('atCapacity is true once the row count reaches the cap', () => {
-  assert.strictEqual(Timeline.atCapacity(2000, 0, 2000, 1000), true);
-});
-
-test('atCapacity is true once the row count is past the cap', () => {
-  assert.strictEqual(Timeline.atCapacity(2001, 0, 2000, 1000), true);
-});
-
-test('atCapacity is true once cumulative bytes reach maxBytes', () => {
-  assert.strictEqual(Timeline.atCapacity(1, 1000, 2000, 1000), true);
-});
-
-test('atCapacity ignores maxBytes when it is left out', () => {
-  assert.strictEqual(Timeline.atCapacity(1, 1_000_000_000, 2000, undefined), false);
-});
-
 // messageBytes: the size windowNewest and applyUpsert budget against.
 // It counts every string field row() stores, not just text and media,
 // since each one is sender-controlled and takes up real memory in the
