@@ -27,7 +27,10 @@
 // loaded, but evicting it like any other once it is not - and that
 // growing the oldest loaded row past budget, then inserting an even
 // older message and loading an older page on top, never leaves
-// messagesModel and _order out of step with each other.
+// messagesModel and _order out of step with each other; and that a
+// window pinned at its row cap never lets a burst of live messages
+// call messages.list through loadOlder, while a chat under the cap
+// still pages back normally.
 import QtQuick
 import Quickshell
 import "ui/controllers"
@@ -131,6 +134,33 @@ ShellRoot {
   // sequence below, isolated from every other check's own state.
   MessageTimeline {
     id: attackTimeline
+  }
+
+  // countingService counts every messages.list request it receives,
+  // for checkFullWindowFloodNeverCallsLoadOlder below: fetching an
+  // older page a full window can only discard is wasted work a
+  // live-message flood must never be able to trigger (a security
+  // finding - see docs/decisions.md).
+  QtObject {
+    id: countingService
+
+    property int calls: 0
+
+    function request(method: string, params: var, callback: var): void {
+      countingService.calls++;
+      callback(null, { hasMore: false, messages: [] });
+    }
+  }
+
+  // fullTimeline and smallTimeline are their own, empty MessageTimelines
+  // for checkFullWindowFloodNeverCallsLoadOlder, isolated from every
+  // other check's own state.
+  MessageTimeline {
+    id: fullTimeline
+  }
+
+  MessageTimeline {
+    id: smallTimeline
   }
 
   Timer {
@@ -281,7 +311,44 @@ ShellRoot {
     if (!root.checkSetReactionsEvictsOldestRowsPastByteBudget()) return;
     if (!root.checkAnnotationsStayAlignedThroughInsertAndRemove()) return;
     if (!root.checkGrowOldestThenInsertOlderKeepsRowsInStep()) return;
+    if (!root.checkFullWindowFloodNeverCallsLoadOlder()) return;
     root.checkLoadOlderDropsStaleReply();
+  }
+
+  // checkFullWindowFloodNeverCallsLoadOlder reproduces the security
+  // finding end to end: once the loaded window is pinned at its row
+  // cap, a burst of live messages - each evicting the oldest row the
+  // same way message.added would - followed by the same loadOlder
+  // call ConversationView's own _checkLoadOlder makes once
+  // contentHeight shifts, must never reach messages.list: the window
+  // has no room to keep an older page, so fetching one would only be
+  // discarded right back out. A chat smaller than the cap must still
+  // be able to page back through a real fetch, so the fix does not
+  // regress ordinary paging. Returns false, having already called
+  // Check.fail, on the first thing that does not hold.
+  function checkFullWindowFloodNeverCallsLoadOlder(): bool {
+    const cap = Timeline.MAX_LOADED_ROWS;
+    for (let i = 0; i < cap; i++) fullTimeline.upsert(root.message("f" + i, i), false, "");
+
+    countingService.calls = 0;
+    for (let i = 0; i < 20; i++) {
+      fullTimeline.upsert(root.message("f" + (cap + i), cap + i), false, "");
+      fullTimeline.loadOlder(countingService, "full-chat", () => true, false);
+    }
+
+    if (countingService.calls !== 0) {
+      return Check.fail("a burst of live messages against a full window called messages.list " + countingService.calls + " times, want 0");
+    }
+
+    for (let i = 0; i < 5; i++) smallTimeline.upsert(root.message("s" + i, 100 + i), false, "");
+    smallTimeline.hasMore = true; // as the server's own initial page would report
+    smallTimeline.loadOlder(countingService, "small-chat", () => true, false);
+
+    if (countingService.calls !== 1) {
+      return Check.fail("a chat under the cap must still be able to page back: messages.list was called " + countingService.calls + " times, want 1");
+    }
+
+    return true;
   }
 
   // checkGrowOldestThenInsertOlderKeepsRowsInStep reproduces the
@@ -329,11 +396,13 @@ ShellRoot {
   // checkWindowingCapsLoadedRows floods windowTimeline with more live
   // messages than Timeline.MAX_LOADED_ROWS, one at a time through
   // upsert() exactly as a real message.added event would, and confirms
-  // the model never grows past the cap, keeps the newest message on
-  // top, and comes back asking for more history: the oldest rows were
-  // windowed out, not lost, so scrolling back can still re-page them
-  // from the helper (see MessageTimeline.upsert). Returns false, having
-  // already called Check.fail, on the first thing that does not hold.
+  // the model never grows past the cap and keeps the newest message on
+  // top. hasMore must end up false: the window is pinned at the cap, so
+  // any older page loadOlder fetched would only be discarded right back
+  // out, and re-opening hasMore here is exactly the security finding
+  // that let a live-message flood make every message cost a wasted
+  // fetch (see docs/decisions.md). Returns false, having already called
+  // Check.fail, on the first thing that does not hold.
   function checkWindowingCapsLoadedRows(): bool {
     const cap = Timeline.MAX_LOADED_ROWS;
     for (let i = 0; i < cap + 50; i++) {
@@ -346,8 +415,8 @@ ShellRoot {
     if (windowTimeline.newestId() !== "w" + (cap + 49)) {
       return Check.fail("windowing lost the newest message: newestId() = " + windowTimeline.newestId());
     }
-    if (!windowTimeline.hasMore) {
-      return Check.fail("windowing out loaded rows must leave hasMore true, so scrolling back re-pages them");
+    if (windowTimeline.hasMore) {
+      return Check.fail("the window is pinned at the cap - hasMore must stay false, or loadOlder would only fetch a page the window has no room to keep");
     }
     if (windowTimeline.find("w0") !== null) {
       return Check.fail("the oldest message should have been windowed out of the model");
@@ -401,8 +470,12 @@ ShellRoot {
   // timeline to carry text the size of the whole budget must evict the
   // other, oldest rows - never the row just edited - and report the
   // highlighted row's own eviction when that is what the edit pushed
-  // out. Returns false, having already called Check.fail, on the
-  // first thing that does not hold.
+  // out. hasMore must end up false: the grown row alone already fills
+  // the byte budget, so the window is pinned at its cap the same way a
+  // row-capped one is, and loadOlder fetching another page there would
+  // only be discarded (a security finding - see docs/decisions.md).
+  // Returns false, having already called Check.fail, on the first
+  // thing that does not hold.
   function checkEditGrowthEvictsOldestRowsPastByteBudget(): bool {
     for (let i = 0; i < 5; i++) byteTimeline.upsert(root.message("e" + i, i), false, "");
 
@@ -415,8 +488,8 @@ ShellRoot {
     if (byteTimeline.find("e0") !== null) {
       return Check.fail("an edit that busts the byte budget must evict the oldest rows, not leave them all loaded");
     }
-    if (!byteTimeline.hasMore) {
-      return Check.fail("evicting rows past the byte budget must leave hasMore true, so scrolling back re-pages them");
+    if (byteTimeline.hasMore) {
+      return Check.fail("the window is pinned at the byte cap - hasMore must stay false, or loadOlder would only fetch a page the window has no room to keep");
     }
     if (!evictedHighlight) {
       return Check.fail("upsert should report the highlighted row's own eviction when an edit elsewhere pushes it out");
