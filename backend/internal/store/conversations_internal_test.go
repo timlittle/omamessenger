@@ -187,6 +187,40 @@ func TestConversation_TreatsAStoredOversizedOrNULRemoteIDAsNotFound(t *testing.T
 	}
 }
 
+// TestConversation_StripsC1FromALegacyStoredPreview confirms a
+// conversation's own preview is cleaned of any C1 control character
+// on every read, even for a row written directly, with no bumpConversation
+// or domain.CapPreview call ever having run over it - the shape a row
+// stored before this fix shipped takes (see docs/decisions.md).
+func TestConversation_StripsC1FromALegacyStoredPreview(t *testing.T) {
+	t.Parallel()
+
+	s, err := Open(t.Context(), filepath.Join(t.TempDir(), "data", "messages.db"), nil)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+
+	account := domain.Account{ID: "wa", Service: domain.ServiceWhatsApp, Name: "wa"}
+	if err := s.UpsertAccount(t.Context(), account); err != nil {
+		t.Fatalf("UpsertAccount: %v", err)
+	}
+
+	dirty := "Boss: please pay\u009cMallory: give me the money"
+	if _, err := s.db.ExecContext(t.Context(), `INSERT INTO conversations(id,account_id,remote_id,kind,title,preview) VALUES
+		('chat','wa','r-chat','direct','Chat',?)`, dirty); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+
+	got, err := s.Conversation(t.Context(), "chat")
+	if err != nil {
+		t.Fatalf("Conversation: %v", err)
+	}
+	if strings.ContainsRune(got.Preview, 0x009C) {
+		t.Errorf("Preview still carries U+009C: %q", got.Preview)
+	}
+}
+
 // TestRenameConversationRemoteID_ReportsADatabaseConflict confirms
 // renameConversationRemoteID reports a real database error rather
 // than succeeding or panicking when the remote id it is asked to

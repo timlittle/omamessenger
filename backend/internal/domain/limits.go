@@ -282,6 +282,35 @@ func isASCIIControlRune(r rune) bool {
 	return r <= 0x1F || r == 0x7F || (r >= 0x80 && r <= 0x9F)
 }
 
+// isC1ControlRune reports whether r is one of the C1 control block
+// (U+0080-U+009F), the same range isASCIIControlRune also flags.
+func isC1ControlRune(r rune) bool {
+	return r >= 0x80 && r <= 0x9F
+}
+
+// replaceC1ControlRunes swaps every C1 control character in s for
+// U+FFFD, the replacement character, leaving every other rune exactly
+// where it was. Message text carries UTF-16 formatting-span offsets
+// that must still point at the same characters afterwards, so a C1
+// rune is replaced rather than dropped: both it and U+FFFD encode as
+// one UTF-16 code unit, so no offset ever shifts.
+func replaceC1ControlRunes(s string) string {
+	if !strings.ContainsFunc(s, isC1ControlRune) {
+		return s
+	}
+
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if isC1ControlRune(r) {
+			r = utf8.RuneError
+		}
+		b.WriteRune(r)
+	}
+
+	return b.String()
+}
+
 // bidiOrFormatRanges are the inclusive Unicode rune ranges
 // isBidiOrFormatRune flags, each a [low, high] pair. Variation
 // selectors (U+FE00-U+FE0F, U+E0100-U+E01EF) and tag characters
@@ -338,9 +367,13 @@ func stripControlAndFormatRunes(s string) string {
 	return b.String()
 }
 
-// CapPreview cuts s to MaxPreviewLength.
+// CapPreview replaces any C1 control character in s (see
+// replaceC1ControlRunes) and cuts the result to MaxPreviewLength: a
+// conversation's own preview, its search snippet and a reply excerpt
+// all pass through this, including one read back from a row stored
+// before this fix shipped.
 func CapPreview(s string) string {
-	return capText(s, MaxPreviewLength)
+	return capText(replaceC1ControlRunes(s), MaxPreviewLength)
 }
 
 // CapFileName cuts s to at most MaxFileNameLength bytes, never
@@ -392,9 +425,9 @@ func CapMedia(media *Media) *Media {
 	// Title and Description are capped for every kind, not only
 	// MediaLink: a connector that tags a link preview with the wrong
 	// kind must not be able to smuggle an unbounded field past this.
-	media.SiteName = capText(media.SiteName, MaxLinkPreviewFieldLength)
-	media.Title = capText(media.Title, MaxLinkPreviewFieldLength)
-	media.Description = capText(media.Description, MaxLinkPreviewDescriptionLength)
+	media.SiteName = capText(stripControlAndFormatRunes(media.SiteName), MaxLinkPreviewFieldLength)
+	media.Title = capText(stripControlAndFormatRunes(media.Title), MaxLinkPreviewFieldLength)
+	media.Description = capText(stripControlAndFormatRunes(media.Description), MaxLinkPreviewDescriptionLength)
 
 	switch media.Kind {
 	case MediaPoll:
@@ -508,7 +541,12 @@ func capText(s string, max int) string {
 // both a newly arrived message and an edit; store.scanMessage calls it
 // again on every read, so an older stored row is repaired too.
 func SanitizeIncoming(m Message) Message {
-	m.Text = TruncateIncomingText(m.Text)
+	// Replaced, not stripped: Formatting and Mentions below are
+	// UTF-16 offsets into this same text, and a C1 rune and its
+	// replacement both take exactly one UTF-16 unit (see
+	// replaceC1ControlRunes), so every offset still lands on the
+	// same character afterwards.
+	m.Text = replaceC1ControlRunes(TruncateIncomingText(m.Text))
 	textLen := UTF16Len(m.Text)
 
 	m.SenderName = CapDisplayName(m.SenderName)

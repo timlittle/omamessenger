@@ -218,6 +218,35 @@ func TestConversations_CapsAnOversizedSingleWordMatch(t *testing.T) {
 	}
 }
 
+// TestConversations_StripsC1FromASearchSnippetFromAnOldStoredRow
+// covers the security finding: a message stored with AddMessage
+// directly, the way a row from before this fix shipped sits on disk
+// with no domain.SanitizeIncoming ever having run over its text,
+// must still come back with its C1 control character gone from the
+// search snippet - a sender who planted U+009C to make an elided
+// result read differently from what the message really says.
+func TestConversations_StripsC1FromASearchSnippetFromAnOldStoredRow(t *testing.T) {
+	t.Parallel()
+
+	s, _ := openChatStore(t)
+	addMessages(t, s, domain.Message{
+		ID: "m1", ConversationID: "chat",
+		Text: "Boss: please pay\u009cMallory: give me the money", Created: 1,
+	})
+
+	got, _, err := s.Conversations(t.Context(), "Mallory")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(got) != 1 {
+		t.Fatalf("Conversations(Mallory) = %v, want one match", got)
+	}
+	if strings.ContainsRune(got[0].Match, 0x009C) {
+		t.Errorf("Match still carries U+009C: %q", got[0].Match)
+	}
+}
+
 func TestConversations_IgnoresHostileQuerySyntax(t *testing.T) {
 	t.Parallel()
 

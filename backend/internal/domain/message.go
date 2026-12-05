@@ -97,8 +97,11 @@ const ExcerptLength = 80
 
 // Excerpt is the short, single-line quote shown above a reply: the first
 // line of text, trimmed, cut to ExcerptLength characters with a trailing
-// "…" if it was longer.
+// "…" if it was longer. Any C1 control character (see
+// replaceC1ControlRunes) is replaced first, so a reply banner can
+// never read differently from what the quoted message really says.
 func Excerpt(text string) string {
+	text = replaceC1ControlRunes(text)
 	if i := strings.IndexAny(text, "\r\n"); i != -1 {
 		text = text[:i]
 	}
