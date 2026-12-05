@@ -2,8 +2,8 @@
 // org.freedesktop.Notifications on the session bus, which Omarchy's
 // notification daemon already answers. It never shells out to a helper
 // process: a notification's title, body and conversation id travel only
-// as D-Bus call arguments, so no other local user can read them from a
-// process's command line.
+// as D-Bus call arguments, never in this helper's own command line.
+// Omarchy's daemon may still pass them to a child process of its own.
 package notify
 
 import (
