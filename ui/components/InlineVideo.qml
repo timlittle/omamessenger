@@ -60,8 +60,10 @@ Item {
   // decoder-confirmed size, never the sender's claimed width/height.
   readonly property int _verifiedWidth: ImageBounds.verifiedDimensions(root.video, false).width
   readonly property int _verifiedHeight: ImageBounds.verifiedDimensions(root.video, false).height
-  // _aspect is height over width, square when the size is unknown.
-  readonly property real _aspect: root.video.width > 0 ? root.video.height / root.video.width : 1
+  // _aspect is height over width, square when either is missing, zero
+  // or negative - a sender omitting height would otherwise divide a
+  // defined width into NaN and lose the implicitHeight cap below.
+  readonly property real _aspect: (root.video.width > 0 && root.video.height > 0) ? root.video.height / root.video.width : 1
   // _decoding is true while this bubble should actually hold the
   // QtMultimedia engine: selected, ready, visible and the window active.
   readonly property bool _decoding: root.available && root.playPath !== "" && root.visible && root.windowActive && root.playing

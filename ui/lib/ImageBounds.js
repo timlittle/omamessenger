@@ -6,21 +6,33 @@
 // mismatched declared size otherwise lets Qt's own cover scaling
 // allocate a bitmap many times the box's area (see docs/decisions.md).
 
+// finiteSize returns value when it is a finite number greater than
+// zero, the given fallback otherwise. A caller-derived box or a
+// sender-claimed media dimension can arrive as NaN (for example an
+// aspect ratio computed from a missing height), Infinity, zero or
+// negative; none of those may ever reach Qt's own sourceSize.
+function finiteSize(value, fallback) {
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+}
+
 // boundedSourceSize returns the sourceSize {width, height} to give an
 // Image or AnimatedImage drawn in a boxWidth by boxHeight box, for
 // media whose real size is mediaWidth by mediaHeight. The result
 // always fits inside the box and never upscales past the media's own
-// size; an unknown media size falls back to the box itself.
+// size; an unknown media size, or an unusable box, falls back to a
+// safe box so the result is always finite and positive.
 function boundedSourceSize(boxWidth, boxHeight, mediaWidth, mediaHeight) {
-  const box = { width: Math.max(1, boxWidth), height: Math.max(1, boxHeight) };
+  const box = { width: Math.max(1, finiteSize(boxWidth, 1)), height: Math.max(1, finiteSize(boxHeight, 1)) };
 
-  if (!(mediaWidth > 0) || !(mediaHeight > 0)) {
+  const mediaW = finiteSize(mediaWidth, 0);
+  const mediaH = finiteSize(mediaHeight, 0);
+  if (!mediaW || !mediaH) {
     return box;
   }
 
-  const scale = Math.min(box.width / mediaWidth, box.height / mediaHeight, 1);
-  const width = Math.max(1, Math.round(mediaWidth * scale));
-  const height = Math.max(1, Math.round(mediaHeight * scale));
+  const scale = Math.min(box.width / mediaW, box.height / mediaH, 1);
+  const width = Math.max(1, Math.round(mediaW * scale));
+  const height = Math.max(1, Math.round(mediaH * scale));
 
   return { width, height };
 }

@@ -42,8 +42,11 @@ Item {
   // downloading it first if need be.
   signal opened()
 
-  // _aspect is height over width, square when the size is unknown.
-  readonly property real _aspect: root.photo.width > 0 ? root.photo.height / root.photo.width : 1
+  // _aspect is height over width, square when either is missing, zero
+  // or negative - WhatsApp's own omitempty drops a zero height, which
+  // would otherwise divide by a defined width into NaN and lose the
+  // implicitHeight cap below.
+  readonly property real _aspect: (root.photo.width > 0 && root.photo.height > 0) ? root.photo.height / root.photo.width : 1
 
   // _loadFailed latches once the full image at path fails to load, such
   // as a path left over from a file since moved or deleted; resetting it

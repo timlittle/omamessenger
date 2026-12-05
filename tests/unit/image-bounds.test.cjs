@@ -45,6 +45,46 @@ test('falls back to the box itself when the media has no known dimensions', () =
   assert.deepEqual(ImageBounds.boundedSourceSize(320, 400, -1, 50), { width: 320, height: 400 });
 });
 
+// A WhatsApp photo declaring width 400 and height 0 (omitempty drops a
+// zero field, so the UI sees it as undefined) makes a caller's own
+// aspect ratio NaN, which can reach here as the box itself, not just
+// as a media dimension: a differential review found this collapses
+// Math.max(1, NaN) to NaN and loses the decode cap entirely. Every
+// dimension this function takes - box or claimed media size - must be
+// sanitised the same way, whichever one carries the bad value.
+test('never returns a non-finite or non-positive size for any non-finite, missing or non-positive input', () => {
+  const bad = [0, undefined, NaN, Infinity, -Infinity, -1, -400];
+
+  for (const value of bad) {
+    const boxWidthBad = ImageBounds.boundedSourceSize(value, 400, 100, 100);
+    assertFiniteBoundedBox(boxWidthBad);
+
+    const boxHeightBad = ImageBounds.boundedSourceSize(320, value, 100, 100);
+    assertFiniteBoundedBox(boxHeightBad);
+
+    const mediaWidthBad = ImageBounds.boundedSourceSize(320, 400, value, 100);
+    assertFiniteBoundedBox(mediaWidthBad, 320, 400);
+
+    const mediaHeightBad = ImageBounds.boundedSourceSize(320, 400, 100, value);
+    assertFiniteBoundedBox(mediaHeightBad, 320, 400);
+  }
+
+  // A huge, but finite and positive, claimed size must still scale down
+  // to fit inside the box rather than overflow it.
+  const huge = ImageBounds.boundedSourceSize(320, 400, 1e12, 1e12);
+  assertFiniteBoundedBox(huge, 320, 400);
+});
+
+// assertFiniteBoundedBox checks a boundedSourceSize result is always a
+// finite, positive size that never exceeds the given cap (the box
+// itself, by default 320x400, matching the call sites above).
+function assertFiniteBoundedBox(got, capWidth = 320, capHeight = 400) {
+  assert.ok(Number.isFinite(got.width) && got.width > 0, `width ${got.width} is not finite and positive`);
+  assert.ok(Number.isFinite(got.height) && got.height > 0, `height ${got.height} is not finite and positive`);
+  assert.ok(got.width <= capWidth, `width ${got.width} exceeds the cap ${capWidth}`);
+  assert.ok(got.height <= capHeight, `height ${got.height} exceeds the cap ${capHeight}`);
+}
+
 test('never returns less than one pixel on either side', () => {
   const got = ImageBounds.boundedSourceSize(320, 400, 1, 100000);
 

@@ -29,6 +29,7 @@ ShellRoot {
   property var steps: [
     root.checkUnavailableMessage,
     root.checkLyingDimensionsNeverRaiseSourceSize,
+    root.checkMissingHeightStaysBounded,
     root.checkUnverifiedPathNeverReachesTheImage,
     root.waitForBrokenPhotoToAskAgain,
     root.waitForRealJpegThumbToRender,
@@ -124,6 +125,24 @@ ShellRoot {
     return true;
   }
 
+  // checkMissingHeightStaysBounded covers the security review's own
+  // finding: a WhatsApp photo declaring width 400 with height omitted
+  // (omitempty drops a zero field) used to make _aspect NaN, which
+  // zeroed out sourceSize - Qt's own "no size set" - and let the Image
+  // decode the helper's display copy at full size instead of staying
+  // inside the 400px cap.
+  function checkMissingHeightStaysBounded(): var {
+    const image = Check.find(missingHeightPhoto, "photoImage");
+    if (!image) return "could not find missingHeightPhoto's own Image";
+    if (missingHeightPhoto.implicitHeight > 400)
+      return `implicitHeight = ${missingHeightPhoto.implicitHeight}, want <= 400`;
+    if (!(image.sourceSize.width > 0) || image.sourceSize.width > 400)
+      return `sourceSize.width = ${image.sourceSize.width}, want >0 and <= 400`;
+    if (!(image.sourceSize.height > 0) || image.sourceSize.height > 400)
+      return `sourceSize.height = ${image.sourceSize.height}, want >0 and <= 400`;
+    return true;
+  }
+
   // checkUnverifiedPathNeverReachesTheImage covers the fix for a
   // security review's media-identity race: a media.fetch answer served
   // for one kind can land on a row that reads as a photo again by the
@@ -176,6 +195,13 @@ ShellRoot {
         id: failedPhotoWithThumb
         photo: ({ kind: "photo", width: 4, height: 3, thumb: "/9j/placeholder" })
         failed: true
+      }
+
+      PhotoView {
+        id: missingHeightPhoto
+        // height omitted entirely, standing in for WhatsApp's own
+        // omitempty dropping a declared height of 0.
+        photo: ({ kind: "photo", width: 400, thumb: root.realJpegThumbBase64 })
       }
 
       PhotoView {
