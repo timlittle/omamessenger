@@ -420,10 +420,12 @@ func newIngest(d Deps, events *events, state *uiState, retries *retrier, mb *mes
 		drops: newDropLog(),
 	}
 	ingest.eventBudget = mb.rate
-	ingest.messageUpdates = newBudgetedCoalescer(coalesceWindow, ingest.eventBudget, messageUpdateSize, func(ctx context.Context, _ string, msg domain.Message) {
+	ingest.messageQueue = mb.queue
+	ingest.messageUpdates = newBudgetedCoalescer(coalesceWindow, budgetedCoalescerConfig[domain.Message]{
+		maxWait: maxMessageUpdateWait, budget: ingest.eventBudget, blocked: ingest.messageQueue.contains, size: messageUpdateSize,
+	}, func(ctx context.Context, _ string, msg domain.Message) {
 		ingest.events.publish(ctx, EventMessageUpdated, msg)
 	})
-	ingest.messageQueue = mb.queue
 	ingest.conversationUpdates = newCoalescer(coalesceWindow, func(ctx context.Context, id string, _ struct{}) {
 		if _, err := ingest.events.publishConversation(ctx, id); err != nil {
 			return

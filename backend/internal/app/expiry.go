@@ -111,7 +111,7 @@ func (e *expirySweeper) sweep(ctx context.Context, m domain.Message) {
 
 	for _, d := range deleted {
 		data := MessageRemoved{ConversationID: d.ConversationID, MessageID: d.ID}
-		e.queue.enqueue(ctx, messageRemovedSize(data), func(ctx context.Context) {
+		e.queue.enqueue(ctx, data.MessageID, messageRemovedSize(data), func(ctx context.Context) {
 			e.events.publish(ctx, EventMessageRemoved, data)
 		})
 		removeAttachment(ctx, e.outgoing, e.logger, d)
