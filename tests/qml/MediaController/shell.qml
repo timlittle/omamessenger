@@ -140,7 +140,12 @@ ShellRoot {
       // already cached, used by exactly one check (the videoController
       // "unavailable" fallback) so its own cooldown and play-known
       // state never interact with another check's.
-      { id: "v10", conversationId: "c1", senderId: "s", senderName: "S", text: "[Video]", outgoing: false, status: "received", created: -10, media: { kind: "video", width: 800, height: 600, duration: 5 }, mediaPath: "/tmp/v10.mp4" }
+      { id: "v10", conversationId: "c1", senderId: "s", senderName: "S", text: "[Video]", outgoing: false, status: "received", created: -10, media: { kind: "video", width: 800, height: 600, duration: 5 }, mediaPath: "/tmp/v10.mp4" },
+      // bound1 is a never-clicked undownloaded photo for the bounded
+      // stale-refetch check: its own media.fetch keeps answering for a
+      // different kind every time, with the row itself never updating,
+      // the ping-pong scenario a security review found.
+      { id: "bound1", conversationId: "c1", senderId: "s", senderName: "S", text: "[Photo]", outgoing: false, status: "received", created: -11, media: { kind: "photo", width: 400, height: 300, size: 2000 }, mediaPath: "" }
     ];
     // pendingFetch holds each media.fetch callback until the test answers it.
     property var pendingFetch: ({})
@@ -306,6 +311,7 @@ ShellRoot {
     if (!root.checkOpenDuringAnInFlightPrefetchStillOpensOnceAnswered()) return;
     if (!root.checkStaleMediaFetchNeverWritesBackAfterAnEditChangesKind()) return;
     if (!root.checkStaleMediaFetchNeverWritesBackAfterARoundTripEditRestoresTheSameSignature()) return;
+    if (!root.checkStaleAnswersStopAfterABoundedNumberOfRefetchesAndAnUpdateReEnablesFetching()) return;
 
     cooldownTimer.start();
   }
@@ -940,6 +946,63 @@ ShellRoot {
     if (controller.timeline.mediaPath("rt1") !== "/tmp/rt1-photo.jpg") {
       return Check.fail("the fresh fetch for the photo kind never landed once it answered: " + controller.timeline.mediaPath("rt1"));
     }
+    return true;
+  }
+
+  // checkStaleAnswersStopAfterABoundedNumberOfRefetchesAndAnUpdateReEnablesFetching
+  // reproduces a security review's ping-pong scenario: bound1's own
+  // media.fetch answer keeps disagreeing with the row - served as a
+  // different kind every time - while the row's own media never
+  // changes, the shape a sender's edit the helper has not yet reported
+  // through message.updated produces. This must stop refetching after
+  // MediaRefetch's own bound rather than sending media.fetch forever;
+  // once the row's media actually changes (its own update, arriving
+  // late), a fresh stale answer is allowed to refetch again.
+  function checkStaleAnswersStopAfterABoundedNumberOfRefetchesAndAnUpdateReEnablesFetching(): bool {
+    service.fetchRequests = [];
+
+    controller.downloadMedia("bound1", false, true, () => {});
+    if (service.fetchRequests.filter((id) => id === "bound1").length !== 1) {
+      return Check.fail("downloadMedia did not send exactly one media.fetch for bound1: " + JSON.stringify(service.fetchRequests));
+    }
+
+    root.answerFetchSuccessServedAs("bound1", "/tmp/bound1-a.bin", "document", 2000);
+    if (service.fetchRequests.filter((id) => id === "bound1").length !== 2) {
+      return Check.fail("the first stale answer did not trigger one bounded refetch: " + JSON.stringify(service.fetchRequests));
+    }
+
+    root.answerFetchSuccessServedAs("bound1", "/tmp/bound1-b.bin", "document", 2000);
+    if (service.fetchRequests.filter((id) => id === "bound1").length !== 2) {
+      return Check.fail("a second stale answer for the same unchanged row sent another media.fetch past the bound: " + JSON.stringify(service.fetchRequests));
+    }
+    if (controller.timeline.mediaPath("bound1") !== "") {
+      return Check.fail("a stale answer wrote a path onto the row even though it was never accepted: " + controller.timeline.mediaPath("bound1"));
+    }
+
+    // The row's own update finally arrives, swapping its media kind -
+    // this must clear the bound rather than leave bound1 stuck
+    // refusing every fetch from here on.
+    controller.timeline.upsert({
+      id: "bound1", conversationId: "c1", senderId: "s", senderName: "S", text: "[Document]",
+      outgoing: false, status: "received", created: -11, edited: true,
+      media: { kind: "document", fileName: "bound1.bin", size: 3000 }
+    }, false, "");
+
+    controller.downloadMedia("bound1", false, true, () => {});
+    if (service.fetchRequests.filter((id) => id === "bound1").length !== 3) {
+      return Check.fail("downloadMedia did not send a fresh media.fetch after the row's own update: " + JSON.stringify(service.fetchRequests));
+    }
+
+    root.answerFetchSuccessServedAs("bound1", "/tmp/bound1-c.bin", "photo", 3000);
+    if (service.fetchRequests.filter((id) => id === "bound1").length !== 4) {
+      return Check.fail("the update did not re-enable one more bounded refetch for a fresh stale answer: " + JSON.stringify(service.fetchRequests));
+    }
+
+    root.answerFetchSuccessServedAs("bound1", "/tmp/bound1-d.bin", "document", 3000);
+    if (controller.timeline.mediaPath("bound1") !== "/tmp/bound1-d.bin") {
+      return Check.fail("the matching answer after the bounded retries never landed on the row: " + controller.timeline.mediaPath("bound1"));
+    }
+
     return true;
   }
 }

@@ -3,6 +3,7 @@ import Quickshell
 import "../lib/Format.js" as Format
 import "../lib/Media.js" as Media
 import "../lib/MediaOpen.js" as MediaOpen
+import "../lib/MediaRefetch.js" as MediaRefetch
 import "../lib/Rpc.js" as Rpc
 import "../lib/Timeline.js" as Timeline
 
@@ -74,6 +75,12 @@ QtObject {
   // on the message's row, which is gone once the list is cleared by a
   // chat switch or a reconnect while a download is still in flight.
   property var _riskyVerdicts: ({})
+
+  // _staleRefetches holds, per message id, the {signature, count} state
+  // MediaRefetch.decide last returned for it, bounding how many times a
+  // stale media.fetch answer may trigger another refetch before that
+  // message's own update arrives (see _answerIsStale).
+  property var _staleRefetches: ({})
 
   // riskyConfirmOpen is true while a received file's "this can run
   // code" question is open, asking the user to confirm before it opens
@@ -406,25 +413,36 @@ QtObject {
   // expected (recorded before the request) or the kind/size the
   // answer actually served (see _answerMatchesCurrentMedia), meaning
   // an edit swapped the media while the request was in flight. A
-  // stale answer is dropped and a fresh fetch started rather than
-  // written back, since an unchecked file could reach a view that
-  // trusts it (a photo's Image with no verified size). The refetch
-  // keeps the original request's own auto flag rather than forcing it
-  // true: auto is only ever set for the no-click thumbnail fetch, and
-  // every play request already passes auto false (see downloadMedia's
-  // callers), so forcing it here would apply the smaller automatic
-  // size cap to a deliberate play request a sender's own edit happened
-  // to race.
+  // stale answer is dropped rather than written back, since an
+  // unchecked file could reach a view that trusts it (a photo's Image
+  // with no verified size). MediaRefetch.decide bounds how many fresh
+  // fetches a stale answer may still start for id before its own
+  // update arrives (signature stops changing but the helper keeps
+  // answering stale, say because it is slow to fix its own side):
+  // without that bound a sender who holds back the row's update could
+  // make the shell and helper ping-pong media.fetch at pipe speed. The
+  // refetch keeps the original request's own auto flag rather than
+  // forcing it true: auto is only ever set for the no-click thumbnail
+  // fetch, and every play request already passes auto false (see
+  // downloadMedia's callers), so forcing it here would apply the
+  // smaller automatic size cap to a deliberate play request a sender's
+  // own edit happened to race.
   function _answerIsStale(timeline: var, id: string, expected: var, auto: bool, play: bool, result: var): bool {
     const current = timeline.media(id);
     if (!current) return false;
 
-    const signatureMatches = Timeline.mediaSignaturesMatch(expected, Timeline.mediaSignature(current));
-    if (signatureMatches && root._answerMatchesCurrentMedia(current, result)) return false;
+    const currentSignature = Timeline.mediaSignature(current);
+    const signatureMatches = Timeline.mediaSignaturesMatch(expected, currentSignature);
+    if (signatureMatches && root._answerMatchesCurrentMedia(current, result)) {
+      delete root._staleRefetches[id];
+      return false;
+    }
 
     delete root._riskyVerdicts[id];
-    console.warn("media.fetch answered after message " + id + " changed media; refetching");
-    root.downloadMedia(timeline, id, false, auto, play, () => {});
+    const decision = MediaRefetch.decide(root._staleRefetches[id], currentSignature);
+    root._staleRefetches[id] = decision.state;
+    if (decision.warn) console.warn("media.fetch answered after message " + id + " changed media; refetching");
+    if (decision.refetch) root.downloadMedia(timeline, id, false, auto, play, () => {});
     return true;
   }
 
