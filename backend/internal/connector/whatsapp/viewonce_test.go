@@ -37,7 +37,7 @@ func TestMessage_ViewOnceIsNeverDownloaded(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			got := message(t.Context(), newFakeDevice(), testInfo(), tt.msg)
+			got := message(t.Context(), newFakeDevice(), testInfo(), tt.msg, nil)
 			if !got.ViewOnce || got.Media != nil || got.Text != tt.want {
 				t.Errorf("message(%s) = ViewOnce=%t Media=%+v Text=%q, want ViewOnce, no media, %q",
 					tt.name, got.ViewOnce, got.Media, got.Text, tt.want)

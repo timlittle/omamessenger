@@ -11,12 +11,12 @@ func TestReplyTo_ReportsTheQuotedStanzaOrNil(t *testing.T) {
 
 	withReply := message(t.Context(), newFakeDevice(), testInfo(), &waE2E.Message{
 		ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: strPtr("sure"), ContextInfo: &waE2E.ContextInfo{StanzaID: strPtr("Q1")}},
-	})
+	}, nil)
 	if withReply.ReplyTo == nil || withReply.ReplyTo.RemoteID != "Q1" {
 		t.Fatalf("message.ReplyTo = %+v, want it to quote remote id Q1", withReply.ReplyTo)
 	}
 
-	plain := message(t.Context(), newFakeDevice(), testInfo(), &waE2E.Message{Conversation: strPtr("hi")})
+	plain := message(t.Context(), newFakeDevice(), testInfo(), &waE2E.Message{Conversation: strPtr("hi")}, nil)
 	if plain.ReplyTo != nil {
 		t.Errorf("message.ReplyTo = %+v, want nil for a message that answers nothing", plain.ReplyTo)
 	}
@@ -35,7 +35,7 @@ func TestReplyTo_NeverResolvesAQuoteFromAnotherChat(t *testing.T) {
 		ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: strPtr("sure"), ContextInfo: &waE2E.ContextInfo{
 			StanzaID: strPtr("Q1"), RemoteJID: strPtr("15559999999@s.whatsapp.net"),
 		}},
-	})
+	}, nil)
 	if crossChat.ReplyTo != nil {
 		t.Errorf("message.ReplyTo = %+v, want nil for a quote from another chat", crossChat.ReplyTo)
 	}
@@ -44,7 +44,7 @@ func TestReplyTo_NeverResolvesAQuoteFromAnotherChat(t *testing.T) {
 		ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: strPtr("sure"), ContextInfo: &waE2E.ContextInfo{
 			StanzaID: strPtr("Q1"), RemoteJID: strPtr(testInfo().Chat.String()),
 		}},
-	})
+	}, nil)
 	if sameChat.ReplyTo == nil || sameChat.ReplyTo.RemoteID != "Q1" {
 		t.Errorf("message.ReplyTo = %+v, want it still resolved when RemoteJID names its own chat", sameChat.ReplyTo)
 	}

@@ -181,7 +181,7 @@ func (c *Connector) syncMessage(ctx context.Context, sink connector.Sink, target
 		}
 	}
 
-	m, ok := historyMessage(ctx, target.dev, target.chat, hm)
+	m, ok := historyMessage(ctx, target.dev, target.chat, hm, &c.placeholderLog)
 	if !ok {
 		switch {
 		case content != nil && isContentless(content):

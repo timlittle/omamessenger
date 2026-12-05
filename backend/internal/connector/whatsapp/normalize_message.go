@@ -100,12 +100,13 @@ func unwrapBusinessOnce(msg *waE2E.Message) (*waE2E.Message, bool) {
 // what it was (see domain.ViewOncePlaceholder), and a disappearing
 // message's own period, counted from this same call since WhatsApp
 // always starts the clock from sending, is carried for the sweeper to
-// act on later.
-func message(ctx context.Context, dev device, info types.MessageInfo, raw *waE2E.Message) domain.Message {
+// act on later. placeholderLog is the caller's own Connector.placeholderLog,
+// threaded down to messageText's own diagnostic.
+func message(ctx context.Context, dev device, info types.MessageInfo, raw *waE2E.Message, placeholderLog *rateGate) domain.Message {
 	content := unwrap(raw)
 	viewOnce := isViewOnceWrapped(raw) || mediaViewOnce(content)
 
-	text, mentions, mentionsMe := messageTextAndMentions(ctx, dev, content, viewOnce)
+	text, mentions, mentionsMe := messageTextAndMentions(ctx, dev, content, viewOnce, placeholderLog)
 	var messageMedia *domain.Media
 	if !viewOnce {
 		messageMedia = media(content)
@@ -134,12 +135,12 @@ func message(ctx context.Context, dev device, info types.MessageInfo, raw *waE2E
 // fixed view-once placeholder with no mentions at all once viewOnce is
 // true: a wrapper this connector never downloads carries nothing worth
 // scanning for an @-mention token.
-func messageTextAndMentions(ctx context.Context, dev device, content *waE2E.Message, viewOnce bool) (text string, mentions []domain.Mention, mentionsMe bool) {
+func messageTextAndMentions(ctx context.Context, dev device, content *waE2E.Message, viewOnce bool, placeholderLog *rateGate) (text string, mentions []domain.Mention, mentionsMe bool) {
 	if viewOnce {
 		return domain.ViewOncePlaceholder(viewOnceKind(content)), nil, false
 	}
 
-	return rewriteMentions(ctx, dev, messageText(content), contextInfo(content).GetMentionedJID())
+	return rewriteMentions(ctx, dev, messageText(content, placeholderLog), contextInfo(content).GetMentionedJID())
 }
 
 // historyMessage turns one message of a history sync conversation into
@@ -150,14 +151,14 @@ func messageTextAndMentions(ctx context.Context, dev device, content *waE2E.Mess
 // those carry content of their own to show as history, and the live
 // events that cover a reaction, edit or revoke are never replayed from
 // a bulk sync.
-func historyMessage(ctx context.Context, dev device, chat types.JID, hm *waHistorySync.HistorySyncMsg) (domain.Message, bool) {
+func historyMessage(ctx context.Context, dev device, chat types.JID, hm *waHistorySync.HistorySyncMsg, placeholderLog *rateGate) (domain.Message, bool) {
 	raw := hm.GetMessage()
 	content := raw.GetMessage()
 	if content == nil || isReaction(content) || isRevoke(content) || isEdit(content) || isContentless(content) || isHDDualUploadChild(content) {
 		return domain.Message{}, false
 	}
 
-	return message(ctx, dev, historyMessageInfo(chat, raw), content), true
+	return message(ctx, dev, historyMessageInfo(chat, raw), content, placeholderLog), true
 }
 
 // historyMessageInfo rebuilds the sender information a history sync's
@@ -301,10 +302,11 @@ func contextInfo(msg *waE2E.Message) *waE2E.ContextInfo {
 // messageText is a message's text, its caption, or a label for media
 // without one, since every stored message has text. A message that
 // still falls all the way back to the generic placeholder is logged,
-// by its populated field names alone (see logPlaceholderMessage), so a
-// business message kind this connector cannot yet show real text for
-// can be found and taught one.
-func messageText(msg *waE2E.Message) string {
+// by its populated field names alone (see logPlaceholderMessage),
+// throttled by placeholderLog (the caller's own Connector.placeholderLog),
+// so a business message kind this connector cannot yet show real text
+// for can be found and taught one.
+func messageText(msg *waE2E.Message, placeholderLog *rateGate) string {
 	if text := plainText(msg); text != "" {
 		return text
 	}
@@ -315,7 +317,8 @@ func messageText(msg *waE2E.Message) string {
 
 	placeholder := mediaPlaceholder(msg)
 	if placeholder == genericMessagePlaceholder {
-		logPlaceholderMessage(fieldSummary(msg))
+		count, names := fieldSummary(msg)
+		logPlaceholderMessage(placeholderLog, count, names)
 	}
 
 	return placeholder

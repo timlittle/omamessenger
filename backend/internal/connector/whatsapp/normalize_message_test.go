@@ -81,7 +81,7 @@ func TestMessage_FromIncomingOutgoingAndMedia(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			if got := message(t.Context(), newFakeDevice(), tt.info, tt.msg); !reflect.DeepEqual(got, tt.want) {
+			if got := message(t.Context(), newFakeDevice(), tt.info, tt.msg, nil); !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("message = %+v\nwant     %+v", got, tt.want)
 			}
 		})
@@ -94,7 +94,7 @@ func TestMessage_PrefersAResolvedContactNameOverThePushName(t *testing.T) {
 	dev := newFakeDevice()
 	dev.contactNames = map[string]string{"15551234567@s.whatsapp.net": "Nadia Khan"}
 
-	got := message(t.Context(), dev, testInfo(), &waE2E.Message{Conversation: strPtr("hi")})
+	got := message(t.Context(), dev, testInfo(), &waE2E.Message{Conversation: strPtr("hi")}, nil)
 	if got.SenderName != "Nadia Khan" {
 		t.Errorf("message.SenderName = %q, want the resolved contact name", got.SenderName)
 	}
@@ -136,7 +136,7 @@ func TestMessage_UnwrapsEphemeralAndOtherWrappers(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			if got := message(t.Context(), newFakeDevice(), testInfo(), tt.msg); got.Text != "secret" {
+			if got := message(t.Context(), newFakeDevice(), testInfo(), tt.msg, nil); got.Text != "secret" {
 				t.Errorf("message(%s).Text = %q, want %q", tt.name, got.Text, "secret")
 			}
 		})
@@ -154,7 +154,7 @@ func TestMessage_UnwrapsAnAlbumChildToItsPhoto(t *testing.T) {
 		Message: &waE2E.Message{ImageMessage: &waE2E.ImageMessage{Caption: strPtr("beach")}},
 	}}
 
-	got := message(t.Context(), newFakeDevice(), testInfo(), wrapped)
+	got := message(t.Context(), newFakeDevice(), testInfo(), wrapped, nil)
 	if got.Media == nil || got.Media.Kind != domain.MediaPhoto {
 		t.Errorf("message.Media = %+v, want a photo", got.Media)
 	}
@@ -170,7 +170,7 @@ func TestMessage_UnwrapGivesUpAfterTheDepthLimit(t *testing.T) {
 		msg = &waE2E.Message{EphemeralMessage: &waE2E.FutureProofMessage{Message: msg}}
 	}
 
-	got := message(t.Context(), newFakeDevice(), testInfo(), msg)
+	got := message(t.Context(), newFakeDevice(), testInfo(), msg, nil)
 	if got.Text == "secret" {
 		t.Error("message unwrapped past its depth limit")
 	}
@@ -249,7 +249,7 @@ func TestMessageText_LabelsMediaWithoutACaption(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		if got := messageText(tt.msg); got != tt.want {
+		if got := messageText(tt.msg, nil); got != tt.want {
 			t.Errorf("messageText(%+v) = %q, want %q", tt.msg, got, tt.want)
 		}
 	}
@@ -284,7 +284,7 @@ func TestMessage_UnwrapsAPollCreationMessageV4Wrapper(t *testing.T) {
 		Message: &waE2E.Message{PollCreationMessageV2: &waE2E.PollCreationMessage{Name: strPtr("V4?")}},
 	}}
 
-	got := message(t.Context(), newFakeDevice(), testInfo(), wrapped)
+	got := message(t.Context(), newFakeDevice(), testInfo(), wrapped, nil)
 	if got.Text != "[Poll: V4?]" {
 		t.Errorf("message.Text = %q, want the V4 wrapper unwrapped to its inner poll", got.Text)
 	}
@@ -374,7 +374,7 @@ func TestHistoryMessage_DirectAndGroup(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			got, ok := historyMessage(t.Context(), newFakeDevice(), tt.chat, tt.hm)
+			got, ok := historyMessage(t.Context(), newFakeDevice(), tt.chat, tt.hm, nil)
 			if !ok || !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("historyMessage = %+v, %t; want %+v, true", got, ok, tt.want)
 			}
@@ -414,7 +414,7 @@ func TestHistoryMessage_DropsReactionEditAndRevoke(t *testing.T) {
 			hm := &waHistorySync.HistorySyncMsg{Message: &waWeb.WebMessageInfo{
 				Key: &waCommon.MessageKey{ID: strPtr("H1")}, Message: tt.msg,
 			}}
-			if _, ok := historyMessage(t.Context(), newFakeDevice(), chat, hm); ok {
+			if _, ok := historyMessage(t.Context(), newFakeDevice(), chat, hm, nil); ok {
 				t.Error("historyMessage reported a protocol or system message as content")
 			}
 		})
@@ -438,7 +438,7 @@ func FuzzHistoryMessage(f *testing.F) {
 			return
 		}
 
-		historyMessage(t.Context(), newFakeDevice(), chat, &hm)
+		historyMessage(t.Context(), newFakeDevice(), chat, &hm, nil)
 	})
 }
 
@@ -456,7 +456,7 @@ func FuzzMessage(f *testing.F) {
 			return
 		}
 
-		got := message(t.Context(), newFakeDevice(), testInfo(), &msg)
+		got := message(t.Context(), newFakeDevice(), testInfo(), &msg, nil)
 		if got.Text == "" {
 			t.Errorf("message produced no text for %+v", &msg)
 		}
@@ -471,12 +471,12 @@ func TestMessage_ReportsADisappearingPeriod(t *testing.T) {
 
 	disappearing := message(t.Context(), newFakeDevice(), testInfo(), &waE2E.Message{
 		ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: strPtr("hi"), ContextInfo: &waE2E.ContextInfo{Expiration: uint32Ptr(86400)}},
-	})
+	}, nil)
 	if disappearing.ExpireAfter != 86400 {
 		t.Errorf("message.ExpireAfter = %d, want 86400", disappearing.ExpireAfter)
 	}
 
-	if plain := message(t.Context(), newFakeDevice(), testInfo(), &waE2E.Message{Conversation: strPtr("hi")}); plain.ExpireAfter != 0 {
+	if plain := message(t.Context(), newFakeDevice(), testInfo(), &waE2E.Message{Conversation: strPtr("hi")}, nil); plain.ExpireAfter != 0 {
 		t.Errorf("message.ExpireAfter = %d, want 0 for a message with no disappearing timer", plain.ExpireAfter)
 	}
 }

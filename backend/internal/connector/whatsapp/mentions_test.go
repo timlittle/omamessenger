@@ -175,7 +175,7 @@ func TestMessage_RendersMentionsInIncomingText(t *testing.T) {
 	got := message(t.Context(), dev, testInfo(), &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{
 		Text:        strPtr("hi @15550001111"),
 		ContextInfo: &waE2E.ContextInfo{MentionedJID: []string{alice.String()}},
-	}})
+	}}, nil)
 
 	if got.Text != "hi @Alice" {
 		t.Errorf("text = %q, want %q", got.Text, "hi @Alice")

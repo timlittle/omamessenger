@@ -97,6 +97,12 @@ type Connector struct {
 	// started, so Run waits for them to finish, each bounded by its own
 	// timeout, before closing the session they still read from.
 	businessWG sync.WaitGroup
+
+	// placeholderLog throttles logPlaceholderMessage (see diagnostics.go):
+	// one account's own rate of unrecognised messages, not shared
+	// mutable package state, so parallel tests over separate accounts
+	// never interfere with each other.
+	placeholderLog rateGate
 }
 
 // nameRank orders how much a resolved name can be trusted, so

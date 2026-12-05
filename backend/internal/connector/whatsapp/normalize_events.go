@@ -82,9 +82,9 @@ func isHDDualUploadChild(msg *waE2E.Message) bool {
 // replaces, with its new text, media and reply: WhatsApp resends the
 // whole message rather than a diff, so Sink.Edited's "replace
 // unconditionally" contract fits exactly.
-func edit(ctx context.Context, dev device, info types.MessageInfo, msg *waE2E.Message) domain.Message {
+func edit(ctx context.Context, dev device, info types.MessageInfo, msg *waE2E.Message, placeholderLog *rateGate) domain.Message {
 	pm := msg.GetProtocolMessage()
-	out := message(ctx, dev, info, pm.GetEditedMessage())
+	out := message(ctx, dev, info, pm.GetEditedMessage(), placeholderLog)
 	out.RemoteID, out.Edited = pm.GetKey().GetID(), true
 
 	return out

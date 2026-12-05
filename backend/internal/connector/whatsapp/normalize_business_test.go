@@ -183,7 +183,7 @@ func TestMessageText_ExtractsBusinessInteractiveKinds(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			if got := messageText(tt.msg); got != tt.want {
+			if got := messageText(tt.msg, nil); got != tt.want {
 				t.Errorf("messageText(%s) = %q, want %q", tt.name, got, tt.want)
 			}
 		})

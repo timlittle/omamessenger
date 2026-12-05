@@ -241,8 +241,7 @@ func TestFieldSummary_BoundsTheSampleOfNamesEvenWithManyFieldsSet(t *testing.T) 
 // call right behind the first is throttled rather than doubling it.
 func TestLogPlaceholderMessage_WritesAShortBoundedLineAndThrottles(t *testing.T) {
 	buf := captureLog(t)
-	placeholderLogGate = rateGate{}
-	t.Cleanup(func() { placeholderLogGate = rateGate{} })
+	var gate rateGate
 
 	count, names := fieldSummary(&waE2E.Message{
 		InvoiceMessage: &waE2E.InvoiceMessage{}, OrderMessage: &waE2E.OrderMessage{},
@@ -250,7 +249,7 @@ func TestLogPlaceholderMessage_WritesAShortBoundedLineAndThrottles(t *testing.T)
 		ButtonsMessage: &waE2E.ButtonsMessage{}, TemplateMessage: &waE2E.TemplateMessage{},
 		InteractiveMessage: &waE2E.InteractiveMessage{}, HighlyStructuredMessage: &waE2E.HighlyStructuredMessage{},
 	})
-	logPlaceholderMessage(count, names)
+	logPlaceholderMessage(&gate, count, names)
 
 	if got := buf.Len(); got > 500 {
 		t.Errorf("log line length = %d bytes, want a short bounded line", got)
@@ -260,7 +259,7 @@ func TestLogPlaceholderMessage_WritesAShortBoundedLineAndThrottles(t *testing.T)
 	}
 
 	buf.Reset()
-	logPlaceholderMessage(count, names)
+	logPlaceholderMessage(&gate, count, names)
 	if got := buf.Len(); got != 0 {
 		t.Errorf("a second call right behind the first logged %d bytes, want it throttled by placeholderLogInterval", got)
 	}

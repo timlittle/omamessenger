@@ -307,18 +307,12 @@ var recognizedContentFields = map[string]bool{
 const maxFieldSummaryNames = 5
 
 // placeholderLogInterval bounds how often logPlaceholderMessage
-// writes a line, so a flood of messages this connector cannot show
-// real text for logs occasional short lines rather than one per
-// message. placeholderLogGate is a package-level gate, not account or
-// business state, for the same reason this file's other diagnostics
-// already call the standard logger directly rather than one injected
-// per account: there is only ever one reason to throttle this one
-// line.
+// writes a line for one account, so a flood of messages that account's
+// connector cannot show real text for logs occasional short lines
+// rather than one per message. The gate itself lives on Connector
+// (placeholderLog), not here, since this is mutable state tied to one
+// account's own traffic, not a package-wide dependency.
 const placeholderLogInterval = time.Minute
-
-// placeholderLogGate throttles logPlaceholderMessage (see
-// placeholderLogInterval).
-var placeholderLogGate rateGate
 
 // rateGate reports, under its own lock, whether enough time has
 // passed since the last call it allowed.
@@ -329,7 +323,13 @@ type rateGate struct {
 
 // allow reports whether interval has passed since the last call this
 // returned true for, arming its own clock for next time when it does.
+// A nil gate always allows, so a test that does not care about
+// throttling at all can pass one with no setup.
 func (g *rateGate) allow(interval time.Duration) bool {
+	if g == nil {
+		return true
+	}
+
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
@@ -347,9 +347,10 @@ func (g *rateGate) allow(interval time.Duration) bool {
 // are fieldSummary's own bounded summary of what it populated, never
 // a field's own value, so a business message kind this connector has
 // not been taught to show real text for yet can be found and fixed.
-// At most one line every placeholderLogInterval.
-func logPlaceholderMessage(count int, names string) {
-	if !placeholderLogGate.allow(placeholderLogInterval) {
+// gate is the owning Connector's own placeholderLog, throttling this
+// to at most one line every placeholderLogInterval.
+func logPlaceholderMessage(gate *rateGate, count int, names string) {
+	if !gate.allow(placeholderLogInterval) {
 		return
 	}
 
