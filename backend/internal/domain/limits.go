@@ -554,6 +554,12 @@ func SanitizeIncoming(m Message) Message {
 	m.Mentions = CapMentions(m.Mentions, textLen)
 	m.Reactions = CapReactions(m.Reactions)
 	m.Media = CapMedia(m.Media)
+	// A sender picks their own per-message timer too, not just the
+	// chat-wide one: treat an out-of-range value as no expiry rather
+	// than arming a timer years long (see docs/decisions.md).
+	if !ValidDisappearingTimer(m.ExpireAfter) {
+		m.ExpireAfter = 0
+	}
 	if m.ReplyTo != nil {
 		m.ReplyTo.SenderName = CapDisplayName(m.ReplyTo.SenderName)
 		m.ReplyTo.Text = Excerpt(m.ReplyTo.Text)

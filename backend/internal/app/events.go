@@ -112,18 +112,27 @@ type events struct {
 	store *store.Store
 	out   Publisher
 
-	// wake, once New wires it up, nudges the expiry sweeper to recompute
-	// when it should next fire: any event here might mean a message's
-	// disappearing timer was just armed, sooner than whatever the
-	// sweeper was already waiting for.
-	wake func()
+	// armed, once New wires it up, nudges the expiry sweeper to
+	// recompute when it should next fire. Only noticeExpiryArmed calls
+	// it, from the specific operations that can arm or change a
+	// message's own expiry: waking on every unrelated event here would
+	// cost the sweeper's own MIN query far more often than it ever
+	// needs (see docs/decisions.md).
+	armed func()
 }
 
 // publish sends one event.
 func (e *events) publish(ctx context.Context, event string, data any) {
 	e.out.Publish(ctx, event, data)
-	if e.wake != nil {
-		e.wake()
+}
+
+// noticeExpiryArmed wakes the expiry sweeper after a message's
+// disappearing timer was newly armed, or a conversation's own period
+// changed, so it can recompute when it should next fire instead of
+// waiting for whatever it already was.
+func (e *events) noticeExpiryArmed() {
+	if e.armed != nil {
+		e.armed()
 	}
 }
 

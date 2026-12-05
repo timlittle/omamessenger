@@ -9,6 +9,8 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"time"
 
 	"github.com/timlittle/omamessenger/backend/internal/domain"
 )
@@ -60,19 +62,46 @@ func (s *Store) PendingRetries(ctx context.Context) ([]domain.Message, error) {
 	return messages, wrap("pending retries", err)
 }
 
-// PendingExpiries returns every message with a disappearing timer
-// armed, soonest due first, so the sweeper can re-arm itself for
-// whichever is next, including right after a restart.
-func (s *Store) PendingExpiries(ctx context.Context) ([]domain.Message, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+messageColumns+` FROM messages
-		WHERE expires_at>0 ORDER BY expires_at`)
+// DueExpiryIDs returns up to limit message ids whose disappearing timer
+// is due at or before now, soonest due first, so the sweeper can remove
+// a large backlog in bounded batches rather than loading every pending
+// row, with its full media, in one unbounded scan.
+func (s *Store) DueExpiryIDs(ctx context.Context, now int64, limit int) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM messages
+		WHERE expires_at>0 AND expires_at<=? ORDER BY expires_at LIMIT ?`, now, limit)
 	if err != nil {
-		return nil, wrap("pending expiries", err)
+		return nil, wrap("due expiry ids", err)
+	}
+	defer rows.Close()
+
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, wrap("due expiry ids", err)
+		}
+
+		ids = append(ids, id)
 	}
 
-	messages, err := scanAll(rows, scanMessage)
+	return ids, wrap("due expiry ids", rows.Err())
+}
 
-	return messages, wrap("pending expiries", err)
+// NextExpiry reports the soonest time any message's disappearing timer
+// is due, or ok false when none is armed. It costs a single indexed
+// MIN query, never a scan of the rows themselves, so the sweeper can
+// re-arm its own wait even with a huge number of expiries pending.
+func (s *Store) NextExpiry(ctx context.Context) (next time.Time, ok bool, err error) {
+	var min sql.NullInt64
+	err = s.db.QueryRowContext(ctx, `SELECT MIN(expires_at) FROM messages WHERE expires_at>0`).Scan(&min)
+	if err != nil {
+		return time.Time{}, false, wrap("next expiry", err)
+	}
+	if !min.Valid {
+		return time.Time{}, false, nil
+	}
+
+	return time.UnixMilli(min.Int64), true, nil
 }
 
 // MessageExists reports whether a message with id is still stored, for

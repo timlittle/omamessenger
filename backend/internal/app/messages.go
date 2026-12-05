@@ -202,6 +202,9 @@ func (c *Commands) Send(ctx context.Context, conversationID, text string, opts S
 	if err != nil {
 		return domain.Message{}, err
 	}
+	if m.ExpiresAt > 0 {
+		c.events.noticeExpiryArmed()
+	}
 
 	c.events.publish(ctx, EventMessageAdded, m)
 	c.events.conversationChanged(ctx, conv.ID, before)

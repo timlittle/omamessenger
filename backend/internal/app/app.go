@@ -364,7 +364,7 @@ func New(d Deps) (*Commands, *Ingest) {
 
 	mb := newMessageBudget(events)
 	sweep := newExpirySweeper(d, events, mb)
-	events.wake = sweep.noticeArmed
+	events.armed = sweep.noticeArmed
 
 	commands := &Commands{
 		store: d.Store, dispatcher: d.Dispatcher, signIn: d.SignIn, accounts: d.Accounts, history: d.History, media: d.Media, cache: d.Cache, refresher: d.Refresher, organizer: d.Organizer, archiveUnpinner: d.ArchiveUnpinner, reactor: d.Reactor, voter: d.Voter, deleter: d.Deleter, editor: d.Editor, blocker: d.Blocker, spamReporter: d.SpamReporter, members: d.Members, limiter: d.Limiter, fake: d.Fake,

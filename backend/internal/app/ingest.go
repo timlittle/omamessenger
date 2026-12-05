@@ -245,6 +245,7 @@ func (in *Ingest) Incoming(ctx context.Context, accountID, conversationRemoteID 
 	arrival := in.arrival(conv, m)
 	if policy.MarkReadOnArrival(arrival) {
 		_, _ = in.store.MarkRead(ctx, conv.ID) // see the Ingest comment on dropped errors
+		in.events.noticeExpiryArmed()          // MarkRead may have armed a read-triggered expiry
 		in.scheduleMarkRead(conv, 1)
 	}
 
@@ -374,8 +375,11 @@ func (in *Ingest) Unread(ctx context.Context, accountID, conversationRemoteID st
 
 	if count > 0 && in.looking(conv.ID) {
 		before := in.events.unreadTotal(ctx)
-		if changed, err := in.store.MarkRead(ctx, conv.ID); err == nil && changed {
-			in.conversationUpdates.schedule(ctx, conv.ID, before)
+		if changed, err := in.store.MarkRead(ctx, conv.ID); err == nil {
+			in.events.noticeExpiryArmed() // MarkRead may have armed a read-triggered expiry
+			if changed {
+				in.conversationUpdates.schedule(ctx, conv.ID, before)
+			}
 		}
 		in.scheduleMarkRead(conv, count)
 		return
@@ -432,6 +436,7 @@ func (in *Ingest) DisappearingTimer(ctx context.Context, accountID, conversation
 		return
 	}
 
+	in.events.noticeExpiryArmed() // a new period applies to whatever is sent next
 	in.scheduleConversationUpdate(ctx, conv.ID)
 }
 
@@ -562,8 +567,12 @@ func (in *Ingest) save(ctx context.Context, accountID, remoteID string, m domain
 		add = in.store.AddHistoryMessage
 	}
 	m, inserted, err := add(ctx, m)
+	ok = err == nil && inserted
+	if ok && m.ExpiresAt > 0 {
+		in.events.noticeExpiryArmed()
+	}
 
-	return conv, m, before, err == nil && inserted
+	return conv, m, before, ok
 }
 
 // looking reports whether the user is focused on conversationID with the
@@ -593,7 +602,11 @@ func (in *Ingest) Looked(ctx context.Context, conv domain.Conversation) {
 
 	before := in.events.unreadTotal(ctx)
 	changed, err := in.store.MarkRead(ctx, conv.ID)
-	if err != nil || !changed {
+	if err != nil {
+		return
+	}
+	in.events.noticeExpiryArmed() // MarkRead may have armed a read-triggered expiry
+	if !changed {
 		return
 	}
 

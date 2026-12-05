@@ -79,6 +79,8 @@ func (c *Commands) MarkRead(ctx context.Context, conversationID string) error {
 		return err
 	}
 
+	c.events.noticeExpiryArmed() // MarkRead may have armed a read-triggered expiry
+
 	if changed {
 		c.events.conversationChanged(ctx, conversationID, before)
 	}

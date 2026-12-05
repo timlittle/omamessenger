@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/timlittle/omamessenger/backend/internal/domain"
 )
@@ -87,9 +88,10 @@ func TestAddHistoryMessage_DropsOneAlreadyPastItsExpiry(t *testing.T) {
 	}
 }
 
-// TestPendingExpiries_OrdersBySoonestDue checks the sweeper's own
-// lookup: only armed expiries are listed, soonest first.
-func TestPendingExpiries_OrdersBySoonestDue(t *testing.T) {
+// TestDueExpiryIDs_OrdersBySoonestDueAndRespectsNow checks the
+// sweeper's own batch lookup: only armed expiries due at or before now
+// are listed, soonest first, and a limit bounds how many come back.
+func TestDueExpiryIDs_OrdersBySoonestDueAndRespectsNow(t *testing.T) {
 	t.Parallel()
 
 	s, _ := openChatStore(t)
@@ -101,8 +103,44 @@ func TestPendingExpiries_OrdersBySoonestDue(t *testing.T) {
 		domain.Message{ID: "sooner", ConversationID: "chat", RemoteID: "r2", Text: "hi", Created: 1000, ExpireAfter: 10},
 	)
 
-	pending, err := s.PendingExpiries(ctx)
-	if err != nil || len(pending) != 2 || pending[0].ID != "sooner" || pending[1].ID != "later" {
-		t.Fatalf("pending = %+v, %v, want sooner then later", pending, err)
+	now := int64(1000 + 100*1000)
+	ids, err := s.DueExpiryIDs(ctx, now, 10)
+	if err != nil || len(ids) != 2 || ids[0] != "sooner" || ids[1] != "later" {
+		t.Fatalf("ids = %v, %v, want sooner then later", ids, err)
+	}
+
+	limited, err := s.DueExpiryIDs(ctx, now, 1)
+	if err != nil || len(limited) != 1 || limited[0] != "sooner" {
+		t.Fatalf("limited = %v, %v, want just sooner", limited, err)
+	}
+
+	notYetDue, err := s.DueExpiryIDs(ctx, 1000+5*1000, 10)
+	if err != nil || len(notYetDue) != 0 {
+		t.Fatalf("notYetDue = %v, %v, want none due yet", notYetDue, err)
+	}
+}
+
+// TestNextExpiry_ReportsSoonestWithoutLoadingRows checks the sweeper's
+// own re-arm lookup: the soonest armed expiry, or ok false once none
+// is pending.
+func TestNextExpiry_ReportsSoonestWithoutLoadingRows(t *testing.T) {
+	t.Parallel()
+
+	s, _ := openChatStore(t)
+	ctx := t.Context()
+
+	if _, ok, err := s.NextExpiry(ctx); err != nil || ok {
+		t.Fatalf("empty store: ok = %t, %v, want false", ok, err)
+	}
+
+	addMessages(t, s,
+		domain.Message{ID: "later", ConversationID: "chat", RemoteID: "r1", Text: "hi", Created: 1000, ExpireAfter: 100},
+		domain.Message{ID: "sooner", ConversationID: "chat", RemoteID: "r2", Text: "hi", Created: 1000, ExpireAfter: 10},
+	)
+
+	next, ok, err := s.NextExpiry(ctx)
+	want := time.UnixMilli(1000 + 10*1000)
+	if err != nil || !ok || !next.Equal(want) {
+		t.Fatalf("next = %v, %t, %v, want %v, true", next, ok, err, want)
 	}
 }
