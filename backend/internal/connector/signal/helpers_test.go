@@ -48,8 +48,13 @@ type fakeDevice struct {
 	groupTitle       string
 	groupMembers     []signalmeow.GroupMember
 	groupSeconds     int64
+	groupRevision    uint32
 	groupErr         error
 	groupIdentifiers map[string]types.GroupIdentifier
+	groupInfoCalls   int
+
+	blocked      map[uuid.UUID]bool
+	isBlockedErr error
 
 	transferMeta *signalmeow.TransferArchiveMetadata
 	transferErr  error
@@ -140,8 +145,17 @@ func (d *fakeDevice) contactName(_ context.Context, aci uuid.UUID) (string, bool
 	return name, ok
 }
 
-func (d *fakeDevice) groupInfo(_ context.Context, _ types.GroupIdentifier) (string, []signalmeow.GroupMember, int64, error) {
-	return d.groupTitle, d.groupMembers, d.groupSeconds, d.groupErr
+func (d *fakeDevice) groupInfo(_ context.Context, _ types.GroupIdentifier, _ uint32) (string, []signalmeow.GroupMember, uint32, int64, error) {
+	d.groupInfoCalls++
+	return d.groupTitle, d.groupMembers, d.groupRevision, d.groupSeconds, d.groupErr
+}
+
+func (d *fakeDevice) isBlocked(_ context.Context, aci uuid.UUID) (bool, error) {
+	if d.isBlockedErr != nil {
+		return false, d.isBlockedErr
+	}
+
+	return d.blocked[aci], nil
 }
 
 func (d *fakeDevice) groupIdentifierForMasterKey(_ context.Context, masterKey types.SerializedGroupMasterKey) (types.GroupIdentifier, error) {

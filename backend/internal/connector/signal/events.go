@@ -47,8 +47,15 @@ func (c *Connector) handleChatEvent(ctx context.Context, sink connector.Sink, e 
 }
 
 // handleDataMessage reports msg as a reaction, delete, poll action or
-// ordinary message, whichever its own fields say it is.
+// ordinary message, whichever its own fields say it is, after
+// checking that a group message's sender is still allowed to post in
+// it (see membership.go).
 func (c *Connector) handleDataMessage(ctx context.Context, sink connector.Sink, info events.MessageInfo, msg *signalpb.DataMessage, outgoing bool) {
+	if !c.allowedGroupContent(ctx, info, outgoing) {
+		logGroupContentDropped(info.ChatID, info.Sender)
+		return
+	}
+
 	c.ensureConversation(ctx, sink, info)
 
 	switch {
@@ -187,6 +194,11 @@ func (c *Connector) handleEdit(ctx context.Context, sink connector.Sink, info ev
 		return
 	}
 
+	if !c.allowedGroupContent(ctx, info, outgoing) {
+		logGroupContentDropped(info.ChatID, info.Sender)
+		return
+	}
+
 	name := c.resolveSenderName(ctx, info.Sender)
 	m, ptr := normalizeDataMessage(info.Sender, name, edit.GetTargetSentTimestamp(), data, outgoing)
 	m.Edited = true
@@ -249,7 +261,7 @@ func (c *Connector) ensureConversation(ctx context.Context, sink connector.Sink,
 		return
 	}
 
-	c.reportGroup(ctx, sink, types.GroupIdentifier(info.ChatID))
+	c.reportGroup(ctx, sink, types.GroupIdentifier(info.ChatID), info.GroupRevision)
 }
 
 // directTitle names a direct chat after the other person, whose
@@ -263,33 +275,27 @@ func (c *Connector) directTitle(ctx context.Context, chatID string) string {
 	return c.resolveSenderName(ctx, aci)
 }
 
-// reportGroup fetches and reports a group's current title, member
-// count and disappearing timer.
-func (c *Connector) reportGroup(ctx context.Context, sink connector.Sink, gid types.GroupIdentifier) {
-	dev, _, err := c.session()
-	if err != nil {
-		return
-	}
-
-	title, members, seconds, err := dev.groupInfo(ctx, gid)
-	if err != nil {
-		// Reported anyway so its messages are kept; the next message
-		// retries for the real title.
+// reportGroup reports a group's current title, member count and
+// disappearing timer, from the same cached snapshot the membership
+// check already fetched (see membership.go), so this never makes a
+// second network call for the same message. A group whose info could
+// not be fetched at all is left unreported: handleDataMessage and
+// handleEdit already dropped its event before calling this, and the
+// next message tries the fetch again once the backoff passes.
+func (c *Connector) reportGroup(ctx context.Context, sink connector.Sink, gid types.GroupIdentifier, claimedRevision uint32) {
+	snap, ok := c.groupMembership(ctx, gid, claimedRevision)
+	if !ok {
 		c.forgetReported(string(gid))
-		sink.Conversation(ctx, domain.Conversation{
-			AccountID: c.account.ID, Service: domain.ServiceSignal,
-			RemoteID: string(gid), Kind: domain.KindGroup, Title: genericGroupTitle,
-		})
 		return
 	}
 
-	c.rememberName(string(gid), title)
+	c.rememberName(string(gid), snap.title)
 	sink.Conversation(ctx, domain.Conversation{
 		AccountID: c.account.ID, Service: domain.ServiceSignal,
 		RemoteID: string(gid), Kind: domain.KindGroup,
-		Title: title, Members: len(members),
+		Title: snap.title, Members: snap.count,
 	})
-	reportDisappearingTimer(ctx, sink, c.account.ID, string(gid), seconds)
+	reportDisappearingTimer(ctx, sink, c.account.ID, string(gid), snap.seconds)
 }
 
 // resolveSenderName returns the best name known for aci, asking the

@@ -21,7 +21,7 @@ func (c *Connector) Members(ctx context.Context, conv domain.Conversation) ([]do
 		return nil, err
 	}
 
-	_, members, _, err := dev.groupInfo(ctx, types.GroupIdentifier(conv.RemoteID))
+	_, members, _, _, err := dev.groupInfo(ctx, types.GroupIdentifier(conv.RemoteID), 0)
 	if err != nil {
 		return nil, fmt.Errorf("signal: list members: %w", err)
 	}

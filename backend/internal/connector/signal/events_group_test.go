@@ -120,9 +120,11 @@ func TestHandleEvent_GroupMessage_NotConnected(t *testing.T) {
 	}
 }
 
-// TestHandleEvent_GroupMessage_GroupInfoFails checks that a failure
-// to fetch a group's info leaves the conversation unreported rather
-// than reporting one with empty fields.
+// TestHandleEvent_GroupMessage_GroupInfoFails checks that a failure to
+// fetch a group's info drops the event instead of creating a
+// conversation: the account may not even be a member of a group whose
+// info it cannot fetch, so there is nothing safe to report (a security
+// review's finding: see membership.go).
 func TestHandleEvent_GroupMessage_GroupInfoFails(t *testing.T) {
 	t.Parallel()
 
@@ -135,18 +137,16 @@ func TestHandleEvent_GroupMessage_GroupInfoFails(t *testing.T) {
 
 	c.handleEvent(t.Context(), sink, &events.ChatEvent{Info: info, Event: msg})
 
-	if conv, ok := sink.ConversationFor(groupChatID); !ok || conv.Title != genericGroupTitle {
-		t.Errorf("conversation = %+v, ok=%t, want a placeholder title so the message is kept", conv, ok)
+	if _, ok := sink.ConversationFor(groupChatID); ok {
+		t.Error("a group whose info could not be fetched must not get a conversation")
 	}
 }
 
-// TestHandleEvent_GroupMessage_GroupInfoFails_StoresTheMessage drives
-// the same failed group-info lookup through a real app.Ingest over a
-// real store, the end-to-end path connectortest.Sink's own bookkeeping
-// cannot prove: the placeholder title above must actually let the
-// store keep the conversation and the message, not just avoid an
-// empty-fields report.
-func TestHandleEvent_GroupMessage_GroupInfoFails_StoresTheMessage(t *testing.T) {
+// TestHandleEvent_GroupMessage_GroupInfoFails_NoConversationStored
+// drives the same failed group-info lookup through a real app.Ingest
+// over a real store, the end-to-end path connectortest.Sink's own
+// bookkeeping cannot prove: nothing must land in the store either.
+func TestHandleEvent_GroupMessage_GroupInfoFails_NoConversationStored(t *testing.T) {
 	t.Parallel()
 
 	dev := newFakeDevice(uuid.New())
@@ -161,14 +161,31 @@ func TestHandleEvent_GroupMessage_GroupInfoFails_StoresTheMessage(t *testing.T) 
 	msg := &signalpb.DataMessage{Body: proto.String("hi"), Timestamp: proto.Uint64(1)}
 	c.handleEvent(t.Context(), ingest, &events.ChatEvent{Info: info, Event: msg})
 
-	conv, err := ingest.store.ConversationByRemote(t.Context(), "acc1", groupChatID)
-	if err != nil {
-		t.Fatalf("ConversationByRemote() = %v, want the group kept despite the failed lookup", err)
+	if _, err := ingest.store.ConversationByRemote(t.Context(), "acc1", groupChatID); err == nil {
+		t.Error("ConversationByRemote() found a conversation the failed lookup must not have created")
+	}
+}
+
+// TestHandleEvent_GroupMessage_GroupInfoFails_RetriesOnlyAfterBackoff
+// checks that a group whose info cannot be fetched is not refetched
+// for every message: a second message within the backoff triggers no
+// further network call, so a stream of messages naming a random or
+// unknown group key cannot be used to flood Signal's servers.
+func TestHandleEvent_GroupMessage_GroupInfoFails_RetriesOnlyAfterBackoff(t *testing.T) {
+	t.Parallel()
+
+	dev := newFakeDevice(uuid.New())
+	dev.groupErr = errors.New("network down")
+	c, sink := connectedTestConnector(dev)
+
+	for range 3 {
+		info := events.MessageInfo{Sender: uuid.New(), ChatID: groupChatID}
+		msg := &signalpb.DataMessage{Body: proto.String("hi"), Timestamp: proto.Uint64(1)}
+		c.handleEvent(t.Context(), sink, &events.ChatEvent{Info: info, Event: msg})
 	}
 
-	messages, _, err := ingest.store.Messages(t.Context(), conv.ID, "", 10)
-	if err != nil || len(messages) != 1 {
-		t.Fatalf("messages = %+v, %v; want the one message stored", messages, err)
+	if dev.groupInfoCalls != 1 {
+		t.Errorf("groupInfoCalls = %d, want 1 fetch for three messages within the backoff", dev.groupInfoCalls)
 	}
 }
 

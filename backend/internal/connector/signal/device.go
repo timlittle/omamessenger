@@ -52,9 +52,14 @@ type device interface {
 	// nothing is known yet.
 	contactName(ctx context.Context, aci uuid.UUID) (name string, found bool)
 
-	// groupInfo is a group's current title, members and
-	// disappearing-message timer.
-	groupInfo(ctx context.Context, gid types.GroupIdentifier) (title string, members []signalmeow.GroupMember, disappearingSeconds int64, err error)
+	// groupInfo is a group's current title, members, revision and
+	// disappearing-message timer, refetched from Signal's servers only
+	// when the cached copy's own revision is below minRevision (pass 0
+	// to accept whatever is cached).
+	groupInfo(ctx context.Context, gid types.GroupIdentifier, minRevision uint32) (title string, members []signalmeow.GroupMember, revision uint32, disappearingSeconds int64, err error)
+
+	// isBlocked reports whether aci is on this account's block list.
+	isBlocked(ctx context.Context, aci uuid.UUID) (bool, error)
 
 	// groupIdentifierForMasterKey derives the identifier a backup's
 	// group master key names, matching a live message's ChatID.
@@ -146,11 +151,14 @@ func (d *sigDevice) contactName(ctx context.Context, aci uuid.UUID) (string, boo
 	return recipient.Profile.Name, recipient.Profile.Name != ""
 }
 
-// groupInfo is a group's current title, members and disappearing timer.
-func (d *sigDevice) groupInfo(ctx context.Context, gid types.GroupIdentifier) (string, []signalmeow.GroupMember, int64, error) {
-	group, _, err := d.cli.RetrieveGroupByID(ctx, gid, 0)
+// groupInfo is a group's current title, members, revision and
+// disappearing timer. Passing minRevision lets a caller that already
+// holds a stale cached revision force a real fetch instead of
+// signalmeow's own cache, which otherwise returns whatever it last saw.
+func (d *sigDevice) groupInfo(ctx context.Context, gid types.GroupIdentifier, minRevision uint32) (string, []signalmeow.GroupMember, uint32, int64, error) {
+	group, _, err := d.cli.RetrieveGroupByID(ctx, gid, minRevision)
 	if err != nil {
-		return "", nil, 0, fmt.Errorf("signal: fetch group: %w", err)
+		return "", nil, 0, 0, fmt.Errorf("signal: fetch group: %w", err)
 	}
 
 	members := make([]signalmeow.GroupMember, len(group.Members))
@@ -158,7 +166,12 @@ func (d *sigDevice) groupInfo(ctx context.Context, gid types.GroupIdentifier) (s
 		members[i] = *m
 	}
 
-	return group.Title, members, int64(group.DisappearingMessagesDuration), nil
+	return group.Title, members, group.Revision, int64(group.DisappearingMessagesDuration), nil
+}
+
+// isBlocked reports whether aci is on this account's block list.
+func (d *sigDevice) isBlocked(ctx context.Context, aci uuid.UUID) (bool, error) {
+	return d.cli.Store.RecipientStore.IsBlocked(ctx, aci)
 }
 
 // groupIdentifierForMasterKey derives the group identifier masterKey

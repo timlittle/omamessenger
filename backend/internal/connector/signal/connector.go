@@ -54,6 +54,10 @@ type Connector struct {
 	// chatIDs maps a conversation's remote id to the transferred
 	// history's own chat id, for LoadOlder (see history.go).
 	chatIDs map[string]uint64
+
+	// groups caches each group's member set, for guarding group content
+	// against a non-member sender; see membership.go.
+	groups groupState
 }
 
 var (
