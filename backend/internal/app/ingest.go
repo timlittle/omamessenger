@@ -55,6 +55,11 @@ type Ingest struct {
 	messageQueue        *messageQueue
 	conversationUpdates *coalescer[int]
 
+	// typing rate-limits a typing event per (conversation, sender): a
+	// service can repeat or flood its own typing report far faster
+	// than the UI needs to see it (see typing.go).
+	typing *typingLimiter
+
 	// eventBudget is the rateBudget messageUpdates and messageQueue
 	// both spend from; Run alone ticks it, through runEventBudget.
 	eventBudget *rateBudget
@@ -100,11 +105,13 @@ func (in *Ingest) Run(ctx context.Context) {
 	in.messageUpdates.stop()
 	in.messageQueue.stop()
 	in.conversationUpdates.stop()
+	in.typing.stop()
 
 	in.flushes.Wait()
 	in.messageUpdates.wait()
 	in.messageQueue.wait()
 	in.conversationUpdates.wait()
+	in.typing.wait()
 	budget.Wait()
 }
 
@@ -442,18 +449,19 @@ func (in *Ingest) OutgoingStatus(ctx context.Context, localMessageID, remoteID, 
 	in.retireOutgoingAttachment(ctx, m)
 }
 
-// Typing publishes a typing indicator for a known conversation. name
-// is sender-controlled (a group member's own display name), so it
-// gets the same cap SanitizeIncoming gives a message's own SenderName.
+// Typing publishes a typing indicator for a known conversation,
+// through the shared typing rate limiter (see typing.go) keyed by the
+// conversation and sender together, since one group can have several
+// people typing at once. name is sender-controlled (a group member's
+// own display name), so it gets the same cap SanitizeIncoming gives a
+// message's own SenderName.
 func (in *Ingest) Typing(ctx context.Context, accountID, conversationRemoteID, name string, active bool) {
 	conv, err := in.store.ConversationByRemote(ctx, accountID, conversationRemoteID)
 	if err != nil {
 		return
 	}
 
-	in.events.publish(ctx, EventTyping, Typing{
-		ConversationID: conv.ID, Name: domain.CapDisplayName(name), Active: active,
-	})
+	in.typing.schedule(ctx, typingKey(conv.ID, domain.CapDisplayName(name)), active)
 }
 
 // SenderName corrects senderRemoteID's name on every message already

@@ -120,19 +120,26 @@ func newMessageQueue(budget *rateBudget) *messageQueue {
 	return &messageQueue{budget: budget}
 }
 
-// messageBudget bundles the shared rate budget and FIFO queue Ingest
-// and the expiry sweeper both publish message events through: both can
-// change many stored messages at once with no user action behind it,
-// so neither may flood the UI on its own (see docs/decisions.md).
+// messageBudget bundles the shared rate budget, FIFO queue and
+// conversation-update coalescer Ingest and the expiry sweeper both
+// publish events through: both can change many stored messages, in
+// many conversations, at once with no user action behind it, so
+// neither may flood the UI on its own (see docs/decisions.md).
 type messageBudget struct {
-	rate  *rateBudget
-	queue *messageQueue
+	rate                *rateBudget
+	queue               *messageQueue
+	conversationUpdates *coalescer[int]
 }
 
-// newMessageBudget returns a fresh messageBudget, starting full.
-func newMessageBudget() *messageBudget {
+// newMessageBudget returns a fresh messageBudget, starting full, with
+// its conversationUpdates coalescer publishing through events.
+func newMessageBudget(events *events) *messageBudget {
 	rate := newRateBudget(updateByteBudget, messageEventBurst, budgetRefillInterval)
-	return &messageBudget{rate: rate, queue: newMessageQueue(rate)}
+	conversationUpdates := newCoalescer(coalesceWindow, func(ctx context.Context, id string, unreadBefore int) {
+		events.conversationChanged(ctx, id, unreadBefore)
+	})
+
+	return &messageBudget{rate: rate, queue: newMessageQueue(rate), conversationUpdates: conversationUpdates}
 }
 
 // enqueue appends one event for id to the queue's tail, carrying size

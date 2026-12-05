@@ -43,12 +43,12 @@ type expirySweeper struct {
 	changed wakeable
 }
 
-// newExpirySweeper prepares the sweeper, publishing its removals
-// through mb's shared queue and its conversation updates through
-// conversationUpdates, the same ones Ingest uses (see New). Call run
-// once, from its own goroutine, to start it.
-func newExpirySweeper(d Deps, events *events, mb *messageBudget, conversationUpdates *coalescer[int]) *expirySweeper {
-	return &expirySweeper{store: d.Store, events: events, outgoing: d.Outgoing, cache: d.Cache, logger: d.Logger, queue: mb.queue, conversationUpdates: conversationUpdates, changed: newWakeable()}
+// newExpirySweeper prepares the sweeper, publishing its removals and
+// conversation updates through mb's shared queue and coalescer, the
+// same ones Ingest uses (see New). Call run once, from its own
+// goroutine, to start it.
+func newExpirySweeper(d Deps, events *events, mb *messageBudget) *expirySweeper {
+	return &expirySweeper{store: d.Store, events: events, outgoing: d.Outgoing, cache: d.Cache, logger: d.Logger, queue: mb.queue, conversationUpdates: mb.conversationUpdates, changed: newWakeable()}
 }
 
 // noticeArmed wakes the sweeper to recompute when it should next fire,

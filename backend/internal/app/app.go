@@ -362,11 +362,8 @@ func New(d Deps) (*Commands, *Ingest) {
 	retries := newRetrier(d.Store)
 	scheduled := newScheduledSender(d.Store)
 
-	mb := newMessageBudget()
-	conversationUpdates := newCoalescer(coalesceWindow, func(ctx context.Context, id string, unreadBefore int) {
-		events.conversationChanged(ctx, id, unreadBefore)
-	})
-	sweep := newExpirySweeper(d, events, mb, conversationUpdates)
+	mb := newMessageBudget(events)
+	sweep := newExpirySweeper(d, events, mb)
 	events.wake = sweep.noticeArmed
 
 	commands := &Commands{
@@ -404,19 +401,19 @@ func New(d Deps) (*Commands, *Ingest) {
 		commands.spell.SetLanguage(state.settings.SpellLanguage)
 	}
 
-	ingest := newIngest(d, events, state, retries, mb, conversationUpdates)
+	ingest := newIngest(d, events, state, retries, mb)
 	commands.ingest = ingest
 
 	return commands, ingest
 }
 
 // newIngest builds Ingest with its message.updated coalescer, sharing
-// mb's budget and queue, and conversationUpdates' conversation.updated
-// coalescer, with the expiry sweeper (see New) rather than keeping its
-// own (see coalesce.go). messageUpdates and messageQueue share one
-// byte budget, since both republish a whole message, or a message's
-// own conversation summary, on each call.
-func newIngest(d Deps, events *events, state *uiState, retries *retrier, mb *messageBudget, conversationUpdates *coalescer[int]) *Ingest {
+// mb's budget, queue and conversation-update coalescer with the
+// expiry sweeper (see New) rather than keeping its own (see
+// coalesce.go). messageUpdates and messageQueue share one byte
+// budget, since both republish a whole message, or a message's own
+// conversation summary, on each call.
+func newIngest(d Deps, events *events, state *uiState, retries *retrier, mb *messageBudget) *Ingest {
 	ingest := &Ingest{
 		store: d.Store, notifier: d.Notifier, dispatcher: d.Dispatcher, events: events, ui: state,
 		outgoing: d.Outgoing, cache: d.Cache, logger: d.Logger, retries: retries, limiter: d.Limiter,
@@ -429,7 +426,11 @@ func newIngest(d Deps, events *events, state *uiState, retries *retrier, mb *mes
 	}, func(ctx context.Context, _ string, msg domain.Message) {
 		ingest.events.publish(ctx, EventMessageUpdated, msg)
 	})
-	ingest.conversationUpdates = conversationUpdates
+	ingest.conversationUpdates = mb.conversationUpdates
+	ingest.typing = newTypingLimiter(typingWindow, func(ctx context.Context, key string, active bool) {
+		conversationID, name := splitTypingKey(key)
+		ingest.events.publish(ctx, EventTyping, Typing{ConversationID: conversationID, Name: name, Active: active})
+	})
 
 	return ingest
 }
