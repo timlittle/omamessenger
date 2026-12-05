@@ -55,3 +55,20 @@ function applyLocal(reactions, emoji) {
   updated[at] = { emoji: emoji, count: updated[at].count + 1, mine: true };
   return updated;
 }
+
+// chipIsClickable reports whether clicking a reaction chip should toggle
+// it. A chip whose own text the row had to cut off never sends: a click
+// must never send text the user could not see in full.
+function chipIsClickable(truncated) {
+  return !truncated;
+}
+
+// chipTooltip is what a reaction chip's tooltip shows: the chip's own
+// full text once the row cut it off, so the user sees what a click would
+// send before clicking, plus "You reacted" for the user's own pick.
+function chipTooltip(reaction, truncated) {
+  const parts = [];
+  if (truncated) parts.push(reaction.emoji);
+  if (reaction.mine) parts.push('You reacted');
+  return parts.join(' · ');
+}

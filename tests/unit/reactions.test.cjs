@@ -77,3 +77,31 @@ test('applyLocal reads reactions given back as a QML list model', () => {
   const reactions = listModel([{ emoji: '👍', count: 1, mine: true }]);
   assert.deepEqual(Reactions.applyLocal(reactions, '❤️'), [{ emoji: '❤️', count: 1, mine: true }]);
 });
+
+test('chipIsClickable is false once the chip is showing cut-off text', () => {
+  assert.strictEqual(Reactions.chipIsClickable(true), false);
+});
+
+test('chipIsClickable is true for a chip showing its full text', () => {
+  assert.strictEqual(Reactions.chipIsClickable(false), true);
+});
+
+test('chipTooltip shows the full text once the chip cuts it off', () => {
+  const reaction = { emoji: '👍'.repeat(10), count: 1, mine: false };
+  assert.strictEqual(Reactions.chipTooltip(reaction, true), reaction.emoji);
+});
+
+test('chipTooltip still notes the user\'s own pick once cut off', () => {
+  const reaction = { emoji: '👍'.repeat(10), count: 1, mine: true };
+  assert.strictEqual(Reactions.chipTooltip(reaction, true), reaction.emoji + ' · You reacted');
+});
+
+test('chipTooltip only notes the user\'s own pick when not cut off', () => {
+  const reaction = { emoji: '👍', count: 1, mine: true };
+  assert.strictEqual(Reactions.chipTooltip(reaction, false), 'You reacted');
+});
+
+test('chipTooltip is empty for an uncut chip that is not mine', () => {
+  const reaction = { emoji: '👍', count: 1, mine: false };
+  assert.strictEqual(Reactions.chipTooltip(reaction, false), '');
+});

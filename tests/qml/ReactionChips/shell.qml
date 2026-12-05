@@ -48,6 +48,7 @@ ShellRoot {
     if (!root.checkClickingAChipToggles()) return;
     if (!root.checkHiddenWithNoReactions()) return;
     if (!root.checkLongEmojiTextIsBounded()) return;
+    if (!root.checkTruncatedChipDoesNotSend()) return;
 
     console.log("PASS ReactionChips");
     Qt.exit(0);
@@ -92,6 +93,20 @@ ShellRoot {
     if (!long) return Check.fail("the long-emoji chip's text was not found");
     if (long.width > chips.maxChipTextWidth) {
       return Check.fail("chip text width " + long.width + " was not bounded to " + chips.maxChipTextWidth);
+    }
+    return true;
+  }
+
+  // A chip whose own text had to be cut off must never send on click: a
+  // click must only ever send text the chip showed in full (see
+  // Reactions.chipIsClickable).
+  function checkTruncatedChipDoesNotSend(): bool {
+    const emoji = "x".repeat(500);
+    chips.reactions = [{ emoji: emoji, count: 1, mine: false }];
+    root.toggled = [];
+    t.mouseClick(Check.find(chips, "chipArea-" + emoji));
+    if (root.toggled.length > 0) {
+      return Check.fail("a truncated chip sent a reaction on click: " + JSON.stringify(root.toggled));
     }
     return true;
   }

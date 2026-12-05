@@ -3,13 +3,17 @@ import QtQuick
 import qs.Commons
 import qs.Ui as Ui
 import "../theme"
+import "../lib/Reactions.js" as Reactions
 
 // The reaction chips under a message bubble: one per emoji with its
 // count. The user's own reaction gets the accent colour, a border and a
 // bolder weight, so it still reads without relying on colour alone, plus
-// a tooltip saying so. Adding a reaction is started from the message's
-// hover toolbar, not from here, so this row only takes space when the
-// message already has reactions.
+// a tooltip saying so. A chip whose own text runs past maxChipTextWidth
+// is elided and no longer clickable, with a tooltip showing the full
+// text instead: a click must never re-send text the chip did not show
+// in full (see Reactions.chipIsClickable). Adding a reaction is started
+// from the message's hover toolbar, not from here, so this row only
+// takes space when the message already has reactions.
 Item {
   id: root
 
@@ -63,8 +67,8 @@ Item {
         height: chipText.implicitHeight + Theme.spacing.xxs * 2
 
         Ui.PanelToolTip {
-          visible: chip.modelData.mine && chipHover.containsMouse
-          text: "You reacted"
+          text: Reactions.chipTooltip(chip.modelData, chipText.truncated)
+          visible: chipHover.containsMouse && text.length > 0
         }
 
         Text {
@@ -85,8 +89,12 @@ Item {
           objectName: "chipArea-" + chip.modelData.emoji
           anchors.fill: parent
           hoverEnabled: true
-          cursorShape: Qt.PointingHandCursor
-          onClicked: root.toggled(chip.modelData.emoji)
+          // A cut-off chip never sends: a click must never send text the
+          // user could not see in full (see Reactions.chipIsClickable).
+          cursorShape: Reactions.chipIsClickable(chipText.truncated) ? Qt.PointingHandCursor : Qt.ArrowCursor
+          onClicked: {
+            if (Reactions.chipIsClickable(chipText.truncated)) root.toggled(chip.modelData.emoji);
+          }
         }
       }
     }
