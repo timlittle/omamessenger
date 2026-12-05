@@ -49,9 +49,7 @@ func TestBuildArgv_FullSpec(t *testing.T) {
 		"--symlink", "usr/bin", "/bin",
 		"--proc", "/proc",
 		"--dev", "/dev",
-		"--size", "16777216", "--tmpfs", "/dev/shm",
 		"--remount-ro", "/dev",
-		"--size", "16777216", "--tmpfs", "/tmp",
 		"--ro-bind", "/host/in.mp4", "/work/in",
 		"--tmpfs", "/work/out",
 		"--bind", "/host/out/out.mp4", "/work/out/out.mp4",
@@ -138,28 +136,48 @@ func TestBwrapArgs_BindsOutputAsASingleFileUnderAReadOnlyParent(t *testing.T) {
 	}
 }
 
-func TestBwrapArgs_CapsAndIsolatesDevShm(t *testing.T) {
+func TestBwrapArgs_DevIsRemountedReadOnlyRightAway(t *testing.T) {
 	t.Parallel()
 
 	args := bwrapArgs(Spec{Binary: "/usr/bin/true", Output: "/host/out/out.bin"})
 
-	// --dev /dev itself creates /dev/shm with no size of its own
-	// (confirmed directly through a real bwrap: it shares /dev's own
-	// uncapped tmpfs); mounting a second, explicitly sized tmpfs at
-	// /dev/shm right after replaces that, and /dev is then remounted
-	// read-only - which, confirmed directly, does not affect the
-	// separate tmpfs now mounted at /dev/shm, the same way remounting
-	// OutputDirPath read-only below does not affect the file bound
-	// inside it.
-	want := []string{
-		"--dev", "/dev",
-		"--size", "16777216", "--tmpfs", "/dev/shm",
-		"--remount-ro", "/dev",
-	}
+	// --dev /dev creates /dev/shm as part of its own tmpfs; remounting
+	// /dev read-only immediately afterward, with no --tmpfs /dev/shm
+	// of its own in between, leaves /dev/shm read-only too rather than
+	// giving it a writable budget of its own (see docs/decisions.md:
+	// a byte cap there never bounded the kernel's own per-tmpfs inode
+	// count, so this closes that route outright instead).
+	want := []string{"--dev", "/dev", "--remount-ro", "/dev"}
 
 	i := slices.Index(args, "--dev")
 	if i < 0 || i+len(want) > len(args) || !slices.Equal(args[i:i+len(want)], want) {
 		t.Fatalf("args = %q, want to contain %q in order starting at --dev", args, want)
+	}
+}
+
+func TestBwrapArgs_NoWritableTmpfsExceptTheSingleBoundOutputFile(t *testing.T) {
+	t.Parallel()
+
+	// No profile this package runs ever asks ffmpeg to write anywhere
+	// but OutputDirPath's own bound file (confirmed directly: every
+	// real-ffmpeg integration test in transcode still passes with
+	// neither /tmp nor /dev/shm writable at all), so this pins that
+	// nothing else introduces a writable tmpfs: no bare "--tmpfs" flag
+	// other than the one immediately followed by "--bind" into
+	// OutputDirPath, and no "/tmp" path anywhere in argv at all.
+	args := bwrapArgs(Spec{Binary: "/usr/bin/true", Input: "/host/in", Output: "/host/out/out.bin"})
+
+	if slices.Contains(args, "/tmp") {
+		t.Fatalf("args = %q, contains /tmp: nothing should mount or reference it any more", args)
+	}
+
+	for i, arg := range args {
+		if arg != "--tmpfs" {
+			continue
+		}
+		if i+1 >= len(args) || args[i+1] != OutputDirPath {
+			t.Fatalf("args = %q, found an unexpected --tmpfs at index %d", args, i)
+		}
 	}
 }
 
@@ -168,13 +186,13 @@ func TestBwrapArgs_RemountsRootReadOnlyAsTheFinalFlag(t *testing.T) {
 
 	args := bwrapArgs(Spec{Binary: "/usr/bin/true", Output: "/host/out/out.bin"})
 
-	// Last, not first: every other mount - /tmp, the input bind, the
-	// output file's own three-flag bind, /dev/shm - must already be
-	// in place before the root tmpfs bwrap creates by default is
-	// remounted read-only, confirmed directly through a real bwrap
-	// that this exact position leaves every one of those still
-	// writable (or readable) as its own doc comment says, while a new
-	// file anywhere else under / fails.
+	// Last, not first: every other mount - the input bind, the output
+	// file's own three-flag bind, /dev - must already be in place
+	// before the root tmpfs bwrap creates by default is remounted
+	// read-only, confirmed directly through a real bwrap that this
+	// exact position leaves those still writable (or readable) as its
+	// own doc comment says, while a new file anywhere else under /
+	// fails.
 	want := []string{"--remount-ro", "/"}
 	if len(args) < 2 || !slices.Equal(args[len(args)-2:], want) {
 		t.Fatalf("args = %q, want to end with %q", args, want)

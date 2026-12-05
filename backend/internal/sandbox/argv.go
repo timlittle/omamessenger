@@ -81,20 +81,26 @@ func innerPrlimitArgs(prlimitPath string) []string {
 
 // bwrapArgs returns every bwrap flag Run passes for spec: a read-only
 // /usr (with the symlinks real binaries expect), a fresh /proc, a
-// size-capped /dev/shm and /tmp, spec's input bound read-only, spec's
-// single output file bound read-write under OutputDirPath, every
-// namespace unshared, a cleared environment, our seccomp filter, and
-// finally the root remounted read-only.
-//
-// --size must precede --tmpfs for /tmp and /dev/shm (bwrap 0.12+), or
-// bwrap defaults each to half of system RAM, uncapped by anything above.
+// /dev remounted read-only right away (so /dev/shm is read-only too),
+// spec's input bound read-only, spec's single output file bound
+// read-write under OutputDirPath, every namespace unshared, a cleared
+// environment, our seccomp filter, and finally the root remounted
+// read-only. No profile this package runs ever asks ffmpeg to write
+// to /tmp or /dev/shm, so neither gets its own writable tmpfs at all
+// any more (see docs/decisions.md): a byte cap there only bounded
+// disk use, never the kernel's own per-tmpfs inode count, which a
+// hijacked job could otherwise exhaust with many empty files well
+// under any size limit.
 //
 // The output bind is three flags: mount a fresh tmpfs at OutputDirPath,
 // bind spec.Output's single file into it, then remount read-only. That
 // keeps the bound file writable while blocking any other write under
 // OutputDirPath — previously the whole job directory was bound
 // read-write there, which also exposed Input's hard link (see
-// docs/decisions.md).
+// docs/decisions.md). Because the surrounding tmpfs is remounted
+// read-only right after the bind, a job can never create a second
+// file there either, so this is the one writable place left and it
+// cannot be used to exhaust inodes.
 //
 // --unshare-user plus --disable-userns close a privilege-escalation
 // path --unshare-all alone leaves open: without them a sandboxed job
@@ -102,7 +108,7 @@ func innerPrlimitArgs(prlimitPath string) []string {
 //
 // --remount-ro / must run last: it is what finally closes the writable
 // root tmpfs bwrap starts with, and remounting earlier would break the
-// mount setup for /tmp, /dev/shm and the output file above it.
+// mount setup for the output file above it.
 func bwrapArgs(spec Spec) []string {
 	args := []string{
 		"--ro-bind", "/usr", "/usr",
@@ -111,9 +117,7 @@ func bwrapArgs(spec Spec) []string {
 		"--symlink", "usr/bin", "/bin",
 		"--proc", "/proc",
 		"--dev", "/dev",
-		"--size", strconv.Itoa(maxDevShmBytes), "--tmpfs", "/dev/shm",
 		"--remount-ro", "/dev",
-		"--size", strconv.Itoa(maxTmpBytes), "--tmpfs", "/tmp",
 	}
 
 	if spec.Input != "" {

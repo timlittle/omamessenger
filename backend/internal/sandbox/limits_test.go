@@ -9,13 +9,13 @@ import "testing"
 
 // TestMaxJobBytes_MatchesTheDocumentedTotal checks maxJobBytes against
 // the literal byte count docs/decisions.md states as the total memory
-// and disk one job can reach: 4 GiB (maxAddressSpaceBytes) + 16 MiB
-// (maxTmpBytes) + 16 MiB (maxDevShmBytes) + 512 MiB
-// (maxOutputFileBytes).
+// and disk one job can reach: 4 GiB (maxAddressSpaceBytes) + 512 MiB
+// (maxOutputFileBytes). /tmp and /dev/shm are not counted: neither is
+// writable at all any more.
 func TestMaxJobBytes_MatchesTheDocumentedTotal(t *testing.T) {
 	t.Parallel()
 
-	const want = 4_865_392_640
+	const want = 4_831_838_208
 
 	if maxJobBytes != want {
 		t.Errorf("maxJobBytes = %d, want %d", maxJobBytes, want)

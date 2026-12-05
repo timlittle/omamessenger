@@ -17,17 +17,6 @@ const InputPath = workDir + "/in"
 // reach no other file here.
 const OutputDirPath = workDir + "/out"
 
-// maxTmpBytes bounds the tmpfs Run mounts at /tmp: without a --size,
-// bwrap defaults to half of system RAM, which a hijacked job could
-// fill as disk. 16 MiB covers ordinary startup use only; real output
-// goes through OutputDirPath instead.
-const maxTmpBytes = 16 << 20
-
-// maxDevShmBytes bounds the tmpfs at /dev/shm the same way maxTmpBytes
-// bounds /tmp: bwrap's --dev otherwise leaves it uncapped at half of
-// system RAM.
-const maxDevShmBytes = 16 << 20
-
 // InputBaseName is the only base name Spec.validate accepts for
 // Spec.Input. It reaches bwrap's argv, which any local user can read
 // via /proc for the job's lifetime, so it must never carry a sender's
@@ -90,10 +79,15 @@ const maxProcessCount = 40
 const maxCapturedStderr = 4 << 10
 
 // maxJobBytes is the total memory and disk one job can reach, summing
-// every writable place inside the sandbox: maxAddressSpaceBytes,
-// maxTmpBytes, maxDevShmBytes and maxOutputFileBytes. Kept as a sum
-// rather than a literal so a future change to any one of them changes
-// this and its pinning test together. memfd and System V/POSIX IPC
-// are refused outright by seccomp rather than added here, since
-// neither has a cap that would make a number meaningful.
-const maxJobBytes = maxAddressSpaceBytes + maxTmpBytes + maxDevShmBytes + maxOutputFileBytes
+// every writable place inside the sandbox: maxAddressSpaceBytes and
+// maxOutputFileBytes. /tmp and /dev/shm are no longer counted because
+// neither is writable at all any more (see docs/decisions.md): ffmpeg
+// needs no scratch space for any profile this package runs, so both
+// were dropped rather than capped, closing the inode-exhaustion gap a
+// byte cap never covered (bwrap's --size bounds tmpfs data blocks,
+// not the kernel's own per-tmpfs inode count). Kept as a sum rather
+// than a literal so a future change to either input changes this and
+// its pinning test together. memfd and System V/POSIX IPC are
+// refused outright by seccomp rather than added here, since neither
+// has a cap that would make a number meaningful.
+const maxJobBytes = maxAddressSpaceBytes + maxOutputFileBytes
