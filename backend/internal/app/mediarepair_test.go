@@ -254,6 +254,46 @@ func TestClearMediaUnlessSender_RemovesThePlayCopyToo(t *testing.T) {
 	}
 }
 
+// TestClearMediaUnlessSender_RemovesTheAudioPlayCopyUnderItsNewName
+// confirms removeIncomingMedia still finds and removes a voice
+// message's play copy now that it is cached under its versioned,
+// post-S/PDIF-scrub name rather than the old, shared "-play" suffix
+// (see docs/decisions.md): playCopyID stays the one helper every
+// removal and lookup goes through, so this never drifts out of sync.
+func TestClearMediaUnlessSender_RemovesTheAudioPlayCopyUnderItsNewName(t *testing.T) {
+	t.Parallel()
+
+	f, ctx := freshFixture(t)
+	chat := f.conversation(t, "chat", "Alice", domain.KindDirect)
+	voice := &domain.Media{Kind: domain.MediaVoice, FileName: "note.ogg", Size: 10}
+	f.ingest.Incoming(ctx, "wa", chat.RemoteID, domain.Message{
+		RemoteID: "r1", SenderID: "alice", SenderName: "Alice", Text: "hi, it's Alice", Created: 1, Media: voice,
+	})
+	f.published.take()
+
+	m, err := f.store.MessageByRemote(ctx, chat.ID, "r1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, playPath, _, _, _, _, err := f.commands.FetchMedia(ctx, m.ID, false, true)
+	if err != nil || playPath == "" {
+		t.Fatalf("FetchMedia(play=true) = playPath %q, %v; want a real path, nil", playPath, err)
+	}
+	if _, err := os.Stat(playPath); err != nil {
+		t.Fatalf("play copy %q: %v; want it to exist before the clear", playPath, err)
+	}
+
+	changed, _, err := f.ingest.ClearMediaUnlessSender(ctx, "wa", chat.RemoteID, "r1", connector.SenderMatch{Identities: []string{"mallory"}, Ambiguous: false})
+	if err != nil || !changed {
+		t.Fatalf("ClearMediaUnlessSender = changed %t, %v; want true, nil", changed, err)
+	}
+
+	if _, err := os.Stat(playPath); err == nil || !os.IsNotExist(err) {
+		t.Errorf("play copy %q still exists after the clear, want it removed", playPath)
+	}
+}
+
 // TestClearMediaUnlessSender_IgnoresAnUnknownConversationOrMessage
 // confirms a repair pass naming a conversation or message this app
 // never stored changes nothing and reports no error.

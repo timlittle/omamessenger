@@ -458,6 +458,63 @@ func TestFetch_SameNameFillsOnceUnderConcurrency(t *testing.T) {
 	}
 }
 
+// TestSweepMatching_RemovesOnlyWhatMatches confirms SweepMatching
+// removes just the files its match function selects, leaving
+// everything else, including a still-filling ".part" file, in place.
+func TestSweepMatching_RemovesOnlyWhatMatches(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	c := cache.New(dir, 1<<20)
+	for _, name := range []string{"m1.old", "m2.old", "m3.new", "m4.old.part"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	n, err := c.SweepMatching(t.Context(), func(name string) bool {
+		return filepath.Ext(name) == ".old"
+	})
+	if err != nil || n != 2 {
+		t.Fatalf("SweepMatching = %d, %v; want 2, nil", n, err)
+	}
+
+	for name, wantGone := range map[string]bool{"m1.old": true, "m2.old": true, "m3.new": false, "m4.old.part": false} {
+		_, err := os.Stat(filepath.Join(dir, name))
+		gone := os.IsNotExist(err)
+		if gone != wantGone {
+			t.Errorf("%s: gone = %t, want %t", name, gone, wantGone)
+		}
+	}
+}
+
+// TestSweepMatching_MissingDirectoryIsNotAnError confirms a cache that
+// was never written to - nothing has ever filled it - sweeps cleanly.
+func TestSweepMatching_MissingDirectoryIsNotAnError(t *testing.T) {
+	t.Parallel()
+
+	c := cache.New(filepath.Join(t.TempDir(), "media"), 1<<20)
+
+	n, err := c.SweepMatching(t.Context(), func(string) bool { return true })
+	if err != nil || n != 0 {
+		t.Fatalf("SweepMatching = %d, %v; want 0, nil", n, err)
+	}
+}
+
+// TestSweepMatching_RefusesACancelledContext confirms SweepMatching
+// checks ctx before touching the filesystem.
+func TestSweepMatching_RefusesACancelledContext(t *testing.T) {
+	t.Parallel()
+
+	c := cache.New(t.TempDir(), 1<<20)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	if _, err := c.SweepMatching(ctx, func(string) bool { return true }); !errors.Is(err, context.Canceled) {
+		t.Errorf("SweepMatching(cancelled ctx) error = %v, want context.Canceled", err)
+	}
+}
+
 func TestFetch_ReportsFilesystemFailures(t *testing.T) {
 	t.Parallel()
 

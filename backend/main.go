@@ -207,6 +207,14 @@ func serve(ctx context.Context, cfg config, s streams, env func(string) string) 
 		return err
 	}
 
+	// Clears any voice or audio play copy a pre-scrub build cached
+	// before this version ever ran; see docs/decisions.md.
+	if n, err := commands.SweepOldAudioPlayCopies(ctx); err != nil {
+		logger.Printf("cache: old play copy sweep failed")
+	} else if n > 0 {
+		logger.Printf("cache: removed %d old audio play copy(ies)", n)
+	}
+
 	// Register every initial account before serving a single request, so
 	// accounts.list never races a connector settling before Start
 	// launches it, seeing the store's own deterministic order instead of

@@ -325,3 +325,86 @@ func TestFetchMedia_PlayCopyNameNeverMatchesTheOriginalsOwnLookup(t *testing.T) 
 		t.Fatalf("FetchMedia(play=false) after a play fetch = %q, %v; want the original %q again, nil", again, err, original)
 	}
 }
+
+// TestFetchMedia_NeverServesAnAudioPlayCopyCachedBeforeTheSPDIFScrub
+// reproduces the security finding directly: a voice note's play copy
+// cached under the pre-scrub name (cacheIdentity+"-play", what v0.3.6
+// and v0.3.7 wrote) must never be returned as is. A fresh, scrubbed
+// copy is built instead, under its own, versioned name.
+func TestFetchMedia_NeverServesAnAudioPlayCopyCachedBeforeTheSPDIFScrub(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, false)
+	ctx := t.Context()
+	chat := f.conversation(t, "chat", "Chat", domain.KindDirect)
+	if _, _, err := f.store.AddMessage(ctx, domain.Message{
+		ID: "m1", ConversationID: chat.ID, RemoteID: "40", Text: "[Voice]", Created: 1,
+		Media: &domain.Media{Kind: domain.MediaVoice},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.MkdirAll(f.mediaDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stalePath := filepath.Join(f.mediaDir, "m1.voice-play.ogg")
+	if err := os.WriteFile(stalePath, []byte("unscrubbed"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, playPath, _, _, _, _, err := f.commands.FetchMedia(ctx, "m1", false, true)
+	if err != nil || playPath == "" {
+		t.Fatalf("FetchMedia(play=true) = playPath %q, %v; want a real path, nil", playPath, err)
+	}
+	if playPath == stalePath {
+		t.Fatalf("playPath %q is the stale, pre-scrub file; it must never be served", playPath)
+	}
+	if f.transcoder.callCount() != 1 {
+		t.Errorf("transcoder calls = %d, want 1: a fresh copy must be built, not the stale one reused", f.transcoder.callCount())
+	}
+
+	got, err := os.ReadFile(playPath)
+	if err != nil || string(got) == "unscrubbed" {
+		t.Errorf("playPath content = %q, %v; want freshly built content, not the stale file's", got, err)
+	}
+}
+
+// TestSweepOldAudioPlayCopies_RemovesOldAudioCopiesKeepsVideo confirms
+// the startup sweep clears a voice or audio play copy left under its
+// pre-S/PDIF-scrub name, while leaving a video play copy - never
+// affected by the scrub, and still cached under the same "-play"
+// suffix those old audio copies used - untouched.
+func TestSweepOldAudioPlayCopies_RemovesOldAudioCopiesKeepsVideo(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, false)
+	ctx := t.Context()
+	if err := os.MkdirAll(f.mediaDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	files := map[string]bool{
+		"m1.voice-play.ogg":  true,  // old audio suffix: removed
+		"m2.audio-play.wav":  true,  // old audio suffix: removed
+		"m3.voice-play2.ogg": false, // current audio suffix: kept
+		"m4.video-play.mp4":  false, // video, never affected: kept
+	}
+	for name := range files {
+		if err := os.WriteFile(filepath.Join(f.mediaDir, name), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	n, err := f.commands.SweepOldAudioPlayCopies(ctx)
+	if err != nil || n != 2 {
+		t.Fatalf("SweepOldAudioPlayCopies = %d, %v; want 2, nil", n, err)
+	}
+
+	for name, wantGone := range files {
+		_, err := os.Stat(filepath.Join(f.mediaDir, name))
+		gone := os.IsNotExist(err)
+		if gone != wantGone {
+			t.Errorf("%s: gone = %t, want %t", name, gone, wantGone)
+		}
+	}
+}

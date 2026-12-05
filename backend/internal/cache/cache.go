@@ -149,6 +149,47 @@ func (c *Cache) Stats() (bytes, limit int64, err error) {
 	return total, c.limit, nil
 }
 
+// SweepMatching removes every regular, finished file in the cache
+// whose base name match reports true for, and returns how many were
+// removed. Used once at startup to clear files an older build left
+// under a name nothing will ever look up again, so they stop taking
+// up room in the cache's own size limit.
+func (c *Cache) SweepMatching(ctx context.Context, match func(name string) bool) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+
+	c.bookMu.Lock()
+	defer c.bookMu.Unlock()
+
+	entries, err := os.ReadDir(c.dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return 0, nil
+		}
+
+		return 0, fmt.Errorf("cache: sweep: %w", err)
+	}
+
+	var removed int
+	var errs []error
+	for _, e := range entries {
+		name := e.Name()
+		if !e.Type().IsRegular() || strings.HasSuffix(name, partSuffix) || !match(name) {
+			continue
+		}
+
+		if err := os.Remove(filepath.Join(c.dir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, err)
+			continue
+		}
+
+		removed++
+	}
+
+	return removed, errors.Join(errs...)
+}
+
 // fill writes path through a temporary file, so a failed or interrupted
 // fill never looks cached.
 func (c *Cache) fill(ctx context.Context, path string, fill func(ctx context.Context, path string) error) error {
