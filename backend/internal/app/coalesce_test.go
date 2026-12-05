@@ -3,7 +3,9 @@ package app_test
 // coalesce_test.go covers the message.updated and conversation.updated
 // coalescing in coalesce.go: driven through Reacted, SenderName,
 // Deleted, RemoveAccount and Run, since the coalescer and its own
-// timers are unexported.
+// timers are unexported. It also covers messageQueue, the ordered
+// byte budget message.added and message.removed share with it: driven
+// through Incoming and Deleted.
 
 import (
 	"context"
@@ -432,6 +434,149 @@ func TestPollUpdated_SharesTheMessageUpdateBudgetWithReactions(t *testing.T) {
 		}
 		if !pollPublished {
 			t.Error("the poll vote was never published, even after the budget had comfortably refilled")
+		}
+	})
+}
+
+// indexOf returns the position, in publish order, of the first event
+// named name whose data satisfies match, or -1: used below to check
+// one event published before another across different event names,
+// which fakePublisher's own take and lastOf cannot show.
+func indexOf(p *fakePublisher, name string, match func(any) bool) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	for i, n := range p.names {
+		if n == name && match(p.data[i]) {
+			return i
+		}
+	}
+
+	return -1
+}
+
+// TestIncoming_PublishesASmallMessageAtOnceEvenUnderSynctest confirms
+// ordinary-sized traffic is never visibly delayed by the shared
+// budget queueAdded now routes message.added through: it must publish
+// before Incoming even returns, with no wait for a budget refill tick.
+func TestIncoming_PublishesASmallMessageAtOnceEvenUnderSynctest(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f, ctx := freshFixture(t)
+		chat := f.conversation(t, "chat", "Alex", domain.KindDirect)
+
+		f.ingest.Incoming(ctx, "wa", chat.RemoteID, incoming("in-1", "hi"))
+
+		got, ok := f.published.lastOf(app.EventMessageAdded).(domain.Message)
+		if !ok || got.RemoteID != "in-1" {
+			t.Fatalf("message.added published at once = %+v, %v, want in-1 with no synctest.Wait or sleep needed", got, ok)
+		}
+	})
+}
+
+// TestIncoming_PacesALargeBurstThroughTheSharedByteBudget reproduces
+// the security finding directly: a reconnect backlog, or a history
+// load, of many large messages must pace through the same shared
+// budget messageUpdates already uses, publishing every one eventually
+// and in arrival order, rather than flooding the UI with the whole
+// backlog at once.
+func TestIncoming_PacesALargeBurstThroughTheSharedByteBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, false)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		go f.ingest.Run(ctx)
+		synctest.Wait()
+
+		const messageCount = 300
+		remoteIDs := make([]string, messageCount)
+		chats := make([]domain.Conversation, messageCount)
+		for i := range remoteIDs {
+			remoteIDs[i] = fmt.Sprintf("m%d", i)
+			chats[i] = f.conversation(t, fmt.Sprintf("chat%d", i), "Alex", domain.KindDirect)
+		}
+		// f.conversation forgets published events on every call, so the
+		// burst itself runs only after every conversation already
+		// exists: nothing here must wipe out an added event this test
+		// still needs to see.
+		for i := range chats {
+			f.ingest.Incoming(ctx, "wa", chats[i].RemoteID, incoming(remoteIDs[i], bigIncomingText))
+		}
+
+		early := takeDataOf(f.published, app.EventMessageAdded)
+		if len(early) == 0 {
+			t.Fatal("message.added events right after the burst = 0, want at least one: the budget starts full, so ordinary progress should not be delayed")
+		}
+		if len(early) >= messageCount {
+			t.Fatalf("message.added events right after the burst = %d, want fewer than %d: the shared budget should still be holding most of this burst back", len(early), messageCount)
+		}
+
+		time.Sleep(10 * time.Minute) // comfortably enough for the budget to drain the rest
+		synctest.Wait()
+
+		later := takeDataOf(f.published, app.EventMessageAdded)
+		if got := len(early) + len(later); got != messageCount {
+			t.Fatalf("total message.added events = %d, want exactly %d: every one, eventually, none dropped", got, messageCount)
+		}
+
+		got := make([]string, 0, messageCount)
+		for _, d := range append(early, later...) {
+			msg, ok := d.(domain.Message)
+			if !ok {
+				t.Fatalf("event data = %T, want domain.Message", d)
+			}
+			got = append(got, msg.RemoteID)
+		}
+		if !slices.Equal(got, remoteIDs) {
+			t.Errorf("message.added order = %v, want strict arrival order %v", got, remoteIDs)
+		}
+	})
+}
+
+// TestIncoming_AddedAlwaysPublishesBeforeItsOwnUpdateUnderBudget
+// confirms the ordering the security finding called out: a message
+// whose own added event is still queued on the shared budget, and is
+// then reacted to before that budget frees up, must still publish its
+// added event before its own updated once both finally drain - an
+// update can never overtake the add it belongs to.
+func TestIncoming_AddedAlwaysPublishesBeforeItsOwnUpdateUnderBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, false)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		go f.ingest.Run(ctx)
+		synctest.Wait()
+
+		const messageCount = 6 // several large messages, enough to exhaust the starting burst
+		chats := make([]domain.Conversation, messageCount)
+		remoteIDs := make([]string, messageCount)
+		for i := range chats {
+			remoteIDs[i] = fmt.Sprintf("m%d", i)
+			chats[i] = f.conversation(t, fmt.Sprintf("chat%d", i), "Alex", domain.KindDirect)
+			f.ingest.Incoming(ctx, "wa", chats[i].RemoteID, incoming(remoteIDs[i], bigIncomingText))
+			time.Sleep(time.Millisecond) // deterministic flush order, as budgetBurstMessages uses
+		}
+
+		// The last message's own added event is still queued on the
+		// budget (strictly increasing deadlines put it last): react
+		// to it now, before the budget frees up, so its update has to
+		// queue too.
+		last := messageCount - 1
+		isLast := func(d any) bool { msg, ok := d.(domain.Message); return ok && msg.RemoteID == remoteIDs[last] }
+
+		f.ingest.Reacted(ctx, "wa", chats[last].RemoteID, remoteIDs[last], []domain.Reaction{{Emoji: "👍", Count: 1}})
+
+		time.Sleep(10 * time.Minute) // comfortably enough for the budget to drain everything
+		synctest.Wait()
+
+		addedAt := indexOf(f.published, app.EventMessageAdded, isLast)
+		updatedAt := indexOf(f.published, app.EventMessageUpdated, isLast)
+		if addedAt < 0 || updatedAt < 0 {
+			t.Fatalf("added at %d, updated at %d for %s, want both published", addedAt, updatedAt, remoteIDs[last])
+		}
+		if addedAt >= updatedAt {
+			t.Errorf("message.added at %d, message.updated at %d for %s: want added strictly before its own update", addedAt, updatedAt, remoteIDs[last])
 		}
 	})
 }

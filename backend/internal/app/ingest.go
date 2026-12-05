@@ -37,14 +37,22 @@ type Ingest struct {
 	pendingUnread int
 
 	// messageUpdates coalesces a message.updated event per message id
-	// (see scheduleMessageUpdate) and caps total bytes per second
-	// across every id (updateByteBudget), so a burst spread over many
-	// large messages cannot flood the UI's JSON.parse. conversationUpdates
+	// (see scheduleMessageUpdate) and messageQueue carries every
+	// message.added and message.removed event, in order (see
+	// queueAdded and queueRemoved); both spend from the same shared
+	// rateBudget, so a burst spread over many large messages, however
+	// it is made of added, updated or removed events, cannot flood the
+	// UI's JSON.parse (see docs/decisions.md). conversationUpdates
 	// coalesces a conversation.updated event per conversation id, for
 	// SenderName's own fan-out; it carries no such budget, since a
-	// conversation's own summary is small (see docs/decisions.md).
+	// conversation's own summary is small.
 	messageUpdates      *coalescer[domain.Message]
+	messageQueue        *messageQueue
 	conversationUpdates *coalescer[struct{}]
+
+	// eventBudget is the rateBudget messageUpdates and messageQueue
+	// both spend from; Run alone ticks it, through runEventBudget.
+	eventBudget *rateBudget
 
 	// shutdown is the helper's root context's Done channel, set once by
 	// Run. A flush already in flight when the helper shuts down watches
@@ -64,8 +72,8 @@ type Ingest struct {
 	drops *dropLog
 }
 
-// Run ties the debounced read-receipt flush and messageUpdates' own
-// budget-refill loop to the helper's root context, so nothing it
+// Run ties the debounced read-receipt flush and the shared byte
+// budget's refill loop to the helper's root context, so nothing it
 // started keeps running past shutdown. Call it once, from its own
 // goroutine, for the life of the helper.
 func (in *Ingest) Run(ctx context.Context) {
@@ -73,7 +81,7 @@ func (in *Ingest) Run(ctx context.Context) {
 	in.shutdown = ctx.Done()
 	in.mu.Unlock()
 
-	budget := in.runMessageUpdateBudget(ctx)
+	budget := in.runEventBudget(ctx, in.eventBudget)
 
 	<-ctx.Done()
 
@@ -85,10 +93,12 @@ func (in *Ingest) Run(ctx context.Context) {
 	in.mu.Unlock()
 
 	in.messageUpdates.stop()
+	in.messageQueue.stop()
 	in.conversationUpdates.stop()
 
 	in.flushes.Wait()
 	in.messageUpdates.wait()
+	in.messageQueue.wait()
 	in.conversationUpdates.wait()
 	budget.Wait()
 }
@@ -215,8 +225,7 @@ func (in *Ingest) Incoming(ctx context.Context, accountID, conversationRemoteID 
 		in.scheduleMarkRead(conv, 1)
 	}
 
-	in.events.publish(ctx, EventMessageAdded, m)
-	in.events.conversationChanged(ctx, conv.ID, before)
+	in.queueAdded(ctx, conv, m, before)
 
 	if policy.ShouldNotify(arrival) {
 		in.notifier.Notify(policy.Notification(arrival))
@@ -239,8 +248,7 @@ func (in *Ingest) History(ctx context.Context, accountID, conversationRemoteID s
 		return
 	}
 
-	in.events.publish(ctx, EventMessageAdded, m)
-	in.events.conversationChanged(ctx, conv.ID, before)
+	in.queueAdded(ctx, conv, m, before)
 }
 
 // logDroppedOversizedID logs that a message with an oversized remote or
@@ -293,7 +301,7 @@ func (in *Ingest) Deleted(ctx context.Context, accountID string, conversationRem
 		// never reach the UI after its own removal has: that would
 		// resurrect a message the UI just dropped.
 		in.cancelMessageUpdate(m.ID)
-		in.events.publish(ctx, EventMessageRemoved, MessageRemoved{ConversationID: m.ConversationID, MessageID: m.ID})
+		in.queueRemoved(ctx, MessageRemoved{ConversationID: m.ConversationID, MessageID: m.ID})
 	}
 
 	for _, conv := range distinctConversations(deleted) {

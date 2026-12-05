@@ -5,7 +5,11 @@ package app
 // needs to see it, or one sender's name change fanning out across every
 // conversation whose newest message is theirs - publishes at most one
 // event per key per window, carrying the latest state, instead of one
-// per update (see docs/decisions.md).
+// per update (see docs/decisions.md). It also defines messageQueue, the
+// ordered FIFO that message.added and message.removed (and the
+// conversation.updated published alongside an added) flow through,
+// sharing messageUpdates' own byte budget so a reconnect backlog or a
+// history load cannot flood the UI either (see docs/decisions.md).
 
 import (
 	"context"
@@ -19,10 +23,16 @@ import (
 // same key.
 const coalesceWindow = 250 * time.Millisecond
 
-// updateByteBudget caps messageUpdates' total publish bytes per
-// second across every message id, since coalesceWindow alone only
-// bounds one id at a time (see docs/decisions.md).
+// updateByteBudget caps messageUpdates' and messageQueue's combined
+// publish bytes per second, since coalesceWindow alone only bounds one
+// id at a time (see docs/decisions.md).
 const updateByteBudget = 1 << 20 // 1 MiB/s
+
+// messageEventBurst is the shared budget's starting size: larger than
+// its own per-second refill rate, so ordinary traffic (small messages,
+// or the first second of a reconnect) is never visibly delayed waiting
+// for tokens that simply have not been earned yet.
+const messageEventBurst = 2 << 20 // 2 MiB
 
 // budgetRefillInterval is how often a budgeted coalescer's rateBudget
 // tops up and retries what is waiting on it.
@@ -37,12 +47,13 @@ type rateBudget struct {
 	refill int
 }
 
-// newRateBudget returns a rateBudget starting full, so an initial
-// burst up to bytesPerSecond publishes at once.
-func newRateBudget(bytesPerSecond int, interval time.Duration) *rateBudget {
+// newRateBudget returns a rateBudget starting full at burst, so an
+// initial burst up to that many bytes publishes at once; it then
+// refills at bytesPerSecond.
+func newRateBudget(bytesPerSecond, burst int, interval time.Duration) *rateBudget {
 	return &rateBudget{
-		tokens: bytesPerSecond,
-		cap:    bytesPerSecond,
+		tokens: burst,
+		cap:    burst,
 		refill: int(float64(bytesPerSecond) * interval.Seconds()),
 	}
 }
@@ -69,6 +80,91 @@ func (b *rateBudget) tick() {
 	if b.tokens > b.cap {
 		b.tokens = b.cap
 	}
+}
+
+// messageQueueItem is one event waiting in a messageQueue, in the
+// order it was queued.
+type messageQueueItem struct {
+	ctx     context.Context
+	size    int
+	publish func(ctx context.Context)
+}
+
+// messageQueue is a strict FIFO of events sharing one rateBudget: an
+// item at the head that cannot afford to publish holds every item
+// behind it, so nothing can ever jump ahead of it. Unlike coalescer,
+// it never collapses or drops an item - message.added and
+// message.removed must each reach the UI exactly once (see
+// docs/decisions.md) - so it carries no per-key state at all, just
+// insertion order.
+type messageQueue struct {
+	budget *rateBudget
+
+	mu    sync.Mutex
+	items []*messageQueueItem
+	wg    sync.WaitGroup
+}
+
+// newMessageQueue returns an empty messageQueue spending from budget.
+func newMessageQueue(budget *rateBudget) *messageQueue {
+	return &messageQueue{budget: budget}
+}
+
+// enqueue appends one event to the queue's tail, carrying size as its
+// cost against budget, and tries to drain right away: an event that
+// fits the budget on arrival - the common case for ordinary-sized
+// traffic - publishes before enqueue returns rather than waiting for
+// the next refill tick. ctx is stored via context.WithoutCancel so a
+// caller that has moved on cannot cancel a still-queued publish.
+func (q *messageQueue) enqueue(ctx context.Context, size int, publish func(ctx context.Context)) {
+	q.mu.Lock()
+	q.items = append(q.items, &messageQueueItem{ctx: context.WithoutCancel(ctx), size: size, publish: publish})
+	q.mu.Unlock()
+
+	q.drain()
+}
+
+// drain publishes items oldest first while the budget allows, stopping
+// at the first one it cannot yet afford: that item keeps its place at
+// the head, so a later, smaller item can never overtake it. Called by
+// enqueue and after every budget refill.
+func (q *messageQueue) drain() {
+	for {
+		q.mu.Lock()
+
+		if len(q.items) == 0 {
+			q.mu.Unlock()
+			return
+		}
+
+		item := q.items[0]
+		if !q.budget.take(item.size) {
+			q.mu.Unlock()
+			return
+		}
+
+		q.items = q.items[1:]
+		q.mu.Unlock()
+
+		q.wg.Add(1)
+		item.publish(item.ctx)
+		q.wg.Done()
+	}
+}
+
+// stop drops every item still queued without publishing it, for
+// shutdown: the UI connection is going away too, so there is nothing
+// left to deliver it to.
+func (q *messageQueue) stop() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+
+	q.items = nil
+}
+
+// wait blocks until every publish already in flight has finished.
+func (q *messageQueue) wait() {
+	q.wg.Wait()
 }
 
 // coalescedUpdate is one key's coalesced event. timer is nil once its
@@ -106,7 +202,8 @@ func newCoalescer[T any](window time.Duration, publish func(ctx context.Context,
 
 // newBudgetedCoalescer is newCoalescer plus a shared rateBudget: a key
 // that cannot afford to publish once its window elapses waits in a
-// FIFO queue instead, retried as the budget refills (see runBudget).
+// FIFO queue instead, retried as the budget refills (see
+// Ingest.runEventBudget).
 func newBudgetedCoalescer[T any](window time.Duration, budget *rateBudget, size func(T) int, publish func(ctx context.Context, key string, state T)) *coalescer[T] {
 	c := newCoalescer(window, publish)
 	c.budget = budget
@@ -168,7 +265,7 @@ func (c *coalescer[T]) flush(key string) {
 
 // drain publishes ready's keys, oldest first, while the budget
 // allows: one it cannot afford keeps its place, so nothing overtakes
-// it. Called by runBudget after every refill.
+// it. Called by Ingest.runEventBudget after every refill.
 func (c *coalescer[T]) drain() {
 	for {
 		c.mu.Lock()
@@ -196,28 +293,6 @@ func (c *coalescer[T]) drain() {
 		c.mu.Unlock()
 
 		c.publish(p.ctx, key, p.state)
-	}
-}
-
-// runBudget refills budget on a ticker and retries ready after each
-// refill, for the life of ctx; a no-op for a coalescer with no
-// budget. Ingest.Run starts this for messageUpdates alone.
-func (c *coalescer[T]) runBudget(ctx context.Context) {
-	if c.budget == nil {
-		return
-	}
-
-	ticker := time.NewTicker(budgetRefillInterval)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			c.budget.tick()
-			c.drain()
-		}
 	}
 }
 
@@ -255,16 +330,38 @@ func (c *coalescer[T]) stop() {
 
 // wait blocks until every flush already in flight has finished.
 // drain's own publishes need no separate wait: Ingest.Run joins
-// runBudget's goroutine directly.
+// runEventBudget's goroutine directly.
 func (c *coalescer[T]) wait() {
 	c.wg.Wait()
 }
 
-// runMessageUpdateBudget starts messageUpdates' budget-refill loop for
-// the life of ctx; Run joins the returned WaitGroup before returning.
-func (in *Ingest) runMessageUpdateBudget(ctx context.Context) *sync.WaitGroup {
+// runEventBudget refills the shared byte budget on a ticker, for the
+// life of ctx, and retries whatever messageQueue and messageUpdates
+// are each holding back. messageQueue drains first every tick: an
+// added event is always queued no later than its own message's
+// update (scheduleMessageUpdate is only ever called for a message
+// already saved, which means its added event was already enqueued),
+// so giving it first claim on a tight budget keeps it published at or
+// before that update whenever both are waiting (see
+// docs/decisions.md). Run joins the returned WaitGroup before
+// returning.
+func (in *Ingest) runEventBudget(ctx context.Context, budget *rateBudget) *sync.WaitGroup {
 	var wg sync.WaitGroup
-	wg.Go(func() { in.messageUpdates.runBudget(ctx) })
+	wg.Go(func() {
+		ticker := time.NewTicker(budgetRefillInterval)
+		defer ticker.Stop()
+
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				budget.tick()
+				in.messageQueue.drain()
+				in.messageUpdates.drain()
+			}
+		}
+	})
 	return &wg
 }
 
@@ -308,4 +405,60 @@ func (in *Ingest) cancelMessageUpdate(id string) {
 // re-reading it at flush time.
 func (in *Ingest) scheduleConversationUpdate(ctx context.Context, conversationID string) {
 	in.conversationUpdates.schedule(ctx, conversationID, struct{}{})
+}
+
+// queueAdded enqueues a message.added event for m, then the
+// conversation.updated (and unread.changed, if it moved) that goes
+// with it, both against the shared byte budget: Incoming and History
+// call this in place of publishing either directly, so a backlog of
+// large messages paces through the same budget messageUpdates already
+// shares, rather than reaching the UI all at once (see
+// docs/decisions.md). Queuing the pair as two items, in this order,
+// keeps the conversation's own summary behind the message that
+// changed it without having to re-read the conversation until the
+// summary's own turn comes up.
+func (in *Ingest) queueAdded(ctx context.Context, conv domain.Conversation, m domain.Message, unreadBefore int) {
+	in.messageQueue.enqueue(ctx, messageUpdateSize(m), func(ctx context.Context) {
+		in.events.publish(ctx, EventMessageAdded, m)
+	})
+	in.messageQueue.enqueue(ctx, conversationEventSize(conv), func(ctx context.Context) {
+		in.events.conversationChanged(ctx, conv.ID, unreadBefore)
+	})
+}
+
+// conversationEventSize estimates the shared budget's cost for the
+// conversation.updated queueAdded sends: a conversation's own summary
+// carries no message body, so this is only ever a rough, small
+// estimate off the conversation as last read, not the freshly changed
+// summary queueAdded's own closure re-reads and actually publishes.
+func conversationEventSize(conv domain.Conversation) int {
+	n, err := domain.EncodedSize(conv)
+	if err != nil {
+		return domain.MaxMessageEventBytes
+	}
+
+	return n
+}
+
+// queueRemoved enqueues a message.removed event against the shared
+// budget, behind any added event for the same message still waiting
+// in it, so a removal can never overtake - and so get told to the UI
+// before - the add it is removing (see docs/decisions.md). Deleted
+// calls this in place of publishing directly.
+func (in *Ingest) queueRemoved(ctx context.Context, data MessageRemoved) {
+	in.messageQueue.enqueue(ctx, messageRemovedSize(data), func(ctx context.Context) {
+		in.events.publish(ctx, EventMessageRemoved, data)
+	})
+}
+
+// messageRemovedSize is queueRemoved's size function: a MessageRemoved
+// carries only two ids, so EncodedSize only errors if that ever stops
+// holding plain JSON-safe values.
+func messageRemovedSize(data MessageRemoved) int {
+	n, err := domain.EncodedSize(data)
+	if err != nil {
+		return domain.MaxMessageEventBytes
+	}
+
+	return n
 }
