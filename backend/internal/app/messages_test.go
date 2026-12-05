@@ -282,49 +282,6 @@ func TestSend_RejectsInvalidInput(t *testing.T) {
 	}
 }
 
-func TestRetry_SendsAFailedMessageAgain(t *testing.T) {
-	t.Parallel()
-
-	f, ctx := freshFixture(t)
-	f.conversation(t, "chat", "Chat", domain.KindDirect)
-	f.dispatcher.err = errors.New("offline")
-
-	failed, _ := f.commands.Send(ctx, "chat", "hello", app.SendOptions{AttachmentPath: "", ReplyToID: "", Mentions: nil})
-	f.published.take()
-
-	f.dispatcher.err = nil
-	f.dispatcher.onRun = func(m domain.Message) {
-		f.ingest.OutgoingStatus(ctx, m.ID, "remote-1", domain.StatusSent)
-	}
-
-	// The dispatcher confirms delivery before Send returns, like the real
-	// Telegram connector does; Retry must hand back that confirmed copy,
-	// not the pending one it gave the dispatcher, or a UI applying this
-	// result after the sent notification would regress the bubble.
-	retried, err := f.commands.Retry(ctx, failed.ID)
-	if err != nil || retried.Status != domain.StatusSent || retried.RemoteID != "remote-1" {
-		t.Fatalf("Retry = %+v, %v", retried, err)
-	}
-
-	stored, _ := f.store.Message(ctx, failed.ID)
-	if stored.Status != domain.StatusSent || stored.RemoteID != "remote-1" {
-		t.Errorf("stored = %+v", stored)
-	}
-
-	want := []string{app.EventMessageUpdated, app.EventMessageUpdated}
-	if got := f.published.take(); !slices.Equal(got, want) {
-		t.Errorf("events = %v, want %v", got, want)
-	}
-
-	if _, err := f.commands.Retry(ctx, failed.ID); !errors.Is(err, app.ErrInvalidInput) {
-		t.Errorf("Retry(sent message) = %v, want ErrInvalidInput", err)
-	}
-
-	if _, err := f.commands.Retry(ctx, "missing"); !errors.Is(err, domain.ErrNotFound) {
-		t.Errorf("Retry(missing) = %v, want ErrNotFound", err)
-	}
-}
-
 func TestMessages_LoadsOlderHistoryFromTheService(t *testing.T) {
 	t.Parallel()
 

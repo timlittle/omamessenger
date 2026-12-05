@@ -402,10 +402,12 @@ func (in *Ingest) DisappearingTimer(ctx context.Context, accountID, conversation
 }
 
 // OutgoingStatus records the service's id for a sent message and
-// publishes its delivery progress. Late or out-of-order receipts are
-// ignored. Once delivery is confirmed (sent, delivered or read), the
-// message will never be retried, so its outgoing attachment, if any, is
-// dropped (see retireOutgoingAttachment).
+// publishes its delivery progress, coalesced (see scheduleMessageUpdate)
+// since a service can repeat or race a receipt far faster than the UI
+// needs to see it. Late or out-of-order receipts are ignored. Once
+// delivery is confirmed (sent, delivered or read), the message will
+// never be retried, so its outgoing attachment, if any, is dropped (see
+// retireOutgoingAttachment).
 func (in *Ingest) OutgoingStatus(ctx context.Context, localMessageID, remoteID, status string) {
 	if remoteID != "" {
 		_ = in.store.SetMessageRemoteID(ctx, localMessageID, remoteID) // see the Ingest comment on dropped errors
@@ -416,7 +418,7 @@ func (in *Ingest) OutgoingStatus(ctx context.Context, localMessageID, remoteID, 
 		return
 	}
 
-	in.events.publish(ctx, EventMessageUpdated, m)
+	in.scheduleMessageUpdate(ctx, m)
 	in.retireOutgoingAttachment(ctx, m)
 }
 

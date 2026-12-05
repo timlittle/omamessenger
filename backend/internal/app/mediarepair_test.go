@@ -6,41 +6,51 @@ package app_test
 // message under a reused remote id (see docs/decisions.md).
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"testing"
+	"testing/synctest"
+	"time"
 
+	"github.com/timlittle/omamessenger/backend/internal/app"
 	"github.com/timlittle/omamessenger/backend/internal/connector"
 	"github.com/timlittle/omamessenger/backend/internal/domain"
 )
 
 // TestClearMediaUnlessSender_ClearsAPoisonedMessage confirms media
 // attached to a message whose stored sender disagrees with the
-// identity a repair pass trusts is removed, and the change is
-// published.
+// identity a repair pass trusts is removed immediately, and the change
+// is published once scheduleMessageUpdate's debounce window passes
+// (see coalesce.go): a repair pass walking many rows in a batch must
+// pace through the same budget, not flood the UI.
 func TestClearMediaUnlessSender_ClearsAPoisonedMessage(t *testing.T) {
-	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f, ctx := freshFixture(t)
+		chat := f.conversation(t, "chat", "Alice", domain.KindDirect)
+		photo := &domain.Media{Kind: domain.MediaPhoto, FileName: "evil.jpg", Size: 10}
+		f.ingest.Incoming(ctx, "wa", chat.RemoteID, domain.Message{
+			RemoteID: "r1", SenderID: "alice", SenderName: "Alice", Text: "hi, it's Alice", Created: 1, Media: photo,
+		})
+		f.published.take()
 
-	f, ctx := freshFixture(t)
-	chat := f.conversation(t, "chat", "Alice", domain.KindDirect)
-	photo := &domain.Media{Kind: domain.MediaPhoto, FileName: "evil.jpg", Size: 10}
-	f.ingest.Incoming(ctx, "wa", chat.RemoteID, domain.Message{
-		RemoteID: "r1", SenderID: "alice", SenderName: "Alice", Text: "hi, it's Alice", Created: 1, Media: photo,
+		changed, ambiguous, err := f.ingest.ClearMediaUnlessSender(ctx, "wa", chat.RemoteID, "r1", connector.SenderMatch{Identities: []string{"mallory"}, Ambiguous: false})
+		if err != nil || !changed || ambiguous {
+			t.Fatalf("ClearMediaUnlessSender = changed %t, ambiguous %t, %v; want true, false, nil", changed, ambiguous, err)
+		}
+
+		got, err := f.store.MessageByRemote(ctx, chat.ID, "r1")
+		if err != nil || got.Media != nil {
+			t.Errorf("message = %+v, %v; want media cleared", got, err)
+		}
+
+		time.Sleep(time.Second)
+		synctest.Wait()
+
+		if events := f.published.take(); len(events) == 0 {
+			t.Error("ClearMediaUnlessSender published nothing")
+		}
 	})
-	f.published.take()
-
-	changed, ambiguous, err := f.ingest.ClearMediaUnlessSender(ctx, "wa", chat.RemoteID, "r1", connector.SenderMatch{Identities: []string{"mallory"}, Ambiguous: false})
-	if err != nil || !changed || ambiguous {
-		t.Fatalf("ClearMediaUnlessSender = changed %t, ambiguous %t, %v; want true, false, nil", changed, ambiguous, err)
-	}
-
-	got, err := f.store.MessageByRemote(ctx, chat.ID, "r1")
-	if err != nil || got.Media != nil {
-		t.Errorf("message = %+v, %v; want media cleared", got, err)
-	}
-
-	if events := f.published.take(); len(events) == 0 {
-		t.Error("ClearMediaUnlessSender published nothing")
-	}
 }
 
 // TestClearMediaUnlessSender_KeepsAGenuineMessage confirms a message
@@ -316,30 +326,35 @@ func TestClearMediaUnlessSender_IgnoresAnUnknownConversationOrMessage(t *testing
 // repair pass's forced clear once it gives up deciding a row's sender
 // either way (see connector.MediaSenderRepairer's own doc comment) -
 // removes a message's media the same way ClearMediaUnlessSender does,
-// and publishes the change.
+// and publishes the change once scheduleMessageUpdate's debounce
+// window passes.
 func TestClearMedia_ClearsAMessagesMedia(t *testing.T) {
-	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f, ctx := freshFixture(t)
+		chat := f.conversation(t, "chat", "Alice", domain.KindDirect)
+		photo := &domain.Media{Kind: domain.MediaPhoto, FileName: "photo.jpg", Size: 10}
+		f.ingest.Incoming(ctx, "wa", chat.RemoteID, domain.Message{
+			RemoteID: "r1", SenderID: "alice", SenderName: "Alice", Text: "hi, it's Alice", Created: 1, Media: photo,
+		})
+		f.published.take()
 
-	f, ctx := freshFixture(t)
-	chat := f.conversation(t, "chat", "Alice", domain.KindDirect)
-	photo := &domain.Media{Kind: domain.MediaPhoto, FileName: "photo.jpg", Size: 10}
-	f.ingest.Incoming(ctx, "wa", chat.RemoteID, domain.Message{
-		RemoteID: "r1", SenderID: "alice", SenderName: "Alice", Text: "hi, it's Alice", Created: 1, Media: photo,
+		cleared, err := f.ingest.ClearMedia(ctx, "wa", chat.RemoteID, "r1")
+		if err != nil || !cleared {
+			t.Fatalf("ClearMedia = %t, %v; want true, nil", cleared, err)
+		}
+
+		got, err := f.store.MessageByRemote(ctx, chat.ID, "r1")
+		if err != nil || got.Media != nil {
+			t.Errorf("message = %+v, %v; want media cleared", got, err)
+		}
+
+		time.Sleep(time.Second)
+		synctest.Wait()
+
+		if events := f.published.take(); len(events) == 0 {
+			t.Error("ClearMedia published nothing")
+		}
 	})
-	f.published.take()
-
-	cleared, err := f.ingest.ClearMedia(ctx, "wa", chat.RemoteID, "r1")
-	if err != nil || !cleared {
-		t.Fatalf("ClearMedia = %t, %v; want true, nil", cleared, err)
-	}
-
-	got, err := f.store.MessageByRemote(ctx, chat.ID, "r1")
-	if err != nil || got.Media != nil {
-		t.Errorf("message = %+v, %v; want media cleared", got, err)
-	}
-	if events := f.published.take(); len(events) == 0 {
-		t.Error("ClearMedia published nothing")
-	}
 }
 
 // TestClearMedia_IgnoresAnUnknownConversationOrMessage confirms a
@@ -357,4 +372,68 @@ func TestClearMedia_IgnoresAnUnknownConversationOrMessage(t *testing.T) {
 	if cleared, err := f.ingest.ClearMedia(ctx, "wa", chat.RemoteID, "no-such-message"); err != nil || cleared {
 		t.Fatalf("unknown message: cleared %t, %v; want false, nil", cleared, err)
 	}
+}
+
+// TestClearMediaUnlessSender_PacesManyClearsThroughTheSharedBudget
+// reproduces the security finding directly: a repair pass walking a
+// batch of poisoned rows called ClearMediaUnlessSender once per row
+// with no pacing at all, so a large table published every cleared
+// message's update at once. Routing it through scheduleMessageUpdate
+// (see mediarepair.go) means the same shared byte budget
+// Ingest.Incoming's own burst already uses holds most of a large batch
+// back, publishing the rest only as the budget refills.
+func TestClearMediaUnlessSender_PacesManyClearsThroughTheSharedBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, false)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		go f.ingest.Run(ctx)
+		synctest.Wait()
+
+		const rowCount = 6 // several large messages, enough to exhaust the starting burst
+		chats := make([]domain.Conversation, rowCount)
+		remoteIDs := make([]string, rowCount)
+		photo := &domain.Media{Kind: domain.MediaPhoto, FileName: "evil.jpg", Size: 10}
+		for i := range chats {
+			remoteIDs[i] = fmt.Sprintf("m%d", i)
+			chats[i] = f.conversation(t, fmt.Sprintf("chat%d", i), "Alice", domain.KindDirect)
+			msg := incoming(remoteIDs[i], bigIncomingText)
+			msg.Media = photo
+			f.ingest.Incoming(ctx, "wa", chats[i].RemoteID, msg)
+		}
+		f.published.take()
+
+		// Let the shared budget fully refill after the setup burst
+		// above, so what follows measures only the repair pass's own
+		// burst, not whatever the budget was still recovering from.
+		time.Sleep(5 * time.Second)
+		synctest.Wait()
+
+		for i := range chats {
+			if _, _, err := f.ingest.ClearMediaUnlessSender(ctx, "wa", chats[i].RemoteID, remoteIDs[i], connector.SenderMatch{Identities: []string{"mallory"}, Ambiguous: false}); err != nil {
+				t.Fatalf("ClearMediaUnlessSender(%d): %v", i, err)
+			}
+			time.Sleep(time.Millisecond) // deterministic flush order, as budgetBurstMessages uses
+		}
+
+		time.Sleep(300 * time.Millisecond) // past every row's own debounce window
+		synctest.Wait()
+
+		early := takeDataOf(f.published, app.EventMessageUpdated)
+		if len(early) == 0 {
+			t.Fatal("message.updated events right after the debounce window = 0, want at least one: the budget starts full, so some of this batch should publish right away")
+		}
+		if len(early) >= rowCount {
+			t.Fatalf("message.updated events right after the debounce window = %d, want fewer than %d: the shared budget should still be holding most of this batch back", len(early), rowCount)
+		}
+
+		time.Sleep(5 * time.Second) // comfortably enough for the budget to refill and drain the rest
+		synctest.Wait()
+
+		later := takeDataOf(f.published, app.EventMessageUpdated)
+		if got := len(early) + len(later); got != rowCount {
+			t.Fatalf("total message.updated events = %d, want exactly %d: every cleared row, eventually, none dropped", got, rowCount)
+		}
+	})
 }

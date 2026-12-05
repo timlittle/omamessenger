@@ -56,7 +56,7 @@ func (in *Ingest) ClearMediaUnlessSender(ctx context.Context, accountID, convers
 
 	updated := before
 	updated.Media = nil
-	in.events.publish(ctx, EventMessageUpdated, updated)
+	in.scheduleMessageUpdate(ctx, updated)
 
 	return true, false, nil
 }
@@ -84,7 +84,7 @@ func (in *Ingest) ClearMedia(ctx context.Context, accountID, conversationRemoteI
 
 	updated := before
 	updated.Media = nil
-	in.events.publish(ctx, EventMessageUpdated, updated)
+	in.scheduleMessageUpdate(ctx, updated)
 
 	return true, nil
 }

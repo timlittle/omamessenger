@@ -482,21 +482,28 @@ func TestContactAndConversation_AreRecorded(t *testing.T) {
 	}
 }
 
+// TestOutgoingStatus_PublishesForwardProgressOnly confirms the store
+// update is immediate, while the event it publishes is coalesced (see
+// scheduleMessageUpdate), the same as a reaction or edit update: a
+// service repeating or racing a receipt cannot flood the UI.
 func TestOutgoingStatus_PublishesForwardProgressOnly(t *testing.T) {
-	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f, ctx := freshFixture(t)
+		f.conversation(t, "chat", "Chat", domain.KindDirect)
+		m, _ := f.commands.Send(ctx, "chat", "hi", app.SendOptions{AttachmentPath: "", ReplyToID: "", Mentions: nil})
+		f.published.take()
 
-	f, ctx := freshFixture(t)
-	f.conversation(t, "chat", "Chat", domain.KindDirect)
-	m, _ := f.commands.Send(ctx, "chat", "hi", app.SendOptions{AttachmentPath: "", ReplyToID: "", Mentions: nil})
-	f.published.take()
+		f.ingest.OutgoingStatus(ctx, m.ID, "remote-1", domain.StatusRead)
+		f.ingest.OutgoingStatus(ctx, m.ID, "", domain.StatusDelivered) // late receipt
+		f.ingest.OutgoingStatus(ctx, "missing", "", domain.StatusSent)
 
-	f.ingest.OutgoingStatus(ctx, m.ID, "remote-1", domain.StatusRead)
-	f.ingest.OutgoingStatus(ctx, m.ID, "", domain.StatusDelivered) // late receipt
-	f.ingest.OutgoingStatus(ctx, "missing", "", domain.StatusSent)
+		time.Sleep(time.Second)
+		synctest.Wait()
 
-	if got := f.published.take(); !slices.Equal(got, []string{app.EventMessageUpdated}) {
-		t.Errorf("events = %v", got)
-	}
+		if got := f.published.take(); !slices.Equal(got, []string{app.EventMessageUpdated}) {
+			t.Errorf("events = %v", got)
+		}
+	})
 }
 
 // TestIncoming_NotifiesWithNoNameOrTextByDefault confirms a notification

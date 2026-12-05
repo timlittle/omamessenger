@@ -361,7 +361,9 @@ func New(d Deps) (*Commands, *Ingest) {
 	state := &uiState{settings: DefaultSettings()}
 	retries := newRetrier(d.Store)
 	scheduled := newScheduledSender(d.Store)
-	sweep := newExpirySweeper(d.Store, events, d.Outgoing, d.Cache, d.Logger)
+
+	mb := newMessageBudget()
+	sweep := newExpirySweeper(d, events, mb)
 	events.wake = sweep.noticeArmed
 
 	commands := &Commands{
@@ -399,28 +401,29 @@ func New(d Deps) (*Commands, *Ingest) {
 		commands.spell.SetLanguage(state.settings.SpellLanguage)
 	}
 
-	ingest := newIngest(d, events, state, retries)
+	ingest := newIngest(d, events, state, retries, mb)
 	commands.ingest = ingest
 
 	return commands, ingest
 }
 
 // newIngest builds Ingest with its message.updated and
-// conversation.updated coalescers, plus messageQueue, (see
+// conversation.updated coalescers, sharing mb's budget and queue with
+// the expiry sweeper (see New) rather than keeping its own (see
 // coalesce.go). messageUpdates and messageQueue share one byte
 // budget, since both republish a whole message, or a message's own
 // conversation summary, on each call.
-func newIngest(d Deps, events *events, state *uiState, retries *retrier) *Ingest {
+func newIngest(d Deps, events *events, state *uiState, retries *retrier, mb *messageBudget) *Ingest {
 	ingest := &Ingest{
 		store: d.Store, notifier: d.Notifier, dispatcher: d.Dispatcher, events: events, ui: state,
 		outgoing: d.Outgoing, cache: d.Cache, logger: d.Logger, retries: retries, limiter: d.Limiter,
 		drops: newDropLog(),
 	}
-	ingest.eventBudget = newRateBudget(updateByteBudget, messageEventBurst, budgetRefillInterval)
+	ingest.eventBudget = mb.rate
 	ingest.messageUpdates = newBudgetedCoalescer(coalesceWindow, ingest.eventBudget, messageUpdateSize, func(ctx context.Context, _ string, msg domain.Message) {
 		ingest.events.publish(ctx, EventMessageUpdated, msg)
 	})
-	ingest.messageQueue = newMessageQueue(ingest.eventBudget)
+	ingest.messageQueue = mb.queue
 	ingest.conversationUpdates = newCoalescer(coalesceWindow, func(ctx context.Context, id string, _ struct{}) {
 		if _, err := ingest.events.publishConversation(ctx, id); err != nil {
 			return

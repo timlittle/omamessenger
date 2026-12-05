@@ -110,6 +110,21 @@ func newMessageQueue(budget *rateBudget) *messageQueue {
 	return &messageQueue{budget: budget}
 }
 
+// messageBudget bundles the shared rate budget and FIFO queue Ingest
+// and the expiry sweeper both publish message events through: both can
+// change many stored messages at once with no user action behind it,
+// so neither may flood the UI on its own (see docs/decisions.md).
+type messageBudget struct {
+	rate  *rateBudget
+	queue *messageQueue
+}
+
+// newMessageBudget returns a fresh messageBudget, starting full.
+func newMessageBudget() *messageBudget {
+	rate := newRateBudget(updateByteBudget, messageEventBurst, budgetRefillInterval)
+	return &messageBudget{rate: rate, queue: newMessageQueue(rate)}
+}
+
 // enqueue appends one event to the queue's tail, carrying size as its
 // cost against budget, and tries to drain right away: an event that
 // fits the budget on arrival - the common case for ordinary-sized

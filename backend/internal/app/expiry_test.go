@@ -3,6 +3,7 @@ package app_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -173,6 +174,68 @@ func TestRunExpirySweeper_KeepsAPendingExpiryAcrossARestart(t *testing.T) {
 
 		if _, err := f.store.Message(ctx, "m1"); !errors.Is(err, domain.ErrNotFound) {
 			t.Fatalf("Message() err = %v, want ErrNotFound once the message expired", err)
+		}
+	})
+}
+
+// TestRunExpirySweeper_PacesALargeBacklogThroughTheSharedBudget
+// reproduces the security finding directly: the sweeper used to
+// publish every expired message's removal straight away, with no
+// pacing, so a restart carrying a large disappearing-message backlog
+// could flood the UI. Now it enqueues through the same shared byte
+// budget Ingest's own added, updated and removed events already share
+// (see expiry.go), so a removal due while that budget is still busy
+// with an earlier backlog must wait its turn rather than jump ahead
+// of it.
+func TestRunExpirySweeper_PacesALargeBacklogThroughTheSharedBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, false)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		go f.ingest.Run(ctx)
+		stop := runExpirySweeper(ctx, cancel, f.commands)
+		defer stop()
+		synctest.Wait()
+
+		// A backlog well over the shared budget's starting burst, so
+		// most of it is still queued, draining over several seconds,
+		// once the loop below finishes.
+		const burstCount = 14
+		for i := range burstCount {
+			chat := f.conversation(t, fmt.Sprintf("chat%d", i), "Alex", domain.KindDirect)
+			f.ingest.Incoming(ctx, "wa", chat.RemoteID, incoming(fmt.Sprintf("m%d", i), bigIncomingText))
+			time.Sleep(time.Millisecond) // deterministic flush order
+		}
+
+		early := takeDataOf(f.published, app.EventMessageAdded)
+		if len(early) >= burstCount {
+			t.Fatalf("message.added events right after the burst = %d, want fewer than %d: most of it should still be queued", len(early), burstCount)
+		}
+
+		// A disappearing message due in a second, landing while the
+		// backlog above is still draining.
+		expConv := f.conversation(t, "expiring", "Robin", domain.KindDirect)
+		if _, err := f.store.SetDisappearingTimer(ctx, expConv.ID, 1); err != nil {
+			t.Fatalf("SetDisappearingTimer: %v", err)
+		}
+		if _, err := f.commands.Send(ctx, expConv.ID, "bye", app.SendOptions{}); err != nil {
+			t.Fatalf("Send: %v", err)
+		}
+		f.published.take() // forget the send's own message.added and conversation.updated
+
+		time.Sleep(2 * time.Second) // past the 1s timer, well before the backlog above finishes draining
+		synctest.Wait()
+
+		if got := takeDataOf(f.published, app.EventMessageRemoved); len(got) != 0 {
+			t.Fatalf("message.removed published = %d, want none yet: it must queue behind the still-draining backlog on the shared budget, not jump ahead of it", len(got))
+		}
+
+		time.Sleep(10 * time.Second) // comfortably enough for the budget to drain everything
+		synctest.Wait()
+
+		if got := takeDataOf(f.published, app.EventMessageRemoved); len(got) != 1 {
+			t.Fatalf("message.removed published = %d, want exactly 1 once the budget had time to drain", len(got))
 		}
 	})
 }
