@@ -363,7 +363,10 @@ func New(d Deps) (*Commands, *Ingest) {
 	scheduled := newScheduledSender(d.Store)
 
 	mb := newMessageBudget()
-	sweep := newExpirySweeper(d, events, mb)
+	conversationUpdates := newCoalescer(coalesceWindow, func(ctx context.Context, id string, unreadBefore int) {
+		events.conversationChanged(ctx, id, unreadBefore)
+	})
+	sweep := newExpirySweeper(d, events, mb, conversationUpdates)
 	events.wake = sweep.noticeArmed
 
 	commands := &Commands{
@@ -401,19 +404,19 @@ func New(d Deps) (*Commands, *Ingest) {
 		commands.spell.SetLanguage(state.settings.SpellLanguage)
 	}
 
-	ingest := newIngest(d, events, state, retries, mb)
+	ingest := newIngest(d, events, state, retries, mb, conversationUpdates)
 	commands.ingest = ingest
 
 	return commands, ingest
 }
 
-// newIngest builds Ingest with its message.updated and
-// conversation.updated coalescers, sharing mb's budget and queue with
-// the expiry sweeper (see New) rather than keeping its own (see
-// coalesce.go). messageUpdates and messageQueue share one byte
-// budget, since both republish a whole message, or a message's own
-// conversation summary, on each call.
-func newIngest(d Deps, events *events, state *uiState, retries *retrier, mb *messageBudget) *Ingest {
+// newIngest builds Ingest with its message.updated coalescer, sharing
+// mb's budget and queue, and conversationUpdates' conversation.updated
+// coalescer, with the expiry sweeper (see New) rather than keeping its
+// own (see coalesce.go). messageUpdates and messageQueue share one
+// byte budget, since both republish a whole message, or a message's
+// own conversation summary, on each call.
+func newIngest(d Deps, events *events, state *uiState, retries *retrier, mb *messageBudget, conversationUpdates *coalescer[int]) *Ingest {
 	ingest := &Ingest{
 		store: d.Store, notifier: d.Notifier, dispatcher: d.Dispatcher, events: events, ui: state,
 		outgoing: d.Outgoing, cache: d.Cache, logger: d.Logger, retries: retries, limiter: d.Limiter,
@@ -426,9 +429,7 @@ func newIngest(d Deps, events *events, state *uiState, retries *retrier, mb *mes
 	}, func(ctx context.Context, _ string, msg domain.Message) {
 		ingest.events.publish(ctx, EventMessageUpdated, msg)
 	})
-	ingest.conversationUpdates = newCoalescer(coalesceWindow, func(ctx context.Context, id string, unreadBefore int) {
-		ingest.events.conversationChanged(ctx, id, unreadBefore)
-	})
+	ingest.conversationUpdates = conversationUpdates
 
 	return ingest
 }

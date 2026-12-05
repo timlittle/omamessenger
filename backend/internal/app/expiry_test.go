@@ -239,3 +239,69 @@ func TestRunExpirySweeper_PacesALargeBacklogThroughTheSharedBudget(t *testing.T)
 		}
 	})
 }
+
+// TestRunExpirySweeper_CoalescesConversationUpdatesFromAnExpiryFlood
+// reproduces the security finding that a sender can arm thousands of
+// disappearing messages in the same conversation to fall due together
+// (or let a restart find them all already due) and have the sweeper
+// publish one uncoalesced conversation.updated and unread.changed pair
+// per message. The sweep now schedules one coalesced update per
+// distinct conversation per sweep instead, the same coalescer Deleted
+// already uses for its own flood of single-message deletes.
+func TestRunExpirySweeper_CoalescesConversationUpdatesFromAnExpiryFlood(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, false)
+		ctx, cancel := context.WithCancel(t.Context())
+		conv := f.conversation(t, "chat", "Chat", domain.KindDirect)
+
+		now := time.Now().UnixMilli()
+		const floodCount = 2000
+		for i := range floodCount {
+			id := fmt.Sprintf("m%d", i)
+			if _, _, err := f.store.AddMessage(ctx, domain.Message{
+				ID: id, ConversationID: conv.ID, RemoteID: id, Text: "gone soon",
+				Status: domain.StatusReceived, Created: now, ExpireAfter: 5,
+			}); err != nil {
+				t.Fatalf("add message %s: %v", id, err)
+			}
+		}
+		f.published.take() // forget every message.added and conversation.updated from the setup above
+
+		stop := runExpirySweeper(ctx, cancel, f.commands)
+		defer stop()
+		synctest.Wait()
+
+		time.Sleep(6 * time.Second)
+		synctest.Wait()
+		time.Sleep(10 * time.Second) // comfortably enough for the shared budget to drain every removal
+		synctest.Wait()
+
+		// take() reads every event published so far in one pass:
+		// takeDataOf resets the whole publisher, so taking one event
+		// name at a time would lose the others' counts.
+		names := f.published.take()
+		var removed, convUpdated, unreadChanged int
+		for _, n := range names {
+			switch n {
+			case app.EventMessageRemoved:
+				removed++
+			case app.EventConversationUpdated:
+				convUpdated++
+			case app.EventUnreadChanged:
+				unreadChanged++
+			}
+		}
+
+		if removed != floodCount {
+			t.Fatalf("message.removed published = %d, want %d once every expired message drained", removed, floodCount)
+		}
+
+		if convUpdated > 5 {
+			t.Fatalf("conversation.updated published = %d, want only a few coalesced updates for one conversation's flood, not one per message", convUpdated)
+		}
+
+		if unreadChanged > 5 {
+			t.Fatalf("unread.changed published = %d, want only a few coalesced updates for one conversation's flood, not one per message", unreadChanged)
+		}
+	})
+}
