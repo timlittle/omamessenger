@@ -13,6 +13,8 @@ import (
 	"image"
 	"image/png"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/timlittle/omamessenger/backend/internal/app"
 	"github.com/timlittle/omamessenger/backend/internal/domain"
@@ -94,25 +96,27 @@ func TestHistory_PublishesVerifiedThumbDimensions(t *testing.T) {
 // a live message gets, so a sender cannot re-arm the box-only decode
 // bomb by editing an older message (see docs/decisions.md).
 func TestEdited_PublishesVerifiedThumbDimensions(t *testing.T) {
-	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, false)
+		ctx := t.Context()
+		chat := f.conversation(t, "chat", "Alex", domain.KindDirect)
+		f.ingest.Incoming(ctx, "wa", chat.RemoteID, incoming("e1", "first"))
+		f.published.take()
 
-	f := newFixture(t, false)
-	ctx := t.Context()
-	chat := f.conversation(t, "chat", "Alex", domain.KindDirect)
-	f.ingest.Incoming(ctx, "wa", chat.RemoteID, incoming("e1", "first"))
-	f.published.take()
+		f.ingest.Edited(ctx, "wa", chat.RemoteID, domain.Message{
+			RemoteID: "e1", SenderID: "alex", Text: "now with a photo",
+			Media: &domain.Media{Kind: domain.MediaPhoto, Thumb: fakeThumb(t, 8, 8), Width: 60000, Height: 1},
+		})
+		time.Sleep(time.Second)
+		synctest.Wait()
 
-	f.ingest.Edited(ctx, "wa", chat.RemoteID, domain.Message{
-		RemoteID: "e1", SenderID: "alex", Text: "now with a photo",
-		Media: &domain.Media{Kind: domain.MediaPhoto, Thumb: fakeThumb(t, 8, 8), Width: 60000, Height: 1},
+		published, ok := f.published.lastOf(app.EventMessageUpdated).(domain.Message)
+		if !ok || published.Media == nil {
+			t.Fatalf("published message.updated = %+v, want media attached", published)
+		}
+		if published.Media.ThumbWidth != 8 || published.Media.ThumbHeight != 8 {
+			t.Errorf("ThumbWidth/ThumbHeight = %dx%d, want 8x8 (the thumbnail's own real size)",
+				published.Media.ThumbWidth, published.Media.ThumbHeight)
+		}
 	})
-
-	published, ok := f.published.lastOf(app.EventMessageUpdated).(domain.Message)
-	if !ok || published.Media == nil {
-		t.Fatalf("published message.updated = %+v, want media attached", published)
-	}
-	if published.Media.ThumbWidth != 8 || published.Media.ThumbHeight != 8 {
-		t.Errorf("ThumbWidth/ThumbHeight = %dx%d, want 8x8 (the thumbnail's own real size)",
-			published.Media.ThumbWidth, published.Media.ThumbHeight)
-	}
 }

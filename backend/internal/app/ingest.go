@@ -12,11 +12,6 @@ import (
 	"github.com/timlittle/omamessenger/backend/internal/store"
 )
 
-// errEditUnauthorized marks an edit whose sender does not match the
-// message's stored sender; Edited drops it the same way as one for a
-// message that was never stored.
-var errEditUnauthorized = errors.New("ingest: edit sender mismatch")
-
 // Ingest stores updates from connectors and publishes them to the UI.
 // Updates for unknown accounts or conversations are dropped: a connector
 // reports a conversation before its messages. Storage errors are dropped
@@ -246,86 +241,6 @@ func (in *Ingest) History(ctx context.Context, accountID, conversationRemoteID s
 
 	in.events.publish(ctx, EventMessageAdded, m)
 	in.events.conversationChanged(ctx, conv.ID, before)
-}
-
-// Edited updates a stored message's text, media and reactions after the
-// service reports it changed. It never notifies; the open conversation
-// refreshes the message in place. A stored poll is never changed by an
-// edit, only by a vote or tally update: a connector that assigns an
-// option's id by its position (Signal) would otherwise let an edit
-// relabel or reorder the options under a voter without changing the
-// id their next vote is sent for.
-func (in *Ingest) Edited(ctx context.Context, accountID, conversationRemoteID string, m domain.Message) {
-	conv, err := in.store.ConversationByRemote(ctx, accountID, conversationRemoteID)
-	if err != nil {
-		return
-	}
-
-	if !domain.ValidMessageIDs(m) {
-		in.logDroppedOversizedID()
-		return
-	}
-
-	// See save's own comment: an edit's new text, formatting, mentions,
-	// reactions and media are just as sender-controlled as a newly
-	// arrived message's, so they get the same caps.
-	m = domain.SanitizeIncoming(m)
-
-	existing, ok, err := in.existingForEdit(ctx, conv.ID, m)
-	if err != nil {
-		return
-	}
-	if ok {
-		m.Media = lockedPollMedia(existing.Media, m.Media)
-	}
-
-	updated, found, err := in.store.EditMessage(ctx, conv.ID, m.RemoteID, store.MessageEdit{
-		Text: m.Text, Media: m.Media, Reactions: m.Reactions, Mentions: m.Mentions, MentionsMe: m.MentionsMe,
-		Formatting: m.Formatting,
-	})
-	if err != nil || !found {
-		return
-	}
-
-	in.events.publish(ctx, EventMessageUpdated, updated)
-}
-
-// existingForEdit looks up the message m edits and checks m's sender
-// against it, as defence in depth behind each connector's own check.
-// ok is false both when the edit is unauthorized and when the message
-// is not stored; EditMessage's own "not found" path drops the latter
-// safely right after, so the caller treats the two alike.
-func (in *Ingest) existingForEdit(ctx context.Context, conversationID string, m domain.Message) (existing domain.Message, ok bool, _ error) {
-	existing, err := in.store.MessageByRemote(ctx, conversationID, m.RemoteID)
-	if errors.Is(err, domain.ErrNotFound) {
-		return domain.Message{}, false, nil
-	}
-	if err != nil {
-		return domain.Message{}, false, err
-	}
-
-	if existing.SenderID != m.SenderID {
-		if in.logger != nil {
-			in.logger.Printf("ingest: dropped edit (reason=sender mismatch)")
-		}
-
-		return domain.Message{}, false, errEditUnauthorized
-	}
-
-	return existing, true, nil
-}
-
-// lockedPollMedia keeps a stored poll exactly as it stands across an
-// edit: edited carries whatever media the edit reports, but a poll's
-// options and their ids never change once sent, so a relabelled or
-// reordered poll in the edit is replaced by the one already stored.
-// Any other kind of media in the edit passes through unchanged.
-func lockedPollMedia(existing, edited *domain.Media) *domain.Media {
-	if existing == nil || existing.Kind != domain.MediaPoll {
-		return edited
-	}
-
-	return existing
 }
 
 // logDroppedOversizedID logs that a message with an oversized remote or

@@ -50,6 +50,29 @@ func TestEditMessage_UpdatesTheStoreAndTellsTheService(t *testing.T) {
 	}
 }
 
+// TestEditMessage_PublishesAtOnce confirms the user's own edit, unlike
+// an incoming one (see TestEdited_UpdatesTheStoredMessageAndPublishes),
+// is never coalesced: Commands.EditMessage publishes its
+// message.updated event immediately, with no wait for
+// scheduleMessageUpdate's debounce window.
+func TestEditMessage_PublishesAtOnce(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, false)
+	ctx := t.Context()
+	chat := f.conversation(t, "chat", "Chat", domain.KindDirect)
+	m := outgoingSentMessage(t, f, chat, "hi")
+	f.published.take()
+
+	if _, err := f.commands.EditMessage(ctx, chat.ID, m.ID, "hi there"); err != nil {
+		t.Fatalf("EditMessage: %v", err)
+	}
+
+	if got := f.published.take(); !slices.Equal(got, []string{app.EventMessageUpdated}) {
+		t.Errorf("events = %v, want %v published at once, with no debounce", got, []string{app.EventMessageUpdated})
+	}
+}
+
 func TestEditMessage_RejectsEmptyText(t *testing.T) {
 	t.Parallel()
 
