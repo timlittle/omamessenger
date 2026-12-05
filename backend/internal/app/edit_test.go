@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -268,5 +269,73 @@ func TestIngestEdited_DropsAnEditFromADifferentSender(t *testing.T) {
 	messages, _, err := f.store.Messages(ctx, chat.ID, "", 10)
 	if err != nil || len(messages) != 1 || messages[0].Text != "first" || messages[0].Edited {
 		t.Fatalf("messages = %+v, %v; want the original text unchanged", messages, err)
+	}
+}
+
+// TestIngestEdited_LeavesAPollsOptionsUnchanged reproduces a creator
+// sending an edit that reorders a poll's options: since a vote goes
+// out by the option's own id (WhatsApp) or its position (Signal), an
+// edit that relabelled or reordered options without changing their
+// ids could misdirect a vote the recipient sends after seeing the new
+// labels. The stored poll must survive an edit untouched.
+func TestIngestEdited_LeavesAPollsOptionsUnchanged(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, false)
+	ctx := t.Context()
+	chat := f.conversation(t, "chat", "Alex", domain.KindDirect)
+	m := incoming("e1", "[Poll: Lunch?]")
+	m.Media = &domain.Media{Kind: domain.MediaPoll, Poll: &domain.Poll{
+		Question: "Lunch?", Options: []domain.PollOption{{ID: "a", Text: "Pizza"}, {ID: "b", Text: "Salad"}},
+	}}
+	f.ingest.Incoming(ctx, "wa", chat.RemoteID, m)
+	f.published.take()
+
+	edit := domain.Message{RemoteID: "e1", SenderID: "alex", Text: "[Poll: Lunch?]"}
+	edit.Media = &domain.Media{Kind: domain.MediaPoll, Poll: &domain.Poll{
+		Question: "Lunch?", Options: []domain.PollOption{{ID: "b", Text: "Pizza"}, {ID: "a", Text: "Salad"}},
+	}}
+	f.ingest.Edited(ctx, "wa", chat.RemoteID, edit)
+
+	messages, _, err := f.store.Messages(ctx, chat.ID, "", 10)
+	if err != nil || len(messages) != 1 || messages[0].Media == nil || messages[0].Media.Poll == nil {
+		t.Fatalf("messages = %+v, %v", messages, err)
+	}
+
+	poll := messages[0].Media.Poll
+	want := []domain.PollOption{{ID: "a", Text: "Pizza"}, {ID: "b", Text: "Salad"}}
+	if !slices.Equal(poll.Options, want) {
+		t.Errorf("poll options = %+v, want unchanged %+v", poll.Options, want)
+	}
+}
+
+// TestIngestEdited_StillAppliesATextEditToAPollMessage confirms the
+// poll lock only holds the poll itself in place: the message's own
+// text still updates like any other edit.
+func TestIngestEdited_StillAppliesATextEditToAPollMessage(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, false)
+	ctx := t.Context()
+	chat := f.conversation(t, "chat", "Alex", domain.KindDirect)
+	m := incoming("e1", "[Poll: Lunch?]")
+	m.Media = &domain.Media{Kind: domain.MediaPoll, Poll: &domain.Poll{
+		Question: "Lunch?", Options: []domain.PollOption{{ID: "a", Text: "Pizza"}},
+	}}
+	f.ingest.Incoming(ctx, "wa", chat.RemoteID, m)
+	f.published.take()
+
+	edit := domain.Message{RemoteID: "e1", SenderID: "alex", Text: "[Poll: Lunch? (closes 5pm)]"}
+	edit.Media = &domain.Media{Kind: domain.MediaPoll, Poll: &domain.Poll{
+		Question: "Lunch?", Options: []domain.PollOption{{ID: "a", Text: "Pizza"}},
+	}}
+	f.ingest.Edited(ctx, "wa", chat.RemoteID, edit)
+
+	messages, _, err := f.store.Messages(ctx, chat.ID, "", 10)
+	if err != nil || len(messages) != 1 {
+		t.Fatalf("messages = %+v, %v", messages, err)
+	}
+	if messages[0].Text != "[Poll: Lunch? (closes 5pm)]" || !messages[0].Edited {
+		t.Errorf("message = %+v, want the text edit applied", messages[0])
 	}
 }

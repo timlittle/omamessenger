@@ -8,6 +8,7 @@ package app_test
 // each file focused on one kind of cap.
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -99,7 +100,7 @@ func TestIncoming_CapsPollOptions(t *testing.T) {
 
 	options := make([]domain.PollOption, domain.MaxPollOptions+20)
 	for i := range options {
-		options[i] = domain.PollOption{ID: "o", Text: "option"}
+		options[i] = domain.PollOption{ID: fmt.Sprintf("o%d", i), Text: fmt.Sprintf("option %d", i)}
 	}
 	msg := incoming("poll", "[Poll]")
 	msg.Media = &domain.Media{Kind: domain.MediaPoll, Poll: &domain.Poll{Question: "q?", Options: options}}

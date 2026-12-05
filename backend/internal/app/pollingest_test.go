@@ -1,6 +1,7 @@
 package app_test
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -96,7 +97,7 @@ func TestPollUpdated_CapsOptionCountAndText(t *testing.T) {
 
 	options := make([]domain.PollOption, domain.MaxPollOptions+20)
 	for i := range options {
-		options[i] = domain.PollOption{ID: "a", Text: strings.Repeat("x", domain.MaxPollOptionTextLength+10)}
+		options[i] = domain.PollOption{ID: fmt.Sprintf("o%d", i), Text: fmt.Sprintf("%d", i) + strings.Repeat("x", domain.MaxPollOptionTextLength+10)}
 	}
 	f.ingest.PollUpdated(ctx, "wa", chat.RemoteID, "e1", domain.Poll{
 		Question: strings.Repeat("q", domain.MaxPollQuestionLength+10), Options: options,
