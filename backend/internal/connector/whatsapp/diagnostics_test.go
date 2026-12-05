@@ -162,37 +162,31 @@ func TestUnknownContentKind_NamesAFieldThisConnectorDoesNotHandle(t *testing.T) 
 // message into a dotted path only up to fieldPathDepth deep, so an
 // unrecognised business kind's shape can be told apart without the
 // line growing unbounded.
-func TestPlaceholderFields_NamesPopulatedFieldsUpToTheDepthLimit(t *testing.T) {
+// TestFieldSummary_CountsAndNamesPopulatedFieldsAtTheTopLevelOnly
+// confirms the diagnostic messageText logs for a still-generic
+// placeholder names only populated top-level fields, by name alone,
+// never descending into a nested message - unlike the dotted,
+// depth-expanded paths an earlier version of this diagnostic built.
+func TestFieldSummary_CountsAndNamesPopulatedFieldsAtTheTopLevelOnly(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name string
-		msg  *waE2E.Message
-		want string
+		name      string
+		msg       *waE2E.Message
+		wantCount int
+		wantNames string
 	}{
-		{"nothing populated", &waE2E.Message{}, ""},
-		{"one flat field", &waE2E.Message{InvoiceMessage: &waE2E.InvoiceMessage{}}, "invoiceMessage"},
+		{"nothing populated", &waE2E.Message{}, 0, ""},
+		{"one flat field", &waE2E.Message{InvoiceMessage: &waE2E.InvoiceMessage{}}, 1, "invoiceMessage"},
 		{
-			"a nested field one level deep",
+			"a nested field is named by its own top-level field alone",
 			&waE2E.Message{OrderMessage: &waE2E.OrderMessage{OrderTitle: strPtr("Order #1")}},
-			"orderMessage.orderTitle",
+			1, "orderMessage",
 		},
 		{
-			"a message field with nothing populated inside it stops at its own name",
-			&waE2E.Message{OrderMessage: &waE2E.OrderMessage{}},
-			"orderMessage",
-		},
-		{
-			"depth stops expanding a path past three levels",
-			&waE2E.Message{InteractiveMessage: &waE2E.InteractiveMessage{
-				InteractiveMessage: &waE2E.InteractiveMessage_CarouselMessage_{CarouselMessage: &waE2E.InteractiveMessage_CarouselMessage{
-					Cards: []*waE2E.InteractiveMessage{{Body: &waE2E.InteractiveMessage_Body{Text: strPtr("hi")}}},
-				}},
-			}},
-			// cards is a repeated field, so it is reported by name alone
-			// rather than descended into, even though a fourth level
-			// (its card's own body text) would otherwise be there.
-			"interactiveMessage.carouselMessage.cards",
+			"two fields populated at once",
+			&waE2E.Message{InvoiceMessage: &waE2E.InvoiceMessage{}, OrderMessage: &waE2E.OrderMessage{}},
+			2, "orderMessage,invoiceMessage",
 		},
 	}
 
@@ -200,10 +194,75 @@ func TestPlaceholderFields_NamesPopulatedFieldsUpToTheDepthLimit(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			if got := fieldPaths(tt.msg); got != tt.want {
-				t.Errorf("fieldPaths(%s) = %q, want %q", tt.name, got, tt.want)
+			count, names := fieldSummary(tt.msg)
+			if count != tt.wantCount || names != tt.wantNames {
+				t.Errorf("fieldSummary(%s) = %d, %q, want %d, %q", tt.name, count, names, tt.wantCount, tt.wantNames)
 			}
 		})
+	}
+}
+
+// TestFieldSummary_BoundsTheSampleOfNamesEvenWithManyFieldsSet
+// reproduces the security finding directly: a message can populate
+// dozens of fields at once for the cost of their empty tags alone.
+// fieldSummary's own count still reports every one, but the sample of
+// names it returns never grows past maxFieldSummaryNames, so the
+// diagnostic line built from it stays short and bounded no matter how
+// many fields a crafted message sets.
+func TestFieldSummary_BoundsTheSampleOfNamesEvenWithManyFieldsSet(t *testing.T) {
+	t.Parallel()
+
+	// A real WhatsApp client never sets more than one or two of these
+	// at once, but nothing stops a crafted message from setting all
+	// of them, cheaply, since each is just an empty sub-message tag.
+	msg := &waE2E.Message{
+		InvoiceMessage: &waE2E.InvoiceMessage{}, OrderMessage: &waE2E.OrderMessage{},
+		ProductMessage: &waE2E.ProductMessage{}, ListMessage: &waE2E.ListMessage{},
+		ButtonsMessage: &waE2E.ButtonsMessage{}, TemplateMessage: &waE2E.TemplateMessage{},
+		InteractiveMessage: &waE2E.InteractiveMessage{}, HighlyStructuredMessage: &waE2E.HighlyStructuredMessage{},
+	}
+
+	count, names := fieldSummary(msg)
+	if count != 8 {
+		t.Errorf("fieldSummary count = %d, want 8", count)
+	}
+	// Fixed at 5, not maxFieldSummaryNames itself, so this fails if
+	// that cap is ever loosened without a deliberate test change too.
+	const wantSampleSize = 5
+	if got := len(strings.Split(names, ",")); got != wantSampleSize {
+		t.Errorf("fieldSummary names = %q, %d entries, want exactly %d", names, got, wantSampleSize)
+	}
+}
+
+// TestLogPlaceholderMessage_WritesAShortBoundedLineAndThrottles
+// reproduces the security finding end to end: logPlaceholderMessage's
+// own line, built from a message that set every recognised field at
+// once, stays comfortably under maxDiagnosticLineBytes, and a second
+// call right behind the first is throttled rather than doubling it.
+func TestLogPlaceholderMessage_WritesAShortBoundedLineAndThrottles(t *testing.T) {
+	buf := captureLog(t)
+	placeholderLogGate = rateGate{}
+	t.Cleanup(func() { placeholderLogGate = rateGate{} })
+
+	count, names := fieldSummary(&waE2E.Message{
+		InvoiceMessage: &waE2E.InvoiceMessage{}, OrderMessage: &waE2E.OrderMessage{},
+		ProductMessage: &waE2E.ProductMessage{}, ListMessage: &waE2E.ListMessage{},
+		ButtonsMessage: &waE2E.ButtonsMessage{}, TemplateMessage: &waE2E.TemplateMessage{},
+		InteractiveMessage: &waE2E.InteractiveMessage{}, HighlyStructuredMessage: &waE2E.HighlyStructuredMessage{},
+	})
+	logPlaceholderMessage(count, names)
+
+	if got := buf.Len(); got > 500 {
+		t.Errorf("log line length = %d bytes, want a short bounded line", got)
+	}
+	if !strings.Contains(buf.String(), "fields=8") {
+		t.Errorf("log output = %q, want the full field count even though names are sampled", buf.String())
+	}
+
+	buf.Reset()
+	logPlaceholderMessage(count, names)
+	if got := buf.Len(); got != 0 {
+		t.Errorf("a second call right behind the first logged %d bytes, want it throttled by placeholderLogInterval", got)
 	}
 }
 
@@ -218,7 +277,7 @@ func TestLogContentlessDrop_NamesWhatsAppsSystemChatSeparately(t *testing.T) {
 
 	logContentlessDrop(types.PSAJID, &waE2E.Message{ProtocolMessage: &waE2E.ProtocolMessage{}})
 
-	if got := buf.String(); !strings.Contains(got, "whatsapp: system chat message dropped (reason=contentless, fields=protocolMessage)") {
+	if got := buf.String(); !strings.Contains(got, "whatsapp: system chat message dropped (reason=contentless, fields=1, names=protocolMessage)") {
 		t.Errorf("log output = %q, want the system chat's own diagnostic line naming the populated field", got)
 	}
 }

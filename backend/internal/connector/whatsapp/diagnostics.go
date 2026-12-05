@@ -14,8 +14,11 @@ package whatsapp
 
 import (
 	"errors"
+	"fmt"
 	"log"
 	"strings"
+	"sync"
+	"time"
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -23,6 +26,22 @@ import (
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
+
+// maxDiagnosticLineBytes caps a line this file builds itself from a
+// message's own shape (see fieldSummary) before writing it to stderr:
+// defense in depth in case some future change there turns out not to
+// be as bounded as it looks, on top of fieldSummary's own fixed cap.
+const maxDiagnosticLineBytes = 2048
+
+// logLine writes line to the standard logger, truncated to
+// maxDiagnosticLineBytes first: the one place in this file every
+// built-up diagnostic line passes through before reaching stderr.
+func logLine(line string) {
+	if len(line) > maxDiagnosticLineBytes {
+		line = line[:maxDiagnosticLineBytes] + "...(truncated)"
+	}
+	log.Print(line)
+}
 
 // reasonContentless is logDropped's reason for a message that is one of
 // WhatsApp's own protocol or system notices (see isContentless).
@@ -67,8 +86,8 @@ func logDropped(reason string) {
 // so a report that they never appear is worth telling apart from an
 // everyday dropped message, without ever naming the chat by its JID,
 // which this line has no need for since there is only the one.
-func logSystemChatDropped(reason, fields string) {
-	log.Printf("whatsapp: system chat message dropped (reason=%s, fields=%s)", reason, fields)
+func logSystemChatDropped(reason string, count int, names string) {
+	logLine(fmt.Sprintf("whatsapp: system chat message dropped (reason=%s, fields=%d, names=%s)", reason, count, names))
 }
 
 // logContentlessDrop reports a message that carried nothing a person
@@ -79,7 +98,8 @@ func logSystemChatDropped(reason, fields string) {
 // logDropped otherwise.
 func logContentlessDrop(chat types.JID, content *waE2E.Message) {
 	if chat == types.PSAJID {
-		logSystemChatDropped(reasonContentless, fieldPaths(content))
+		count, names := fieldSummary(content)
+		logSystemChatDropped(reasonContentless, count, names)
 		return
 	}
 
@@ -276,57 +296,86 @@ var recognizedContentFields = map[string]bool{
 	"groupRootKeyShare": true, "rootSecretDistributeMessage": true,
 }
 
-// fieldPathDepth bounds how many levels populatedFieldPaths descends
-// into a message's own nested fields, so logPlaceholderMessage's line
-// can never grow unbounded chasing a deeply nested proto.
-const fieldPathDepth = 3
+// maxFieldSummaryNames bounds how many of a message's populated
+// top-level field names fieldSummary names individually: a crafted
+// message can populate dozens of fields for the cost of their empty
+// tags alone, so naming every one, let alone expanding each into a
+// nested path, could turn one message into a huge stderr line (see
+// docs/decisions.md). A count plus a handful of names is enough to
+// find a business message kind this connector has not been taught to
+// show real text for yet.
+const maxFieldSummaryNames = 5
 
-// logPlaceholderMessage reports that a message still fell back to the
-// generic "[Message]" placeholder (see messageText), and which proto
-// fields it populated, by name alone, up to fieldPathDepth deep, so a
-// business message kind this connector has not been taught to show
-// real text for yet can be found and fixed. fields never carries a
-// field's own value, only that something at that path is set.
-func logPlaceholderMessage(fields string) {
-	log.Printf("whatsapp: placeholder message (fields=%s)", fields)
+// placeholderLogInterval bounds how often logPlaceholderMessage
+// writes a line, so a flood of messages this connector cannot show
+// real text for logs occasional short lines rather than one per
+// message. placeholderLogGate is a package-level gate, not account or
+// business state, for the same reason this file's other diagnostics
+// already call the standard logger directly rather than one injected
+// per account: there is only ever one reason to throttle this one
+// line.
+const placeholderLogInterval = time.Minute
+
+// placeholderLogGate throttles logPlaceholderMessage (see
+// placeholderLogInterval).
+var placeholderLogGate rateGate
+
+// rateGate reports, under its own lock, whether enough time has
+// passed since the last call it allowed.
+type rateGate struct {
+	mu   sync.Mutex
+	last time.Time
 }
 
-// fieldPaths is the comma-separated, depth-bounded field-name paths
-// msg populated, for logPlaceholderMessage and logContentlessDrop.
-func fieldPaths(msg *waE2E.Message) string {
-	return strings.Join(populatedFieldPaths(msg.ProtoReflect(), fieldPathDepth), ",")
-}
+// allow reports whether interval has passed since the last call this
+// returned true for, arming its own clock for next time when it does.
+func (g *rateGate) allow(interval time.Duration) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
 
-// populatedFieldPaths lists the dotted field-name paths msg populated,
-// each read through reflection alone and never a field's own value: a
-// nested message field is expanded into "<field>.<nested field>" up to
-// depth levels deep, so a diagnostic can tell, say, an interactive
-// message's unrecognised card shape apart from its header alone,
-// while a list, map or a nested field with nothing populated inside
-// it is reported by its own field name only.
-func populatedFieldPaths(msg protoreflect.Message, depth int) []string {
-	if depth <= 0 {
-		return nil
+	now := time.Now()
+	if !g.last.IsZero() && now.Sub(g.last) < interval {
+		return false
 	}
 
-	var paths []string
-	msg.Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
-		name := string(fd.Name())
-		if fd.Kind() == protoreflect.MessageKind && !fd.IsList() && !fd.IsMap() {
-			if nested := populatedFieldPaths(v.Message(), depth-1); len(nested) > 0 {
-				for _, n := range nested {
-					paths = append(paths, name+"."+n)
-				}
+	g.last = now
+	return true
+}
 
-				return true
-			}
+// logPlaceholderMessage reports that a message still fell back to the
+// generic "[Message]" placeholder (see messageText): count and names
+// are fieldSummary's own bounded summary of what it populated, never
+// a field's own value, so a business message kind this connector has
+// not been taught to show real text for yet can be found and fixed.
+// At most one line every placeholderLogInterval.
+func logPlaceholderMessage(count int, names string) {
+	if !placeholderLogGate.allow(placeholderLogInterval) {
+		return
+	}
+
+	logLine(fmt.Sprintf("whatsapp: placeholder message (fields=%d names=%s)", count, names))
+}
+
+// fieldSummary is msg's populated top-level field count, and up to
+// maxFieldSummaryNames of their names joined by commas, for
+// logPlaceholderMessage and logContentlessDrop. It reads only field
+// names through reflection, one level deep, never a field's own value
+// and never descending into a nested message - unlike the dotted,
+// depth-expanded paths an earlier version of this diagnostic built,
+// this can never grow past a short, fixed-size line no matter how
+// many fields a crafted message populates.
+func fieldSummary(msg *waE2E.Message) (count int, names string) {
+	var sample []string
+	msg.ProtoReflect().Range(func(fd protoreflect.FieldDescriptor, _ protoreflect.Value) bool {
+		count++
+		if len(sample) < maxFieldSummaryNames {
+			sample = append(sample, string(fd.Name()))
 		}
-		paths = append(paths, name)
 
 		return true
 	})
 
-	return paths
+	return count, strings.Join(sample, ",")
 }
 
 // unknownContentKind reports the proto field name of the first content

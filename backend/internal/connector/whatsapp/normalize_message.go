@@ -315,7 +315,7 @@ func messageText(msg *waE2E.Message) string {
 
 	placeholder := mediaPlaceholder(msg)
 	if placeholder == genericMessagePlaceholder {
-		logPlaceholderMessage(fieldPaths(msg))
+		logPlaceholderMessage(fieldSummary(msg))
 	}
 
 	return placeholder
