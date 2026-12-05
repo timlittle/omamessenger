@@ -843,6 +843,36 @@ test('linkDestinationSummary refuses an http(s) link whose authority is percent-
   assert.deepEqual(summary, { label: 'Domain', value: '', tooLong: true });
 });
 
+// A security review found a link-preview card showed the page's own
+// claimed site name (its og:site_name) in the slot where a domain
+// normally goes, so a page at a lookalike host could claim
+// "paypal.com" as its site name and the card would show that instead
+// of its real host. previewHost must always show the real host the
+// card opens, never a page's own claim about itself.
+
+test('previewHost shows the real host, never the page\'s own claimed site name', () => {
+  assert.strictEqual(Links.previewHost('https://paypa1-login.example/x'), 'paypa1-login.example');
+});
+
+test('previewHost matches the host linkDestinationSummary and LinkOpenConfirm would show', () => {
+  assert.strictEqual(Links.previewHost('https://example.com/a/b?c=d'), 'example.com');
+});
+
+test('previewHost falls back to the whole url for a tg: link, which has no separate authority host', () => {
+  const url = 'tg://resolve?domain=real_bot';
+  assert.strictEqual(Links.previewHost(url), url);
+});
+
+test('previewHost falls back to the whole url for a link too long to show in full', () => {
+  const url = 'https://accounts.google.com%2E%65%76%69%6C%2E%63%6F%6D/login';
+  assert.strictEqual(Links.previewHost(url), url);
+});
+
+test('previewHost returns the empty string for a missing url', () => {
+  assert.strictEqual(Links.previewHost(''), '');
+  assert.strictEqual(Links.previewHost(undefined), '');
+});
+
 // A security review found that a tg: link whose label equals its own
 // url (a bare link, or a Telegram MessageEntityURL) sailed through
 // needsConfirmation false, so WindowController.openLink opened it with

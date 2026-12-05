@@ -4,16 +4,18 @@ import qs.Commons
 import "../theme"
 import "../lib/ImageBounds.js" as ImageBounds
 import "../lib/Media.js" as Media
+import "../lib/Links.js" as Links
 
-// A link's preview under a message: the site, the page's title and the
-// start of its description, with the small picture Telegram sent. All of
-// it comes with the message; nothing is fetched from the site. A click
-// opens the link.
+// A link's preview under a message: the real host the card opens, the
+// page's title and the start of its description, with the small
+// picture Telegram sent. All of it comes with the message; nothing is
+// fetched from the site. A click opens the link.
 Item {
   id: root
 
-  // preview is the message's link media: url, siteName, title,
-  // description and thumb, a base64 JPEG.
+  // preview is the message's link media: url, title, description and
+  // thumb, a base64 JPEG. siteName (the page's own og:site_name claim)
+  // is never shown in the domain's place - see Links.previewHost.
   required property var preview
 
   // opened reports the link to open.
@@ -46,14 +48,23 @@ Item {
       spacing: Theme.spacing.xxs
 
       Text {
+        objectName: "linkPreviewHost"
         Layout.fillWidth: true
         visible: text !== ""
-        text: root.preview.siteName || ""
+        // The real host the card opens, never the page's own claimed
+        // site name (see Links.previewHost): a sender cannot control
+        // where this card opens, but the linked page's own owner can
+        // set its site name to anything, including another site's
+        // name, so that claim must never stand where a domain goes.
+        text: Links.previewHost(root.preview.url || "")
         // The whole preview comes from the message's sender (or
         // whatever the link itself fed back to their client); none of
         // it is ever escaped, so every label here stays PlainText.
         textFormat: Text.PlainText
-        elide: Text.ElideRight
+        // Elides from the left, so a long host's own end - the
+        // registrable domain, the part that decides where it goes -
+        // never gets cut (the same rule the link chooser uses).
+        elide: Text.ElideLeft
         color: Theme.accent
         font { family: Theme.font.family; pixelSize: Theme.font.caption; weight: Font.DemiBold }
       }

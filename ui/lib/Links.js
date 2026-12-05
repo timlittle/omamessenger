@@ -464,6 +464,19 @@ function linkDestinationSummary(url) {
   return host ? { label: 'Domain', value: hostForDisplay(host), tooLong: false } : null;
 }
 
+// previewHost returns the real host a link-preview card opens, for
+// the slot that used to show the page's own claimed site name: that
+// claim (its og:site_name) is the linked page's own choice, not
+// evidence of where it goes, so showing it in the domain's place let
+// a lookalike host borrow a trusted name (see docs/decisions.md).
+// Falls back to url itself when there is no host to show at all (a
+// tg: or mailto: link, or one too long for linkDestinationSummary to
+// show in full), the same fallback the link chooser already uses.
+function previewHost(url) {
+  const summary = linkDestinationSummary(url);
+  return summary && !summary.tooLong ? summary.value : (url || '');
+}
+
 // cannotOpenSafely reports whether url must never be opened through
 // the "Open anyway"/"y" path: either Links.isAllowed already refuses
 // it outright, or its own destination summary is too long to show in
