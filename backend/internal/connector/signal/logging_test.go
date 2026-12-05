@@ -97,6 +97,53 @@ func TestFilterLogLine_KeepsOnlyLevelMessageAndError(t *testing.T) {
 	}
 }
 
+// TestFilterLogLine_RedactsDigitRuns confirms a phone number, in
+// either the message or the error, never reaches the journal: a
+// defence in depth against an upstream signalmeow change that starts
+// interpolating one into either field, which the level/message/error
+// filter alone would not catch.
+func TestFilterLogLine_RedactsDigitRuns(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		line string
+		want string
+	}{
+		{
+			name: "E164 number in the message",
+			line: `{"level":"warn","message":"failed to look up +15555550123"}`,
+			want: "warn: failed to look up [number]",
+		},
+		{
+			name: "bare digit run with no leading plus",
+			line: `{"level":"warn","message":"failed to look up 15555550123"}`,
+			want: "warn: failed to look up [number]",
+		},
+		{
+			name: "number in the error, not the message",
+			line: `{"level":"warn","message":"failed to send","error":"no session for +15555550123"}`,
+			want: "warn: failed to send: no session for [number]",
+		},
+		{
+			name: "a short digit run is left alone",
+			line: `{"level":"warn","message":"got 3 of 5 responses"}`,
+			want: "warn: got 3 of 5 responses",
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := filterLogLine([]byte(c.line))
+			if err != nil || got != c.want {
+				t.Errorf("filterLogLine(%q) = %q, %v; want %q", c.line, got, err, c.want)
+			}
+		})
+	}
+}
+
 // TestFilterLogLine_RejectsUnparsableInput confirms a line that is not
 // zerolog's own JSON is refused rather than passed through, so an
 // unexpected shape cannot smuggle an unfiltered field past the filter.
