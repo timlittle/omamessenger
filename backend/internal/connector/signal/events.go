@@ -40,7 +40,7 @@ func (c *Connector) handleChatEvent(ctx context.Context, sink connector.Sink, e 
 	case *signalpb.DataMessage:
 		c.handleDataMessage(ctx, sink, e.Info, content, outgoing)
 	case *signalpb.TypingMessage:
-		c.handleTyping(ctx, sink, e.Info, content)
+		c.handleTyping(ctx, sink, e.Info, content, outgoing)
 	case *signalpb.EditMessage:
 		c.handleEdit(ctx, sink, e.Info, content, outgoing)
 	}
@@ -178,8 +178,17 @@ func (c *Connector) handlePollTerminate(ctx context.Context, sink connector.Sink
 	c.reportPollUpdate(ctx, sink, info.ChatID, targetRemoteID, poll)
 }
 
-// handleTyping reports a typing indicator starting or stopping.
-func (c *Connector) handleTyping(ctx context.Context, sink connector.Sink, info events.MessageInfo, typing *signalpb.TypingMessage) {
+// handleTyping reports a typing indicator starting or stopping, after
+// the same group membership and block check handleDataMessage and
+// handleEdit apply (see allowedGroupContent): signalmeow reports a
+// group's typing indicator from its sender-supplied chat id alone,
+// same as a message.
+func (c *Connector) handleTyping(ctx context.Context, sink connector.Sink, info events.MessageInfo, typing *signalpb.TypingMessage, outgoing bool) {
+	if !c.allowedGroupContent(ctx, info, outgoing) {
+		logGroupContentDropped(info.ChatID, info.Sender)
+		return
+	}
+
 	name := c.resolveSenderName(ctx, info.Sender)
 	active := typing.GetAction() == signalpb.TypingMessage_STARTED
 	sink.Typing(ctx, c.account.ID, info.ChatID, name, active)

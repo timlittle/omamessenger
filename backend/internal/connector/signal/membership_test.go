@@ -108,6 +108,27 @@ func TestHandleEvent_GroupEdit_NonMemberDropped(t *testing.T) {
 	}
 }
 
+// TestHandleEvent_GroupTyping_NonMemberDropped checks that a typing
+// indicator from a non-member is dropped the same way a message is:
+// handleTyping used to skip the membership and block checks entirely.
+func TestHandleEvent_GroupTyping_NonMemberDropped(t *testing.T) {
+	t.Parallel()
+
+	member := uuid.New()
+	outsider := uuid.New()
+	dev := newFakeDevice(uuid.New())
+	dev.groupMembers = []signalmeow.GroupMember{{ACI: member}}
+	c, sink := connectedTestConnector(dev)
+
+	info := events.MessageInfo{Sender: outsider, ChatID: groupChatID}
+	typing := &signalpb.TypingMessage{Action: signalpb.TypingMessage_STARTED.Enum()}
+	c.handleEvent(t.Context(), sink, &events.ChatEvent{Info: info, Event: typing})
+
+	if sink.Has("typing " + groupChatID + " true") {
+		t.Error("a non-member's typing indicator must not be reported")
+	}
+}
+
 // TestHandleEvent_GroupMessage_BlockedMemberDropped checks that a
 // current member's message is still dropped once that member is on
 // this account's block list.
