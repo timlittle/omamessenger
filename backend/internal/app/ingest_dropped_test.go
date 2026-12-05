@@ -43,7 +43,7 @@ func TestConversationRemoteIDChanged_LogsAnOversizedNewID(t *testing.T) {
 	t.Parallel()
 
 	f, ctx := freshFixture(t)
-	placeholder, _, err := f.store.EnsureConversation(ctx, domain.Conversation{
+	placeholder, _, _, err := f.store.EnsureConversation(ctx, domain.Conversation{
 		AccountID: "wa", RemoteID: "user:42:0", Title: "Telegram user", Kind: domain.KindDirect,
 	})
 	if err != nil {

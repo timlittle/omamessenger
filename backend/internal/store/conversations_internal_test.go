@@ -243,11 +243,11 @@ func TestRenameConversationRemoteID_ReportsADatabaseConflict(t *testing.T) {
 		t.Fatalf("UpsertAccount: %v", err)
 	}
 
-	a, _, err := s.EnsureConversation(t.Context(), domain.Conversation{AccountID: "wa", RemoteID: "a", Title: "A"})
+	a, _, _, err := s.EnsureConversation(t.Context(), domain.Conversation{AccountID: "wa", RemoteID: "a", Title: "A"})
 	if err != nil {
 		t.Fatalf("EnsureConversation(a): %v", err)
 	}
-	b, _, err := s.EnsureConversation(t.Context(), domain.Conversation{AccountID: "wa", RemoteID: "b", Title: "B"})
+	b, _, _, err := s.EnsureConversation(t.Context(), domain.Conversation{AccountID: "wa", RemoteID: "b", Title: "B"})
 	if err != nil {
 		t.Fatalf("EnsureConversation(b): %v", err)
 	}
@@ -278,7 +278,7 @@ func TestMergeConversations_ReportsADatabaseConflict(t *testing.T) {
 		t.Fatalf("UpsertAccount: %v", err)
 	}
 
-	conv, _, err := s.EnsureConversation(t.Context(), domain.Conversation{AccountID: "wa", RemoteID: "a", Title: "A"})
+	conv, _, _, err := s.EnsureConversation(t.Context(), domain.Conversation{AccountID: "wa", RemoteID: "a", Title: "A"})
 	if err != nil {
 		t.Fatalf("EnsureConversation: %v", err)
 	}
@@ -311,7 +311,7 @@ func seedSearchStore(t *testing.T, n int) *Store {
 		t.Fatalf("UpsertAccount: %v", err)
 	}
 
-	conversation, _, err := s.EnsureConversation(t.Context(), domain.Conversation{
+	conversation, _, _, err := s.EnsureConversation(t.Context(), domain.Conversation{
 		ID: "chat", AccountID: "wa", RemoteID: "remote", Title: "Chat",
 	})
 	if err != nil {

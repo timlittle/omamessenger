@@ -297,7 +297,7 @@ func seed(t *testing.T, db *store.Store) {
 	}
 
 	conv := domain.Conversation{ID: "chat", AccountID: "wa", RemoteID: "r-chat", Title: "Chat"}
-	if _, _, err := db.EnsureConversation(ctx, conv); err != nil {
+	if _, _, _, err := db.EnsureConversation(ctx, conv); err != nil {
 		t.Fatal(err)
 	}
 }

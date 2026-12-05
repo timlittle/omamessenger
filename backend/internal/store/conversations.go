@@ -27,10 +27,15 @@ var ErrInvalidConversation = errors.New("conversation needs accountId, remoteId 
 
 // EnsureConversation returns the conversation for the account and remote id,
 // creating it when missing. Title, kind and member count follow the remote
-// service. created reports whether a new conversation was stored.
-func (s *Store) EnsureConversation(ctx context.Context, c domain.Conversation) (_ domain.Conversation, created bool, _ error) {
+// service. created reports whether a new conversation was stored, and
+// changed reports whether its title, kind or member count actually came
+// out different from before - true for a new conversation too. An
+// existing one whose title, kind and member count already match c is left
+// untouched - no write at all - so a connector reporting the same
+// conversation on every incoming message costs nothing once it settles.
+func (s *Store) EnsureConversation(ctx context.Context, c domain.Conversation) (_ domain.Conversation, created, changed bool, _ error) {
 	if !domain.ValidConversation(c) {
-		return c, false, fmt.Errorf("store: ensure conversation: %w", ErrInvalidConversation)
+		return c, false, false, fmt.Errorf("store: ensure conversation: %w", ErrInvalidConversation)
 	}
 
 	if c.Kind == "" {
@@ -39,17 +44,21 @@ func (s *Store) EnsureConversation(ctx context.Context, c domain.Conversation) (
 
 	existing, err := s.ConversationByRemote(ctx, c.AccountID, c.RemoteID)
 	if err == nil {
+		if existing.Title == c.Title && existing.Kind == c.Kind && existing.Members == c.Members {
+			return existing, false, false, nil
+		}
+
 		updated, err := s.refreshConversation(ctx, existing.ID, c)
-		return updated, false, err
+		return updated, false, err == nil, err
 	}
 
 	if !errors.Is(err, domain.ErrNotFound) {
-		return c, false, err
+		return c, false, false, err
 	}
 
 	inserted, err := s.insertConversation(ctx, c)
 
-	return inserted, err == nil, err
+	return inserted, err == nil, err == nil, err
 }
 
 // refreshConversation copies the remote service's title, kind and member

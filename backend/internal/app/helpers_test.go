@@ -164,7 +164,7 @@ func appOver(t *testing.T, db *store.Store) (*app.Commands, *app.Ingest, *fakeDi
 func (f *fixture) conversation(t *testing.T, id, title, kind string) domain.Conversation {
 	t.Helper()
 
-	c, _, err := f.store.EnsureConversation(t.Context(), domain.Conversation{
+	c, _, _, err := f.store.EnsureConversation(t.Context(), domain.Conversation{
 		ID: id, AccountID: "wa", RemoteID: "r-" + id, Title: title, Kind: kind,
 	})
 	if err != nil {

@@ -459,27 +459,92 @@ func TestAccountStatus_PublishesAttachmentLimit(t *testing.T) {
 	}
 }
 
+// TestContactAndConversation_AreRecorded confirms a brand new
+// conversation is published once a fresh conversation is created, through
+// the same coalescer a later, real change uses (see
+// TestConversation_RepublishesOnlyARealChangeCoalesced), so the test
+// waits out coalesceWindow the same way.
 func TestContactAndConversation_AreRecorded(t *testing.T) {
-	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f, ctx := freshFixture(t)
 
-	f, ctx := freshFixture(t)
+		f.ingest.Contact(ctx, domain.Contact{AccountID: "wa", RemoteID: "c1", Name: "Ben"})
+		f.ingest.Conversation(ctx, domain.Conversation{AccountID: "wa", RemoteID: "r1", Title: "Ben", Kind: domain.KindGroup, Members: 4})
+		f.ingest.Conversation(ctx, domain.Conversation{AccountID: "wa"}) // invalid: ignored
 
-	f.ingest.Contact(ctx, domain.Contact{AccountID: "wa", RemoteID: "c1", Name: "Ben"})
-	f.ingest.Conversation(ctx, domain.Conversation{AccountID: "wa", RemoteID: "r1", Title: "Ben", Kind: domain.KindGroup, Members: 4})
-	f.ingest.Conversation(ctx, domain.Conversation{AccountID: "wa"}) // invalid: ignored
+		if c, err := f.store.Contact(ctx, "wa", "c1"); err != nil || c.Name != "Ben" {
+			t.Errorf("contact = %+v, %v", c, err)
+		}
 
-	if c, err := f.store.Contact(ctx, "wa", "c1"); err != nil || c.Name != "Ben" {
-		t.Errorf("contact = %+v, %v", c, err)
-	}
+		conv, err := f.store.ConversationByRemote(ctx, "wa", "r1")
+		if err != nil || conv.Members != 4 {
+			t.Errorf("conversation = %+v, %v", conv, err)
+		}
 
-	conv, err := f.store.ConversationByRemote(ctx, "wa", "r1")
-	if err != nil || conv.Members != 4 {
-		t.Errorf("conversation = %+v, %v", conv, err)
-	}
+		time.Sleep(time.Second) // past coalesceWindow
+		synctest.Wait()
 
-	if got := f.published.take(); !slices.Equal(got, []string{app.EventConversationUpdated}) {
-		t.Errorf("events = %v", got)
-	}
+		if got := f.published.take(); !slices.Equal(got, []string{app.EventConversationUpdated}) {
+			t.Errorf("events = %v", got)
+		}
+	})
+}
+
+// TestConversation_SkipsAFloodOfUnchangedReports reproduces a connector
+// reporting the same, already-stored conversation on every one of a
+// flood of incoming messages (see the whatsapp and telegram connectors'
+// own ensureChat/resolveConversation): none of them changes the
+// conversation's title, kind or member count, so none may write to the
+// store or publish a conversation.updated event, however many there are.
+func TestConversation_SkipsAFloodOfUnchangedReports(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f, ctx := freshFixture(t)
+		chat := f.conversation(t, "chat", "Alex", domain.KindDirect)
+
+		for range 1000 {
+			f.ingest.Conversation(ctx, domain.Conversation{
+				AccountID: "wa", RemoteID: chat.RemoteID, Kind: domain.KindDirect, Title: "Alex",
+			})
+		}
+
+		time.Sleep(time.Second) // past coalesceWindow, in case anything slipped through
+		synctest.Wait()
+
+		if got := f.published.take(); len(got) != 0 {
+			t.Errorf("events = %v, want none for 1000 unchanged conversation reports", got)
+		}
+	})
+}
+
+// TestConversation_RepublishesOnlyARealChangeCoalesced confirms a real
+// title change - a group renamed - still publishes, through the same
+// per-conversation coalescer SenderName's own fan-out uses (see
+// scheduleConversationUpdate), so a title that keeps flapping cannot
+// flood the UI either: a burst of reports ending on one final title
+// publishes that title exactly once.
+func TestConversation_RepublishesOnlyARealChangeCoalesced(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f, ctx := freshFixture(t)
+		chat := f.conversation(t, "chat", "Weekend plans", domain.KindGroup)
+
+		for _, title := range []string{"Weekend plans!", "Weekend plans!!", "Weekend trip"} {
+			f.ingest.Conversation(ctx, domain.Conversation{
+				AccountID: "wa", RemoteID: chat.RemoteID, Kind: domain.KindGroup, Title: title,
+			})
+		}
+
+		time.Sleep(time.Second) // past coalesceWindow
+		synctest.Wait()
+
+		if got := f.published.take(); !slices.Equal(got, []string{app.EventConversationUpdated}) {
+			t.Errorf("events = %v, want exactly one conversation update", got)
+		}
+
+		updated, err := f.store.Conversation(ctx, chat.ID)
+		if err != nil || updated.Title != "Weekend trip" {
+			t.Errorf("conversation after a flapping title = %+v, %v; want its final title", updated, err)
+		}
+	})
 }
 
 // TestOutgoingStatus_PublishesForwardProgressOnly confirms the store

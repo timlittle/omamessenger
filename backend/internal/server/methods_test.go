@@ -238,7 +238,7 @@ func TestConversationsMembers_ListsAGroupsMembers(t *testing.T) {
 
 	s := connect(t, true)
 	group := domain.Conversation{ID: "group", AccountID: "wa", RemoteID: "r-group", Kind: domain.KindGroup, Title: "Group"}
-	if _, _, err := s.store.EnsureConversation(t.Context(), group); err != nil {
+	if _, _, _, err := s.store.EnsureConversation(t.Context(), group); err != nil {
 		t.Fatal(err)
 	}
 

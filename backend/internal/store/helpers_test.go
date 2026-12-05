@@ -60,7 +60,7 @@ func addAccount(t testing.TB, s *store.Store, id string) {
 func addConversation(t testing.TB, s *store.Store, accountID, id, title string) domain.Conversation {
 	t.Helper()
 
-	c, created, err := s.EnsureConversation(t.Context(), domain.Conversation{
+	c, created, _, err := s.EnsureConversation(t.Context(), domain.Conversation{
 		ID: id, AccountID: accountID, RemoteID: "r-" + id, Title: title, Kind: domain.KindDirect,
 	})
 	if err != nil || !created {

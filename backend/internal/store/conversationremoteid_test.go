@@ -23,7 +23,7 @@ func TestUpgradeConversationRemoteID_RenamesInPlace(t *testing.T) {
 	ctx := t.Context()
 	addAccount(t, s, "tg")
 
-	placeholder, _, err := s.EnsureConversation(ctx, domain.Conversation{
+	placeholder, _, _, err := s.EnsureConversation(ctx, domain.Conversation{
 		AccountID: "tg", RemoteID: "user:42:0", Title: "Telegram user", Kind: domain.KindDirect,
 	})
 	if err != nil {
@@ -63,7 +63,7 @@ func TestUpgradeConversationRemoteID_MergesIntoTheExistingConversation(t *testin
 	ctx := t.Context()
 	addAccount(t, s, "tg")
 
-	real, _, err := s.EnsureConversation(ctx, domain.Conversation{
+	real, _, _, err := s.EnsureConversation(ctx, domain.Conversation{
 		AccountID: "tg", RemoteID: "user:42:67890", Title: "Nadia", Kind: domain.KindDirect,
 	})
 	if err != nil {
@@ -71,7 +71,7 @@ func TestUpgradeConversationRemoteID_MergesIntoTheExistingConversation(t *testin
 	}
 	addMessages(t, s, domain.Message{ID: "earlier", ConversationID: real.ID, Text: "hey", Created: 1})
 
-	placeholder, _, err := s.EnsureConversation(ctx, domain.Conversation{
+	placeholder, _, _, err := s.EnsureConversation(ctx, domain.Conversation{
 		AccountID: "tg", RemoteID: "user:42:0", Title: "Telegram user", Kind: domain.KindDirect,
 	})
 	if err != nil {
@@ -110,7 +110,7 @@ func TestUpgradeConversationRemoteID_DropsAMessageTheRealConversationAlreadyHas(
 	ctx := t.Context()
 	addAccount(t, s, "tg")
 
-	real, _, err := s.EnsureConversation(ctx, domain.Conversation{
+	real, _, _, err := s.EnsureConversation(ctx, domain.Conversation{
 		AccountID: "tg", RemoteID: "user:42:67890", Title: "Nadia", Kind: domain.KindDirect,
 	})
 	if err != nil {
@@ -118,7 +118,7 @@ func TestUpgradeConversationRemoteID_DropsAMessageTheRealConversationAlreadyHas(
 	}
 	addMessages(t, s, domain.Message{ID: "kept", ConversationID: real.ID, RemoteID: "9", Text: "hey", Created: 1})
 
-	placeholder, _, err := s.EnsureConversation(ctx, domain.Conversation{
+	placeholder, _, _, err := s.EnsureConversation(ctx, domain.Conversation{
 		AccountID: "tg", RemoteID: "user:42:0", Title: "Telegram user", Kind: domain.KindDirect,
 	})
 	if err != nil {
@@ -165,7 +165,7 @@ func TestUpgradeConversationRemoteID_SameIDIsANoOp(t *testing.T) {
 	ctx := t.Context()
 	addAccount(t, s, "tg")
 
-	conv, _, err := s.EnsureConversation(ctx, domain.Conversation{
+	conv, _, _, err := s.EnsureConversation(ctx, domain.Conversation{
 		AccountID: "tg", RemoteID: "user:42:67890", Title: "Nadia", Kind: domain.KindDirect,
 	})
 	if err != nil {
@@ -189,7 +189,7 @@ func TestUpgradeConversationRemoteID_RejectsOversizedNewID(t *testing.T) {
 	ctx := t.Context()
 	addAccount(t, s, "tg")
 
-	placeholder, _, err := s.EnsureConversation(ctx, domain.Conversation{
+	placeholder, _, _, err := s.EnsureConversation(ctx, domain.Conversation{
 		AccountID: "tg", RemoteID: "user:42:0", Title: "Telegram user", Kind: domain.KindDirect,
 	})
 	if err != nil {

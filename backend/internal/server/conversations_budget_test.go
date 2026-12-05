@@ -39,7 +39,7 @@ func TestConversationsList_WireBytesStayUnderBudget(t *testing.T) {
 	for i := range count {
 		id := fmt.Sprintf("hostile-%d", i)
 		conv := domain.Conversation{ID: id, AccountID: "wa", RemoteID: id, Title: hostile}
-		if _, _, err := db.EnsureConversation(ctx, conv); err != nil {
+		if _, _, _, err := db.EnsureConversation(ctx, conv); err != nil {
 			t.Fatalf("EnsureConversation %d: %v", i, err)
 		}
 

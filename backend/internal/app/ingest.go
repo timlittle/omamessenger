@@ -154,14 +154,21 @@ func (in *Ingest) logDroppedContact(accountID string) {
 	in.logger.Printf("ingest: dropped contact (account=%s, reason=invalid)", accountID)
 }
 
-// Conversation records a conversation and publishes it. Title is
+// Conversation records a conversation, publishing it only when its
+// title, kind or member count actually changed (see
+// store.EnsureConversation): the whatsapp and telegram connectors call
+// this on every incoming message, known or not, so a busy or flooded
+// chat must cost nothing once its conversation settles. Title is
 // sender-controlled for a group (whoever last changed the group's own
 // name), so it gets the same cap SanitizeIncoming gives a message's
-// own SenderName.
+// own SenderName. A real change is published through
+// scheduleConversationUpdate, the same per-conversation coalescer
+// SenderName's own fan-out uses, rather than at once: a title that
+// keeps flapping must be paced the same way a reaction or vote is.
 func (in *Ingest) Conversation(ctx context.Context, c domain.Conversation) {
 	c.Title = domain.CapDisplayName(c.Title)
 
-	conv, _, err := in.store.EnsureConversation(ctx, c)
+	conv, _, changed, err := in.store.EnsureConversation(ctx, c)
 	if err != nil {
 		if errors.Is(err, store.ErrInvalidConversation) {
 			in.logDroppedConversation(c.Service)
@@ -169,7 +176,11 @@ func (in *Ingest) Conversation(ctx context.Context, c domain.Conversation) {
 		return
 	}
 
-	in.events.publish(ctx, EventConversationUpdated, conv)
+	if !changed {
+		return
+	}
+
+	in.scheduleConversationUpdate(ctx, conv.ID)
 }
 
 // logDroppedConversation logs that a conversation the store refused

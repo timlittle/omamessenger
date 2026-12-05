@@ -62,7 +62,7 @@ func TestUnreadByService_GroupsByService(t *testing.T) {
 	if err := f.store.UpsertAccount(ctx, domain.Account{ID: "tg", Service: domain.ServiceTelegram, Name: "tg"}); err != nil {
 		t.Fatal(err)
 	}
-	tgChat, _, err := f.store.EnsureConversation(ctx, domain.Conversation{
+	tgChat, _, _, err := f.store.EnsureConversation(ctx, domain.Conversation{
 		ID: "tg-chat", AccountID: "tg", RemoteID: "r-tg-chat", Title: "TG Chat", Kind: domain.KindDirect,
 	})
 	if err != nil {

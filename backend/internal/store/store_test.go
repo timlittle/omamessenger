@@ -141,7 +141,7 @@ func storeCalls(t *testing.T, s *store.Store) map[string]func() error {
 		"UpsertContact":        func() error { return s.UpsertContact(ctx, contact) },
 		"Contact":              func() error { _, err := s.Contact(ctx, "wa", "r"); return err },
 		"Contacts":             func() error { _, err := s.Contacts(ctx, "wa", ""); return err },
-		"EnsureConversation":   func() error { _, _, err := s.EnsureConversation(ctx, conversation); return err },
+		"EnsureConversation":   func() error { _, _, _, err := s.EnsureConversation(ctx, conversation); return err },
 		"Conversation":         func() error { _, err := s.Conversation(ctx, "c"); return err },
 		"ConversationByRemote": func() error { _, err := s.ConversationByRemote(ctx, "wa", "r"); return err },
 		"Conversations":        func() error { _, _, err := s.Conversations(ctx, "q"); return err },

@@ -41,7 +41,7 @@ func (c *Commands) OpenConversation(ctx context.Context, accountID, contactID st
 		return domain.Conversation{}, err
 	}
 
-	conv, created, err := c.store.EnsureConversation(ctx, domain.Conversation{
+	conv, created, _, err := c.store.EnsureConversation(ctx, domain.Conversation{
 		AccountID: accountID, RemoteID: contact.RemoteID, Kind: domain.KindDirect,
 		Title: contact.Name,
 	})

@@ -18,16 +18,47 @@ func TestEnsureConversation_CreatesThenFollowsRemote(t *testing.T) {
 	addAccount(t, s, "wa")
 
 	first := domain.Conversation{ID: "chat", AccountID: "wa", RemoteID: "remote", Title: "Old", Members: 2}
-	created, isNew, err := s.EnsureConversation(ctx, first)
+	created, isNew, _, err := s.EnsureConversation(ctx, first)
 	if err != nil || !isNew || created.Kind != domain.KindDirect || created.Service != domain.ServiceWhatsApp {
 		t.Fatalf("first EnsureConversation = %+v, %t, %v", created, isNew, err)
 	}
 
 	second := domain.Conversation{AccountID: "wa", RemoteID: "remote", Title: "New", Kind: domain.KindGroup, Members: 12}
-	updated, isNew, err := s.EnsureConversation(ctx, second)
+	updated, isNew, _, err := s.EnsureConversation(ctx, second)
 	if err != nil || isNew || updated.ID != "chat" || updated.Title != "New" ||
 		updated.Kind != domain.KindGroup || updated.Members != 12 {
 		t.Fatalf("second EnsureConversation = %+v, %t, %v", updated, isNew, err)
+	}
+}
+
+// TestEnsureConversation_ReportsChangedOnlyWhenSomethingActuallyDiffers
+// confirms a connector reporting a conversation already stored under the
+// exact same title, kind and member count leaves changed false - and the
+// row untouched - while a real difference in any one of them still
+// reports changed true, the same way a brand new conversation does.
+func TestEnsureConversation_ReportsChangedOnlyWhenSomethingActuallyDiffers(t *testing.T) {
+	t.Parallel()
+
+	s := openStore(t)
+	ctx := t.Context()
+	addAccount(t, s, "wa")
+
+	first := domain.Conversation{AccountID: "wa", RemoteID: "remote", Title: "Chat", Kind: domain.KindDirect, Members: 2}
+	created, isNew, changed, err := s.EnsureConversation(ctx, first)
+	if err != nil || !isNew || !changed {
+		t.Fatalf("first EnsureConversation = %+v, isNew=%t, changed=%t, %v", created, isNew, changed, err)
+	}
+
+	repeated, isNew, changed, err := s.EnsureConversation(ctx, first)
+	if err != nil || isNew || changed || repeated.Title != "Chat" {
+		t.Fatalf("repeated EnsureConversation = %+v, isNew=%t, changed=%t, %v", repeated, isNew, changed, err)
+	}
+
+	renamed := first
+	renamed.Title = "Renamed"
+	updated, isNew, changed, err := s.EnsureConversation(ctx, renamed)
+	if err != nil || isNew || !changed || updated.Title != "Renamed" {
+		t.Fatalf("renamed EnsureConversation = %+v, isNew=%t, changed=%t, %v", updated, isNew, changed, err)
 	}
 }
 
@@ -45,14 +76,14 @@ func TestEnsureConversation_KeepsTwoAccountsOfTheSameServiceIndependent(t *testi
 	addAccount(t, s, "wa-one")
 	addAccount(t, s, "wa-two")
 
-	first, isNew, err := s.EnsureConversation(ctx, domain.Conversation{
+	first, isNew, _, err := s.EnsureConversation(ctx, domain.Conversation{
 		ID: "chat-one", AccountID: "wa-one", RemoteID: "shared-remote", Title: "Shared Contact", Kind: domain.KindDirect,
 	})
 	if err != nil || !isNew {
 		t.Fatalf("first EnsureConversation = %+v, %t, %v", first, isNew, err)
 	}
 
-	second, isNew, err := s.EnsureConversation(ctx, domain.Conversation{
+	second, isNew, _, err := s.EnsureConversation(ctx, domain.Conversation{
 		ID: "chat-two", AccountID: "wa-two", RemoteID: "shared-remote", Title: "Shared Contact", Kind: domain.KindDirect,
 	})
 	if err != nil || !isNew {
@@ -115,7 +146,7 @@ func TestEnsureConversation_RejectsMissingFields(t *testing.T) {
 		{AccountID: "wa", RemoteID: "remote"},
 		{AccountID: "wa", RemoteID: huge, Title: "Title"},
 	} {
-		if _, _, err := s.EnsureConversation(t.Context(), c); !errors.Is(err, store.ErrInvalidConversation) {
+		if _, _, _, err := s.EnsureConversation(t.Context(), c); !errors.Is(err, store.ErrInvalidConversation) {
 			t.Errorf("EnsureConversation(%+v) = %v, want ErrInvalidConversation", c, err)
 		}
 	}
@@ -272,7 +303,7 @@ func TestEnsureConversation_NeverTouchesPinnedArchivedOrHidden(t *testing.T) {
 	// ever sets hidden. Most reports, such as a live message's own
 	// conversation, carry none of them.
 	first := domain.Conversation{AccountID: "wa", RemoteID: "remote", Title: "Chat", Pinned: true, Archived: true, Hidden: true}
-	created, _, err := s.EnsureConversation(ctx, first)
+	created, _, _, err := s.EnsureConversation(ctx, first)
 	if err != nil || created.Pinned || created.Archived || created.Hidden {
 		t.Fatalf("first EnsureConversation = %+v, %v; want none of pinned, archived or hidden", created, err)
 	}
@@ -292,7 +323,7 @@ func TestEnsureConversation_NeverTouchesPinnedArchivedOrHidden(t *testing.T) {
 	// it: a connector never reports hidden at all, and a new message
 	// arriving in a hidden chat must leave it hidden.
 	second := domain.Conversation{AccountID: "wa", RemoteID: "remote", Title: "Renamed", Members: 3}
-	updated, _, err := s.EnsureConversation(ctx, second)
+	updated, _, _, err := s.EnsureConversation(ctx, second)
 	if err != nil || !updated.Pinned || !updated.Archived || !updated.Hidden || updated.Title != "Renamed" {
 		t.Fatalf("second EnsureConversation = %+v, %v; want pinned, archived and hidden to stand, title updated", updated, err)
 	}
@@ -362,7 +393,7 @@ func TestSetDisappearingTimer_SetsOrReportsNoChange(t *testing.T) {
 	ctx := t.Context()
 	addAccount(t, s, "wa")
 
-	conv, _, err := s.EnsureConversation(ctx, domain.Conversation{AccountID: "wa", RemoteID: "r", Title: "Chat"})
+	conv, _, _, err := s.EnsureConversation(ctx, domain.Conversation{AccountID: "wa", RemoteID: "r", Title: "Chat"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -384,7 +415,7 @@ func TestSetDisappearingTimer_SetsOrReportsNoChange(t *testing.T) {
 	// Reporting the chat again, without any mention of the timer,
 	// must never clear it: a live message's own conversation report
 	// never knows the current disappearing setting.
-	if _, _, err := s.EnsureConversation(ctx, domain.Conversation{AccountID: "wa", RemoteID: "r", Title: "Renamed"}); err != nil {
+	if _, _, _, err := s.EnsureConversation(ctx, domain.Conversation{AccountID: "wa", RemoteID: "r", Title: "Renamed"}); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := s.Conversation(ctx, conv.ID); err != nil || got.DisappearingTimer != 86400 {
@@ -409,7 +440,7 @@ func TestConversation_TreatsAnOutOfRangeStoredDisappearingTimerAsZero(t *testing
 	ctx := t.Context()
 	addAccount(t, s, "wa")
 
-	conv, _, err := s.EnsureConversation(ctx, domain.Conversation{AccountID: "wa", RemoteID: "r", Title: "Chat"})
+	conv, _, _, err := s.EnsureConversation(ctx, domain.Conversation{AccountID: "wa", RemoteID: "r", Title: "Chat"})
 	if err != nil {
 		t.Fatal(err)
 	}

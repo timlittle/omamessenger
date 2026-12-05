@@ -147,7 +147,7 @@ func TestDoctor_FlagsOutgoingAttachmentsOverTheirLimit(t *testing.T) {
 	if err := db.UpsertAccount(ctx, domain.Account{ID: "wa", Service: domain.ServiceWhatsApp, Name: "Personal"}); err != nil {
 		t.Fatal(err)
 	}
-	conv, _, err := db.EnsureConversation(ctx, domain.Conversation{
+	conv, _, _, err := db.EnsureConversation(ctx, domain.Conversation{
 		ID: "chat", AccountID: "wa", RemoteID: "r-chat", Title: "Chat", Kind: domain.KindDirect,
 	})
 	if err != nil {

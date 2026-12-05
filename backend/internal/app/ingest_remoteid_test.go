@@ -20,7 +20,7 @@ func TestConversationRemoteIDChanged_RenamesInPlaceAndPublishes(t *testing.T) {
 	f := newFixture(t, false)
 	ctx := t.Context()
 
-	placeholder, _, err := f.store.EnsureConversation(ctx, domain.Conversation{
+	placeholder, _, _, err := f.store.EnsureConversation(ctx, domain.Conversation{
 		ID: "ph", AccountID: "wa", RemoteID: "user:42:0", Title: "Telegram user", Kind: domain.KindDirect,
 	})
 	if err != nil {

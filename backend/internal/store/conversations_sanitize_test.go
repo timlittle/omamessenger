@@ -26,7 +26,7 @@ func TestConversation_CapsAStoredTitleOnRead(t *testing.T) {
 	addAccount(t, s, "wa")
 
 	huge := strings.Repeat("x", domain.MaxDisplayNameLength+1)
-	created, _, err := s.EnsureConversation(ctx, domain.Conversation{
+	created, _, _, err := s.EnsureConversation(ctx, domain.Conversation{
 		AccountID: "wa", RemoteID: "remote", Title: huge, Kind: domain.KindDirect,
 	})
 	if err != nil {

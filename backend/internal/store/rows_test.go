@@ -28,7 +28,7 @@ func TestScanAll_ReportsARowThatFailsToScan(t *testing.T) {
 	if err := s.UpsertAccount(t.Context(), account); err != nil {
 		t.Fatal(err)
 	}
-	conv, _, err := s.EnsureConversation(t.Context(), domain.Conversation{ID: "c", AccountID: "wa", RemoteID: "r", Title: "Chat"})
+	conv, _, _, err := s.EnsureConversation(t.Context(), domain.Conversation{ID: "c", AccountID: "wa", RemoteID: "r", Title: "Chat"})
 	if err != nil {
 		t.Fatal(err)
 	}

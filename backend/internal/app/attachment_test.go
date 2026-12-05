@@ -253,7 +253,7 @@ func TestSend_RejectsAttachmentsWhenNoneAreAvailable(t *testing.T) {
 	if err := db.UpsertAccount(ctx, domain.Account{ID: "wa", Service: domain.ServiceWhatsApp, Name: "Personal"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := db.EnsureConversation(ctx, domain.Conversation{
+	if _, _, _, err := db.EnsureConversation(ctx, domain.Conversation{
 		ID: "chat", AccountID: "wa", RemoteID: "r-chat", Title: "Chat", Kind: domain.KindDirect,
 	}); err != nil {
 		t.Fatal(err)
@@ -287,7 +287,7 @@ func TestSend_FailsWhenTheOutgoingAreaIsFull(t *testing.T) {
 	if err := db.UpsertAccount(ctx, domain.Account{ID: "wa", Service: domain.ServiceWhatsApp, Name: "Personal"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := db.EnsureConversation(ctx, domain.Conversation{
+	if _, _, _, err := db.EnsureConversation(ctx, domain.Conversation{
 		ID: "chat", AccountID: "wa", RemoteID: "r-chat", Title: "Chat", Kind: domain.KindDirect,
 	}); err != nil {
 		t.Fatal(err)
@@ -470,7 +470,7 @@ func TestDispatch_ReservesTheAttachmentForTheDurationOfTheSend(t *testing.T) {
 	if err := db.UpsertAccount(ctx, domain.Account{ID: "wa", Service: domain.ServiceWhatsApp, Name: "Personal"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := db.EnsureConversation(ctx, domain.Conversation{
+	if _, _, _, err := db.EnsureConversation(ctx, domain.Conversation{
 		ID: "chat", AccountID: "wa", RemoteID: "r-chat", Title: "Chat", Kind: domain.KindDirect,
 	}); err != nil {
 		t.Fatal(err)
