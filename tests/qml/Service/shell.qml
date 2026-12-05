@@ -12,7 +12,8 @@
 // do-not-disturb check reports "on", in which case nothing plays -
 // checked with a fake so this never shells out to the real
 // omarchy-shell; and that Signal resolves its own notification sound
-// setting, not WhatsApp's.
+// setting, not WhatsApp's; and that a flood of events with nothing
+// configured to play never reaches the do-not-disturb check at all.
 import QtQuick
 import Quickshell
 import Quickshell.Io
@@ -28,6 +29,11 @@ ShellRoot {
   property int soundCheckAttempts: 0
   property int dndCheckAttempts: 0
   property int signalSoundAttempts: 0
+
+  // floodDndCheckCount counts calls into a fake do-not-disturb check
+  // during checkFloodSkipsDndCheck, so the test can tell whether a
+  // burst with nothing configured ever reached it.
+  property int floodDndCheckCount: 0
 
   // notificationClickForwarded records whether Service's event signal
   // relayed a notification.clicked, as the panel would rely on.
@@ -206,6 +212,30 @@ ShellRoot {
       return Check.fail("Service did not forward notification.clicked through its event signal");
   }
 
+  // checkFloodSkipsDndCheck drives 50 notification.sound events with no
+  // sound configured anywhere, through a fake do-not-disturb check that
+  // just counts its own calls. The real DoNotDisturb forks an
+  // `omarchy-shell` process per check, so this proves a flood with
+  // nothing to play never reaches it, hence never starts one.
+  function checkFloodSkipsDndCheck(): void {
+    service._serviceSounds = {};
+    service._defaultSound = "";
+    service.doNotDisturbCheck = function(callback) {
+      root.floodDndCheckCount++;
+      callback(false);
+    };
+
+    for (let i = 0; i < 50; i++) {
+      service._handleEvent("notification.sound", { conversationId: "conv-" + i, service: "whatsapp", hasCustomSound: false });
+    }
+
+    if (root.floodDndCheckCount !== 0)
+      return Check.fail("a flood of 50 silent notification.sound events reached the do-not-disturb check "
+        + root.floodDndCheckCount + " times, want 0");
+
+    service.doNotDisturbCheck = null;
+  }
+
   // checkAccountNotice exercises Service's account.notice handling
   // directly, needing no helper connection: the event's own message
   // lands on accountNotice, and clearAccountNotice (dismissToast's own
@@ -280,6 +310,7 @@ ShellRoot {
     onTriggered: {
       root.checkNotificationClicked();
       root.checkAccountNotice();
+      root.checkFloodSkipsDndCheck();
     }
   }
 

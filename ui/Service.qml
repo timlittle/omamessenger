@@ -7,6 +7,7 @@ import "lib/KeyBindings.js" as KeyBindings
 import "lib/WhatsNew.js" as WhatsNew
 import "lib/Links.js" as Links
 import "lib/NotificationSound.js" as NotificationSound
+import "lib/NotificationThrottle.js" as NotificationThrottle
 import "service"
 
 // Owns the helper process and everything that must survive the panel
@@ -91,6 +92,19 @@ Item {
 
   // doNotDisturbCheck lets a test fake the do-not-disturb check; null uses doNotDisturb below.
   property var doNotDisturbCheck: null
+
+  // _dndActive/_dndCheckedAt cache the last real do-not-disturb answer, so
+  // a burst of arrivals within _dndCacheMs reuses it instead of starting
+  // the isDnd process again for every message.
+  property bool _dndActive: false
+  property real _dndCheckedAt: 0
+  property int _dndCacheMs: 5000
+
+  // _lastSoundPlayedAt/_soundThrottleMs bound an arriving message's own
+  // sound to at most one play per window, so a flood of notifications
+  // cannot overlap sounds or queue up a pile of them.
+  property real _lastSoundPlayedAt: 0
+  property int _soundThrottleMs: 1000
 
   // _soundRuntimeSource is the sound effect engine to load; overridable so tests can
   // simulate a machine without QtMultimedia.
@@ -227,7 +241,7 @@ Item {
       conversationId: conversation.id,
       service: conversation.service,
       hasCustomSound: conversation.notificationSound === "custom"
-    }, outcome);
+    }, outcome, false);
   }
 
   // openKeyConfigFile is the palette's "Open key bindings file" command: it seeds
@@ -300,7 +314,7 @@ Item {
     else if (name === "auth.step") appState.applyAuthStep(data);
     else if (name === "unread.changed") appState.applyUnreadChanged(data);
     else if (name === "notification.clicked") root._openOnNotificationClick(data);
-    else if (name === "notification.sound") root._playNotificationSound(data);
+    else if (name === "notification.sound") root._playNotificationSound(data, null, true);
 
     root.event(name, data);
   }
@@ -310,26 +324,64 @@ Item {
     appState.accountNotice = "";
   }
 
-  // _playNotificationSound checks Omarchy's do-not-disturb, then resolves and plays
-  // a sound for an arriving message; outcome is called the same way
-  // playNotificationSoundForConversation's is.
-  function _playNotificationSound(data: var, outcome: var): void {
+  // _playNotificationSound decides whether anything would play before
+  // touching do-not-disturb at all, so a silent decision (no sound
+  // configured anywhere) never starts the isDnd check or its process.
+  // fromEvent is true only for a real arrival: there, the do-not-disturb
+  // answer is cached briefly and playback is throttled, so a message
+  // flood cannot fork a process or pile up overlapping sounds per
+  // message; a manual preview always checks fresh and always plays.
+  // outcome is called the same way playNotificationSoundForConversation's is.
+  function _playNotificationSound(data: var, outcome: var, fromEvent: bool): void {
     if (!data || typeof data.conversationId !== "string") return;
 
-    const check = root.doNotDisturbCheck ?? doNotDisturb.check;
-    check(function(active) {
+    const decision = root._resolveSoundDecision(data);
+    if (decision.source === "silent") { if (outcome) outcome("silent"); return; }
+
+    root._checkDoNotDisturb(fromEvent, function(active) {
       if (active) { if (outcome) outcome("doNotDisturb"); return; }
-      root._resolveAndPlaySound(data, outcome);
+      root._playResolvedSound(data, decision, outcome, fromEvent);
     });
   }
 
-  // _resolveAndPlaySound asks the helper for the sound lib/NotificationSound.js's
-  // precedence picked, then plays it.
-  function _resolveAndPlaySound(data: var, outcome: var): void {
+  // _resolveSoundDecision applies lib/NotificationSound.js's precedence to
+  // data's own sound settings.
+  function _resolveSoundDecision(data: var): var {
     const serviceSound = root._serviceSounds[data.service] ?? "";
-    const decision = NotificationSound.resolve(!!data.hasCustomSound, serviceSound, root._defaultSound);
-    if (decision.source === "silent") { if (outcome) outcome("silent"); return; }
+    return NotificationSound.resolve(!!data.hasCustomSound, serviceSound, root._defaultSound);
+  }
 
+  // _checkDoNotDisturb answers callback(active). useCache reuses the last
+  // real answer within _dndCacheMs instead of asking Omarchy's shell again;
+  // a fresh answer is always cached for the next call either way.
+  function _checkDoNotDisturb(useCache: bool, callback: var): void {
+    const now = Date.now();
+    if (useCache && NotificationThrottle.isDndCacheValid(root._dndCheckedAt, now, root._dndCacheMs)) {
+      callback(root._dndActive);
+      return;
+    }
+
+    const check = root.doNotDisturbCheck ?? doNotDisturb.check;
+    check(function(active) {
+      root._dndActive = active;
+      root._dndCheckedAt = Date.now();
+      callback(active);
+    });
+  }
+
+  // _playResolvedSound fetches and plays decision's sound, unless throttle
+  // is set and a sound already played within _soundThrottleMs, in which
+  // case this arrival is dropped silently.
+  function _playResolvedSound(data: var, decision: var, outcome: var, throttle: bool): void {
+    const now = Date.now();
+    if (throttle && !NotificationThrottle.canPlaySound(root._lastSoundPlayedAt, now, root._soundThrottleMs)) return;
+
+    root._lastSoundPlayedAt = now;
+    root._fetchAndPlaySound(data, decision, outcome);
+  }
+
+  // _fetchAndPlaySound asks the helper for decision's sound file, then plays it.
+  function _fetchAndPlaySound(data: var, decision: var, outcome: var): void {
     const params = decision.source === "conversation"
       ? { conversationId: data.conversationId }
       : { service: decision.source === "default" ? "default" : data.service, path: decision.path };
