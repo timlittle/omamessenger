@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -178,6 +179,259 @@ func TestSenderName_PendingConversationUpdateNeverOutlivesAccountRemoval(t *test
 
 		if got := f.published.take(); slices.Contains(got, app.EventConversationUpdated) {
 			t.Errorf("events = %v, want no %s for a conversation whose account was removed before the pending update fired", got, app.EventConversationUpdated)
+		}
+	})
+}
+
+// bigIncomingText escapes to roughly 390 KB, under a single message's
+// own cap but well over the 1 MiB/s shared budget once a few collide.
+var bigIncomingText = strings.Repeat("<", domain.MaxIncomingTextLength)
+
+// takeDataOf returns every event named name's own data, in publish
+// order, and forgets everything published so far.
+func takeDataOf(p *fakePublisher, name string) []any {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var data []any
+	for i, n := range p.names {
+		if n == name {
+			data = append(data, p.data[i])
+		}
+	}
+	p.names, p.data = nil, nil
+	return data
+}
+
+// budgetBurstMessages stores messageCount large messages, one per
+// conversation, and returns their conversations and remote ids.
+func budgetBurstMessages(t *testing.T, f *fixture, messageCount int) ([]domain.Conversation, []string) {
+	t.Helper()
+
+	chats := make([]domain.Conversation, messageCount)
+	remoteIDs := make([]string, messageCount)
+	for i := range chats {
+		remoteIDs[i] = fmt.Sprintf("m%d", i)
+		chats[i] = f.conversation(t, fmt.Sprintf("chat%d", i), "Alex", domain.KindDirect)
+		f.ingest.Incoming(t.Context(), "wa", chats[i].RemoteID, incoming(remoteIDs[i], bigIncomingText))
+	}
+	f.published.take()
+
+	return chats, remoteIDs
+}
+
+// TestReacted_CapsTotalBytesPublishedPerSecondAcrossMessages
+// reproduces the security finding: several large messages reacted to
+// at once must not all publish the moment their debounce windows
+// elapse, since together they outweigh the shared budget. The 1ms
+// gap between each Reacted call gives deterministic flush order.
+func TestReacted_CapsTotalBytesPublishedPerSecondAcrossMessages(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, false)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		go f.ingest.Run(ctx)
+		synctest.Wait()
+
+		const messageCount = 4
+		chats, remoteIDs := budgetBurstMessages(t, f, messageCount)
+
+		for i := range chats {
+			f.ingest.Reacted(ctx, "wa", chats[i].RemoteID, remoteIDs[i], []domain.Reaction{{Emoji: "👍", Count: 1}})
+			time.Sleep(time.Millisecond)
+		}
+
+		time.Sleep(300 * time.Millisecond) // past every message's own debounce window
+		synctest.Wait()
+
+		early := takeDataOf(f.published, app.EventMessageUpdated)
+		if len(early) >= messageCount {
+			t.Fatalf("message.updated events right after the debounce window = %d, want fewer than %d: the shared budget should still be holding some of this burst back", len(early), messageCount)
+		}
+		if len(early) == 0 {
+			t.Fatalf("message.updated events right after the debounce window = 0, want at least one: the budget starts full, so ordinary-sized progress should not be delayed")
+		}
+
+		time.Sleep(5 * time.Second) // comfortably enough for the budget to refill and drain the rest
+		synctest.Wait()
+
+		later := takeDataOf(f.published, app.EventMessageUpdated)
+		if got := len(early) + len(later); got != messageCount {
+			t.Fatalf("total message.updated events = %d, want exactly %d: one per message, none dropped", got, messageCount)
+		}
+
+		seen := map[string]int{}
+		for _, d := range append(early, later...) {
+			msg, ok := d.(domain.Message)
+			if !ok {
+				t.Fatalf("event data = %T, want domain.Message", d)
+			}
+			seen[msg.ID]++
+			if len(msg.Reactions) != 1 || msg.Reactions[0].Count != 1 {
+				t.Errorf("message %s reactions = %+v, want the reaction applied", msg.ID, msg.Reactions)
+			}
+		}
+		for id, n := range seen {
+			if n != 1 {
+				t.Errorf("message %s published %d times, want exactly once", id, n)
+			}
+		}
+	})
+}
+
+// TestDeleted_CancelsABudgetQueuedUpdate confirms a message still
+// waiting on the shared budget, past its own debounce window, still
+// never publishes once deleted.
+func TestDeleted_CancelsABudgetQueuedUpdate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, false)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		go f.ingest.Run(ctx)
+		synctest.Wait()
+
+		const messageCount = 4
+		chats, remoteIDs := budgetBurstMessages(t, f, messageCount)
+
+		for i := range chats {
+			f.ingest.Reacted(ctx, "wa", chats[i].RemoteID, remoteIDs[i], []domain.Reaction{{Emoji: "👍", Count: 1}})
+			time.Sleep(time.Millisecond)
+		}
+
+		time.Sleep(300 * time.Millisecond) // past every message's own debounce window
+		synctest.Wait()
+
+		early := takeDataOf(f.published, app.EventMessageUpdated)
+		if len(early) >= messageCount {
+			t.Fatalf("message.updated events right after the debounce window = %d, want fewer than %d: the last message should still be queued on the budget", len(early), messageCount)
+		}
+
+		// The last message flushes last (see budgetBurstMessages'
+		// strictly increasing deadlines), so it is always among
+		// whatever the budget could not yet afford.
+		last := messageCount - 1
+		f.ingest.Deleted(ctx, "wa", []string{chats[last].RemoteID}, []string{remoteIDs[last]})
+		f.published.take() // forget message.removed and any conversation.updated from the deletion
+
+		time.Sleep(5 * time.Second) // comfortably past when the budget would otherwise have refilled enough for it
+		synctest.Wait()
+
+		for _, d := range takeDataOf(f.published, app.EventMessageUpdated) {
+			msg, ok := d.(domain.Message)
+			if ok && msg.RemoteID == remoteIDs[last] {
+				t.Errorf("message.updated published for %s, want none: it was deleted while still queued on the budget", remoteIDs[last])
+			}
+		}
+	})
+}
+
+// TestIngestRun_StopsABudgetQueuedUpdateOnShutdown confirms a message
+// still budget-queued when ctx is cancelled never publishes, and Run
+// still returns promptly: the budget-refill loop must stop too.
+func TestIngestRun_StopsABudgetQueuedUpdateOnShutdown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, false)
+		ctx, cancel := context.WithCancel(t.Context())
+		chat := f.conversation(t, "chat", "Alex", domain.KindDirect)
+		f.ingest.Incoming(ctx, "wa", chat.RemoteID, incoming("in-1", bigIncomingText))
+		f.published.take()
+
+		runDone := make(chan struct{})
+		go func() {
+			f.ingest.Run(ctx)
+			close(runDone)
+		}()
+		synctest.Wait()
+
+		// A second, equally large message takes up most of the
+		// budget first, so the first message's own reaction - whose
+		// debounce window elapses right after - has nothing left to
+		// spend and is still sitting in the queue when ctx is
+		// cancelled below.
+		chat2 := f.conversation(t, "chat2", "Blair", domain.KindDirect)
+		f.ingest.Incoming(ctx, "wa", chat2.RemoteID, incoming("in-2", bigIncomingText))
+		f.published.take()
+
+		f.ingest.Reacted(ctx, "wa", chat2.RemoteID, "in-2", []domain.Reaction{{Emoji: "👍", Count: 1}})
+		time.Sleep(time.Millisecond)
+		f.ingest.Reacted(ctx, "wa", chat.RemoteID, "in-1", []domain.Reaction{{Emoji: "👍", Count: 1}})
+
+		cancel()
+		synctest.Wait()
+
+		select {
+		case <-runDone:
+		default:
+			t.Fatal("Run did not return after the root context was cancelled")
+		}
+
+		time.Sleep(5 * time.Second) // comfortably past when the budget would otherwise have refilled enough
+		synctest.Wait()
+
+		for _, d := range takeDataOf(f.published, app.EventMessageUpdated) {
+			msg, ok := d.(domain.Message)
+			if ok && msg.RemoteID == "in-1" {
+				t.Errorf("message.updated published for in-1 after shutdown, want none: it was still queued on the budget when Run stopped")
+			}
+		}
+	})
+}
+
+// TestPollUpdated_SharesTheMessageUpdateBudgetWithReactions confirms a
+// poll vote and a reaction compete for the same shared budget, not a
+// budget each, since both go through scheduleMessageUpdate.
+func TestPollUpdated_SharesTheMessageUpdateBudgetWithReactions(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFixture(t, false)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+
+		go f.ingest.Run(ctx)
+		synctest.Wait()
+
+		chats, remoteIDs := budgetBurstMessages(t, f, 3)
+
+		pollChat := f.conversation(t, "pollchat", "Robin", domain.KindDirect)
+		pollMsg := incoming("poll1", bigIncomingText)
+		pollMsg.Media = &domain.Media{Kind: domain.MediaPoll, Poll: &domain.Poll{
+			Question: "q?", Options: []domain.PollOption{{ID: "a", Text: "yes"}, {ID: "b", Text: "no"}},
+		}}
+		f.ingest.Incoming(ctx, "wa", pollChat.RemoteID, pollMsg)
+		f.published.take()
+
+		for i := range chats {
+			f.ingest.Reacted(ctx, "wa", chats[i].RemoteID, remoteIDs[i], []domain.Reaction{{Emoji: "👍", Count: 1}})
+			time.Sleep(time.Millisecond)
+		}
+		f.ingest.PollUpdated(ctx, "wa", pollChat.RemoteID, "poll1", domain.Poll{
+			Question: "q?",
+			Options:  []domain.PollOption{{ID: "a", Text: "yes", Votes: 1}, {ID: "b", Text: "no"}},
+		})
+
+		time.Sleep(300 * time.Millisecond) // past every subject's own debounce window
+		synctest.Wait()
+
+		early := takeDataOf(f.published, app.EventMessageUpdated)
+		if len(early) >= 4 {
+			t.Fatalf("message.updated events right after the debounce window = %d, want fewer than 4: the poll vote and the reactions share one budget", len(early))
+		}
+
+		time.Sleep(5 * time.Second) // comfortably enough for the budget to refill and drain the rest
+		synctest.Wait()
+
+		var pollPublished bool
+		for _, d := range append(early, takeDataOf(f.published, app.EventMessageUpdated)...) {
+			msg, ok := d.(domain.Message)
+			if ok && msg.RemoteID == "poll1" {
+				pollPublished = true
+				if msg.Media == nil || msg.Media.Poll == nil || msg.Media.Poll.Options[0].Votes != 1 {
+					t.Errorf("poll message published = %+v, want option a at 1 vote", msg.Media)
+				}
+			}
+		}
+		if !pollPublished {
+			t.Error("the poll vote was never published, even after the budget had comfortably refilled")
 		}
 	})
 }

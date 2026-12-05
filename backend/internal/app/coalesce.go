@@ -19,50 +19,114 @@ import (
 // same key.
 const coalesceWindow = 250 * time.Millisecond
 
-// coalescedUpdate is one key's coalesced event, waiting out a
-// coalescer's window with state holding whatever the most recent call
-// to schedule reported.
+// updateByteBudget caps messageUpdates' total publish bytes per
+// second across every message id, since coalesceWindow alone only
+// bounds one id at a time (see docs/decisions.md).
+const updateByteBudget = 1 << 20 // 1 MiB/s
+
+// budgetRefillInterval is how often a budgeted coalescer's rateBudget
+// tops up and retries what is waiting on it.
+const budgetRefillInterval = 50 * time.Millisecond
+
+// rateBudget is a token bucket capping total bytes per second spent
+// across every key, not just one key at a time.
+type rateBudget struct {
+	mu     sync.Mutex
+	tokens int
+	cap    int
+	refill int
+}
+
+// newRateBudget returns a rateBudget starting full, so an initial
+// burst up to bytesPerSecond publishes at once.
+func newRateBudget(bytesPerSecond int, interval time.Duration) *rateBudget {
+	return &rateBudget{
+		tokens: bytesPerSecond,
+		cap:    bytesPerSecond,
+		refill: int(float64(bytesPerSecond) * interval.Seconds()),
+	}
+}
+
+// take spends n tokens if available, reporting whether it did.
+func (b *rateBudget) take(n int) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	if b.tokens < n {
+		return false
+	}
+
+	b.tokens -= n
+	return true
+}
+
+// tick refills by one interval's worth, capped at the starting size.
+func (b *rateBudget) tick() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+
+	b.tokens += b.refill
+	if b.tokens > b.cap {
+		b.tokens = b.cap
+	}
+}
+
+// coalescedUpdate is one key's coalesced event. timer is nil once its
+// debounce window has elapsed, meaning only a budget, if any, still
+// holds it back.
 type coalescedUpdate[T any] struct {
 	timer *time.Timer
+	ctx   context.Context
 	state T
 }
 
-// coalescer debounces a per-key event: a schedule call for a key
-// already pending just replaces the state it will publish and
-// restarts the wait (trailing edge), rather than firing a fresh event
-// for every call. publish is given the latest state recorded for a
-// key, window after the last schedule call for it.
+// coalescer debounces a per-key event (trailing edge). budget and size
+// are set only when total publishing cost must also be capped across
+// every key (messageUpdates, not conversationUpdates - see
+// docs/decisions.md for why). ready holds keys past their window but
+// still waiting on budget, oldest first; a cancelled or stopped key
+// left in ready is simply skipped when drain reaches it.
 type coalescer[T any] struct {
 	window  time.Duration
 	publish func(ctx context.Context, key string, state T)
+	budget  *rateBudget
+	size    func(T) int
 
 	mu      sync.Mutex
 	pending map[string]*coalescedUpdate[T]
+	ready   []string
 	wg      sync.WaitGroup
 }
 
 // newCoalescer returns a coalescer that calls publish at most once per
-// window for each key scheduled.
+// window for each key scheduled, with no total budget across keys.
 func newCoalescer[T any](window time.Duration, publish func(ctx context.Context, key string, state T)) *coalescer[T] {
 	return &coalescer[T]{window: window, publish: publish}
 }
 
+// newBudgetedCoalescer is newCoalescer plus a shared rateBudget: a key
+// that cannot afford to publish once its window elapses waits in a
+// FIFO queue instead, retried as the budget refills (see runBudget).
+func newBudgetedCoalescer[T any](window time.Duration, budget *rateBudget, size func(T) int, publish func(ctx context.Context, key string, state T)) *coalescer[T] {
+	c := newCoalescer(window, publish)
+	c.budget = budget
+	c.size = size
+	return c
+}
+
 // schedule coalesces an event for key, carrying state: a call for a
-// key still waiting out window just replaces the state this will
-// publish and restarts the wait, rather than sending a fresh event for
-// every call. The event is published up to window after this call
-// returns, by which point ctx's own request may be done, so flush gets
-// context.WithoutCancel(ctx): the same ctx's values, carried through
-// the one call chain context.md's rule asks for (never stored in a
-// struct, only passed and captured by the pending timer's closure),
-// but never cancelled early by a caller that has long since moved on.
+// key already pending, mid-window or waiting on budget, just replaces
+// the state this will publish. ctx is stored via context.WithoutCancel
+// so a caller that has moved on cannot cancel a still-pending publish.
 func (c *coalescer[T]) schedule(ctx context.Context, key string, state T) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	if p, ok := c.pending[key]; ok {
 		p.state = state
-		p.timer.Reset(c.window)
+		if p.timer != nil {
+			p.timer.Reset(c.window)
+		}
 		return
 	}
 
@@ -70,42 +134,95 @@ func (c *coalescer[T]) schedule(ctx context.Context, key string, state T) {
 		c.pending = map[string]*coalescedUpdate[T]{}
 	}
 
-	flushCtx := context.WithoutCancel(ctx)
-	p := &coalescedUpdate[T]{state: state}
-	p.timer = time.AfterFunc(c.window, func() { c.flush(flushCtx, key) })
+	p := &coalescedUpdate[T]{ctx: context.WithoutCancel(ctx), state: state}
+	p.timer = time.AfterFunc(c.window, func() { c.flush(key) })
 	c.pending[key] = p
 }
 
-// flush publishes key's coalesced event once window has passed, with
-// whatever state was most recently scheduled for it. It does nothing
-// if cancel or stop already removed the pending entry - its own
-// subject was deleted, or the helper is shutting down, while this
-// update was still waiting. wg is counted from here, once the timer
-// has actually fired, not from schedule: a timer stop can race its own
-// firing goroutine, and counting any earlier would let the two double
-// up the same decrement.
-func (c *coalescer[T]) flush(ctx context.Context, key string) {
+// flush runs once key's window has elapsed. With a budget, it tries
+// to spend the update's size from it; on failure it joins ready
+// rather than publishing or being dropped. wg is counted here, not in
+// schedule, so a timer stop can never race its own firing goroutine.
+func (c *coalescer[T]) flush(key string) {
 	c.wg.Add(1)
 	defer c.wg.Done()
 
 	c.mu.Lock()
 	p, ok := c.pending[key]
-	if ok {
-		delete(c.pending, key)
-	}
-	c.mu.Unlock()
-
 	if !ok {
+		c.mu.Unlock()
+		return
+	}
+	p.timer = nil
+
+	if c.budget == nil || c.budget.take(c.size(p.state)) {
+		delete(c.pending, key)
+		c.mu.Unlock()
+		c.publish(p.ctx, key, p.state)
 		return
 	}
 
-	c.publish(ctx, key, p.state)
+	c.ready = append(c.ready, key)
+	c.mu.Unlock()
 }
 
-// cancel drops key's coalesced event, if any, without publishing it: a
-// caller that is about to tell the UI the key's own subject is gone
-// calls this first, so a pending update can never reach the UI
-// afterwards and resurrect it.
+// drain publishes ready's keys, oldest first, while the budget
+// allows: one it cannot afford keeps its place, so nothing overtakes
+// it. Called by runBudget after every refill.
+func (c *coalescer[T]) drain() {
+	for {
+		c.mu.Lock()
+
+		if len(c.ready) == 0 {
+			c.mu.Unlock()
+			return
+		}
+
+		key := c.ready[0]
+		p, ok := c.pending[key]
+		if !ok {
+			c.ready = c.ready[1:]
+			c.mu.Unlock()
+			continue
+		}
+
+		if !c.budget.take(c.size(p.state)) {
+			c.mu.Unlock()
+			return
+		}
+
+		c.ready = c.ready[1:]
+		delete(c.pending, key)
+		c.mu.Unlock()
+
+		c.publish(p.ctx, key, p.state)
+	}
+}
+
+// runBudget refills budget on a ticker and retries ready after each
+// refill, for the life of ctx; a no-op for a coalescer with no
+// budget. Ingest.Run starts this for messageUpdates alone.
+func (c *coalescer[T]) runBudget(ctx context.Context) {
+	if c.budget == nil {
+		return
+	}
+
+	ticker := time.NewTicker(budgetRefillInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			c.budget.tick()
+			c.drain()
+		}
+	}
+}
+
+// cancel drops key's coalesced event, mid-window or budget-queued,
+// without publishing it, so a deleted subject can never be resurrected.
 func (c *coalescer[T]) cancel(key string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -115,38 +232,61 @@ func (c *coalescer[T]) cancel(key string) {
 		return
 	}
 
-	p.timer.Stop()
+	if p.timer != nil {
+		p.timer.Stop()
+	}
 	delete(c.pending, key)
 }
 
-// stop stops every still-pending event's timer without publishing it,
-// for shutdown: an event still waiting out its window when the helper
-// stops must never fire afterwards.
+// stop drops every pending or budget-queued event without publishing
+// it, for shutdown.
 func (c *coalescer[T]) stop() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
 	for key, p := range c.pending {
-		p.timer.Stop()
+		if p.timer != nil {
+			p.timer.Stop()
+		}
 		delete(c.pending, key)
 	}
+	c.ready = nil
 }
 
-// wait blocks until every flush already in flight - its timer fired
-// and its goroutine is running - has finished, for shutdown to wait
-// for before returning.
+// wait blocks until every flush already in flight has finished.
+// drain's own publishes need no separate wait: Ingest.Run joins
+// runBudget's goroutine directly.
 func (c *coalescer[T]) wait() {
 	c.wg.Wait()
 }
 
+// runMessageUpdateBudget starts messageUpdates' budget-refill loop for
+// the life of ctx; Run joins the returned WaitGroup before returning.
+func (in *Ingest) runMessageUpdateBudget(ctx context.Context) *sync.WaitGroup {
+	var wg sync.WaitGroup
+	wg.Go(func() { in.messageUpdates.runBudget(ctx) })
+	return &wg
+}
+
 // scheduleMessageUpdate coalesces a message.updated event for msg: a
-// reaction or poll update that arrives again for the same message id
-// before coalesceWindow has passed just replaces the state this will
-// publish, rather than sending a fresh event for every call. Call it
-// in place of events.publish once a caller has confirmed msg's own
-// stored state actually changed.
+// reaction or poll update repeating for the same id just replaces the
+// state this will publish. msg may also wait on updateByteBudget once
+// other messages have spent it, but is never dropped. Call it in
+// place of events.publish once a caller confirms msg's state changed.
 func (in *Ingest) scheduleMessageUpdate(ctx context.Context, msg domain.Message) {
 	in.messageUpdates.schedule(ctx, msg.ID, msg)
+}
+
+// messageUpdateSize is messageUpdates' size function. EncodedSize only
+// errors if domain.Message stops holding plain JSON-safe values, so
+// an error costs the full budget share rather than nothing.
+func messageUpdateSize(msg domain.Message) int {
+	n, err := domain.EncodedSize(msg)
+	if err != nil {
+		return domain.MaxMessageEventBytes
+	}
+
+	return n
 }
 
 // cancelMessageUpdate drops id's coalesced update, if any, without

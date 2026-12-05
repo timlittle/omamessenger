@@ -406,15 +406,16 @@ func New(d Deps) (*Commands, *Ingest) {
 }
 
 // newIngest builds Ingest with its message.updated and
-// conversation.updated coalescers (see coalesce.go) wired to publish
-// through events.
+// conversation.updated coalescers (see coalesce.go). messageUpdates
+// alone carries a shared byte budget, since only it republishes a
+// whole message on each call.
 func newIngest(d Deps, events *events, state *uiState, retries *retrier) *Ingest {
 	ingest := &Ingest{
 		store: d.Store, notifier: d.Notifier, dispatcher: d.Dispatcher, events: events, ui: state,
 		outgoing: d.Outgoing, cache: d.Cache, logger: d.Logger, retries: retries, limiter: d.Limiter,
 		drops: newDropLog(),
 	}
-	ingest.messageUpdates = newCoalescer(coalesceWindow, func(ctx context.Context, _ string, msg domain.Message) {
+	ingest.messageUpdates = newBudgetedCoalescer(coalesceWindow, newRateBudget(updateByteBudget, budgetRefillInterval), messageUpdateSize, func(ctx context.Context, _ string, msg domain.Message) {
 		ingest.events.publish(ctx, EventMessageUpdated, msg)
 	})
 	ingest.conversationUpdates = newCoalescer(coalesceWindow, func(ctx context.Context, id string, _ struct{}) {

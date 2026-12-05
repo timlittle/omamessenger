@@ -42,10 +42,12 @@ type Ingest struct {
 	pendingUnread int
 
 	// messageUpdates coalesces a message.updated event per message id
-	// (see scheduleMessageUpdate); conversationUpdates coalesces a
-	// conversation.updated event per conversation id, for SenderName's
-	// own fan-out: one sender's name change can touch every
-	// conversation whose newest message is theirs.
+	// (see scheduleMessageUpdate) and caps total bytes per second
+	// across every id (updateByteBudget), so a burst spread over many
+	// large messages cannot flood the UI's JSON.parse. conversationUpdates
+	// coalesces a conversation.updated event per conversation id, for
+	// SenderName's own fan-out; it carries no such budget, since a
+	// conversation's own summary is small (see docs/decisions.md).
 	messageUpdates      *coalescer[domain.Message]
 	conversationUpdates *coalescer[struct{}]
 
@@ -67,15 +69,16 @@ type Ingest struct {
 	drops *dropLog
 }
 
-// Run ties the debounced read-receipt flush to the helper's root
-// context: once ctx is done, it stops any flush still only pending (not
-// yet fired) and waits for one already in progress to finish, so
-// nothing it started keeps running past shutdown. Call it once, from
-// its own goroutine, for the life of the helper.
+// Run ties the debounced read-receipt flush and messageUpdates' own
+// budget-refill loop to the helper's root context, so nothing it
+// started keeps running past shutdown. Call it once, from its own
+// goroutine, for the life of the helper.
 func (in *Ingest) Run(ctx context.Context) {
 	in.mu.Lock()
 	in.shutdown = ctx.Done()
 	in.mu.Unlock()
+
+	budget := in.runMessageUpdateBudget(ctx)
 
 	<-ctx.Done()
 
@@ -92,6 +95,7 @@ func (in *Ingest) Run(ctx context.Context) {
 	in.flushes.Wait()
 	in.messageUpdates.wait()
 	in.conversationUpdates.wait()
+	budget.Wait()
 }
 
 var (
