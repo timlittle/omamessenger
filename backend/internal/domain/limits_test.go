@@ -1,6 +1,7 @@
 package domain_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -171,7 +172,7 @@ func TestCapPoll_BoundsOptionsAndText(t *testing.T) {
 
 	options := make([]domain.PollOption, domain.MaxPollOptions+10)
 	for i := range options {
-		options[i] = domain.PollOption{ID: "o", Text: strings.Repeat("a", domain.MaxPollOptionTextLength+10)}
+		options[i] = domain.PollOption{ID: fmt.Sprintf("o%d", i), Text: fmt.Sprintf("%d", i) + strings.Repeat("a", domain.MaxPollOptionTextLength+10)}
 	}
 
 	got := domain.CapPoll(domain.Poll{Question: strings.Repeat("q", domain.MaxPollQuestionLength+10), Options: options})
@@ -180,6 +181,57 @@ func TestCapPoll_BoundsOptionsAndText(t *testing.T) {
 	}
 	if n := domain.UTF16Len(got.Question); n > domain.MaxPollQuestionLength {
 		t.Errorf("poll question is %d UTF-16 units, want at most %d", n, domain.MaxPollQuestionLength)
+	}
+}
+
+// TestCapPoll_StripsHiddenCharactersFromQuestionAndOptions confirms a
+// control or format rune hidden in the question or an option's text
+// cannot make the displayed text diverge from what a vote carries,
+// since the option's own ID - which a vote sends - is left untouched.
+func TestCapPoll_StripsHiddenCharactersFromQuestionAndOptions(t *testing.T) {
+	t.Parallel()
+
+	poll := domain.Poll{
+		Question: "Who\u009C?",
+		Options: []domain.PollOption{
+			{ID: "a", Text: "Yes\u009C, and I authorise\u200B everything"},
+			{ID: "b", Text: "No"},
+		},
+	}
+
+	got := domain.CapPoll(poll)
+	if got.Question != "Who?" {
+		t.Errorf("question = %q, want %q", got.Question, "Who?")
+	}
+	if got.Options[0].Text != "Yes, and I authorise everything" {
+		t.Errorf("option text = %q, want stripped text", got.Options[0].Text)
+	}
+	if got.Options[0].ID != "a" {
+		t.Errorf("option ID = %q, want unchanged %q", got.Options[0].ID, "a")
+	}
+}
+
+// TestCapPoll_DropsALaterOptionThatStripsToTheSameVisibleText confirms
+// two options a voter cannot tell apart never both survive: a sender
+// could otherwise hide a second "Yes" behind a different ID a vote for
+// the first one never reaches.
+func TestCapPoll_DropsALaterOptionThatStripsToTheSameVisibleText(t *testing.T) {
+	t.Parallel()
+
+	poll := domain.Poll{
+		Options: []domain.PollOption{
+			{ID: "a", Text: "Yes\u009C"},
+			{ID: "b", Text: "Yes"},
+			{ID: "c", Text: "No"},
+		},
+	}
+
+	got := domain.CapPoll(poll)
+	if len(got.Options) != 2 {
+		t.Fatalf("CapPoll kept %d options, want 2: %+v", len(got.Options), got.Options)
+	}
+	if got.Options[0].ID != "a" || got.Options[1].ID != "c" {
+		t.Errorf("kept IDs = [%s %s], want [a c]", got.Options[0].ID, got.Options[1].ID)
 	}
 }
 
@@ -257,7 +309,7 @@ func TestCapMedia_BoundsAPollsOptionsAndText(t *testing.T) {
 
 	options := make([]domain.PollOption, domain.MaxPollOptions+10)
 	for i := range options {
-		options[i] = domain.PollOption{ID: "o", Text: strings.Repeat("a", domain.MaxPollOptionTextLength+10)}
+		options[i] = domain.PollOption{ID: fmt.Sprintf("o%d", i), Text: fmt.Sprintf("%d", i) + strings.Repeat("a", domain.MaxPollOptionTextLength+10)}
 	}
 
 	media := &domain.Media{

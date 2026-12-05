@@ -435,15 +435,37 @@ func capPoll(poll *Poll) {
 		return
 	}
 
-	poll.Question = capText(poll.Question, MaxPollQuestionLength)
+	poll.Question = capText(stripControlAndFormatRunes(poll.Question), MaxPollQuestionLength)
 	poll.Options = dropOversizedPollOptionIDs(poll.Options)
 	if len(poll.Options) > MaxPollOptions {
 		poll.Options = poll.Options[:MaxPollOptions]
 	}
 
 	for i, opt := range poll.Options {
-		poll.Options[i].Text = capText(opt.Text, MaxPollOptionTextLength)
+		poll.Options[i].Text = capText(stripControlAndFormatRunes(opt.Text), MaxPollOptionTextLength)
 	}
+	poll.Options = dropPollOptionsWithDuplicateVisibleText(poll.Options)
+}
+
+// dropPollOptionsWithDuplicateVisibleText drops every option after the
+// first whose text, once stripped of hidden characters, matches an
+// earlier option's: a voter who can't tell two options apart could
+// otherwise vote for one and have the vote counted for the other,
+// since WhatsApp and Telegram both send the vote by the option's own
+// ID, not its displayed text.
+func dropPollOptionsWithDuplicateVisibleText(options []PollOption) []PollOption {
+	seen := make(map[string]bool, len(options))
+	kept := make([]PollOption, 0, len(options))
+	for _, o := range options {
+		if seen[o.Text] {
+			continue
+		}
+
+		seen[o.Text] = true
+		kept = append(kept, o)
+	}
+
+	return kept
 }
 
 // dropOversizedPollOptionIDs drops any option whose own ID runs past
