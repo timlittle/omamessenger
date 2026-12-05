@@ -231,44 +231,9 @@ func TestNewMessage_IgnoresOtherServiceMessages(t *testing.T) {
 	}
 }
 
-func TestEditMessage_ReportsAnEditedMessageInAKnownConversation(t *testing.T) {
-	t.Parallel()
-
-	var sink connectortest.Sink
-	c := New(domain.Account{ID: "tg"}, "")
-	edit := &tg.Message{ID: 7, PeerID: &tg.PeerUser{UserID: 42}, Message: "fixed"}
-
-	// Not in entities and never learned: dropped.
-	c.editMessage(t.Context(), &sink, edit, tg.Entities{})
-	if got := sink.Lines(); len(got) != 0 {
-		t.Errorf("events = %q, want none for an unknown peer", got)
-	}
-
-	c.editMessage(t.Context(), &sink, edit, tg.Entities{Users: map[int64]*tg.User{42: nadia()}})
-	want := []string{"edited user:42:99 7"}
-	if got := sink.Lines(); !slices.Equal(got, want) {
-		t.Errorf("events = %q, want %q", got, want)
-	}
-
-	sink = connectortest.Sink{}
-	c.learn("user:42:99")
-	c.editMessage(t.Context(), &sink, edit, tg.Entities{})
-	if got := sink.Lines(); !slices.Equal(got, want) {
-		t.Errorf("events = %q, want %q for a known peer", got, want)
-	}
-}
-
-func TestEditMessage_IgnoresAnUpdateThatIsNotAMessage(t *testing.T) {
-	t.Parallel()
-
-	var sink connectortest.Sink
-	c := New(domain.Account{ID: "tg"}, "")
-	c.editMessage(t.Context(), &sink, &tg.MessageEmpty{ID: 9}, tg.Entities{})
-
-	if got := sink.Lines(); len(got) != 0 {
-		t.Errorf("events = %q, want none", got)
-	}
-}
+// TestEditMessage_* for the live editMessage handler live in
+// live_edit_test.go, split out to stay under this file's own length
+// limit.
 
 func TestDeleteMessages_ReportsIDsScopedToTheGivenConversations(t *testing.T) {
 	t.Parallel()
@@ -504,21 +469,6 @@ func TestNewMessage_LogsAndNeverStoresAServiceMessage(t *testing.T) {
 	}
 }
 
-// TestEditMessage_LogsWhenItsConversationIsNeverResolved confirms an
-// edit for a conversation this connector never learned is dropped with
-// a category line.
-func TestEditMessage_LogsWhenItsConversationIsNeverResolved(t *testing.T) {
-	buf := captureLog(t)
-
-	var sink connectortest.Sink
-	c := New(domain.Account{ID: "tg"}, "")
-	c.editMessage(t.Context(), &sink, &tg.Message{ID: 7, PeerID: &tg.PeerUser{UserID: 42}, Message: "fixed"}, tg.Entities{})
-
-	if got := buf.String(); !strings.Contains(got, "telegram: dropped message (reason=edit for an unresolved conversation)") {
-		t.Errorf("log = %q, want a dropped-message line naming the reason", got)
-	}
-}
-
 // TestNewMessage_UpgradesAPlaceholderWhenALaterMessageResolvesTheSender
 // confirms a placeholder created for a stranger's first message, with
 // no entities to name them, is upgraded through
@@ -538,28 +488,6 @@ func TestNewMessage_UpgradesAPlaceholderWhenALaterMessageResolvesTheSender(t *te
 
 	c.newMessage(t.Context(), sink, &tg.Message{ID: 8, PeerID: &tg.PeerUser{UserID: 42}, Message: "it's Nadia"},
 		tg.Entities{Users: map[int64]*tg.User{42: nadia()}})
-
-	want := []remoteIDChangeCall{{"tg", "user:42:0", "user:42:99"}}
-	if !slices.Equal(sink.remoteIDs, want) {
-		t.Errorf("remoteIDs = %+v, want %+v", sink.remoteIDs, want)
-	}
-}
-
-// TestEditMessage_UpgradesACachedPlaceholderWhenItsEntitiesResolve
-// confirms an edit whose own entities resolve a peer this connector
-// had only ever cached as a placeholder also reports the upgrade,
-// the same as a brand-new message's own resolution does: an edit is
-// just as able to be the first live update that actually carries the
-// sender's entity.
-func TestEditMessage_UpgradesACachedPlaceholderWhenItsEntitiesResolve(t *testing.T) {
-	t.Parallel()
-
-	sink := &recordingSink{Sink: &connectortest.Sink{}}
-	c := New(domain.Account{ID: "tg"}, "")
-	c.learn("user:42:0")
-
-	edit := &tg.Message{ID: 7, PeerID: &tg.PeerUser{UserID: 42}, Message: "fixed"}
-	c.editMessage(t.Context(), sink, edit, tg.Entities{Users: map[int64]*tg.User{42: nadia()}})
 
 	want := []remoteIDChangeCall{{"tg", "user:42:0", "user:42:99"}}
 	if !slices.Equal(sink.remoteIDs, want) {

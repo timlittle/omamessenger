@@ -100,7 +100,11 @@ func (c *Connector) handleReceiptUpdates(d tg.UpdateDispatcher, sink connector.S
 // update when its conversation is not known to us. Unlike newMessage,
 // there is nothing to attach a placeholder conversation to, and the
 // edit is harmless to lose since the message it edits already created
-// or will create that conversation.
+// or will create that conversation. Telegram sets EditHide on a
+// private chat or basic group message whose reactions changed, not
+// its content, and shows it to the user as unmodified; that is
+// reported as a reaction change instead, never as an edit, so it
+// never marks the message edited.
 func (c *Connector) editMessage(ctx context.Context, sink connector.Sink, m tg.MessageClass, te tg.Entities) {
 	msg, ok := m.(*tg.Message)
 	if !ok {
@@ -121,6 +125,12 @@ func (c *Connector) editMessage(ctx context.Context, sink connector.Sink, m tg.M
 	}
 
 	c.learnResolved(ctx, sink, conv.RemoteID)
+
+	if msg.EditHide {
+		sink.Reacted(ctx, c.account.ID, conv.RemoteID, strconv.Itoa(msg.ID), reactions(msg.Reactions))
+		return
+	}
+
 	sink.Edited(ctx, c.account.ID, conv.RemoteID, c.resolvedMessage(msg, e, c.selfUserID()))
 }
 
