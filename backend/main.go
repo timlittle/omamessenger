@@ -22,6 +22,7 @@ import (
 	"github.com/timlittle/omamessenger/backend/internal/doctor"
 	"github.com/timlittle/omamessenger/backend/internal/notify"
 	"github.com/timlittle/omamessenger/backend/internal/portal"
+	"github.com/timlittle/omamessenger/backend/internal/ratelimit"
 	"github.com/timlittle/omamessenger/backend/internal/server"
 	"github.com/timlittle/omamessenger/backend/internal/spell"
 	"github.com/timlittle/omamessenger/backend/internal/store"
@@ -31,6 +32,16 @@ import (
 // mediaCacheLimit is how much downloaded media the helper keeps before it
 // drops the least recently used: 1 GiB.
 const mediaCacheLimit = 1 << 30
+
+// logLinesPerSecond and logLineBurst bound every line this helper
+// writes to stderr - its own diagnostics, the standard log package's
+// default output, and the libsignal and signalmeow log adapters - so
+// one noisy source (a flood of per-event diagnostics, a bad protocol
+// message) cannot fill a parent process's log forever.
+const (
+	logLinesPerSecond = 20
+	logLineBurst      = 50
+)
 
 // outgoingOrphanGrace is how long a newly stored outgoing file is left
 // alone before Sweep will consider removing it as an orphan - one whose
@@ -83,13 +94,15 @@ func exitCode() int {
 		fmt.Fprintln(os.Stderr, "OmaMessenger helper:", err)
 		return 1
 	}
-	quietLibsignalLogger(log.New(os.Stderr, "", 0))
-	signalSetUpLogging(log.New(os.Stderr, "", 0))
+	errOut := ratelimit.NewWriter(os.Stderr, logLinesPerSecond, logLineBurst)
+	log.SetOutput(errOut) // every log.Print call elsewhere in this helper uses the standard logger's default output
+	quietLibsignalLogger(log.New(errOut, "", 0))
+	signalSetUpLogging(log.New(errOut, "", 0))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	streams := streams{in: os.Stdin, out: protocolOut, errOut: os.Stderr}
+	streams := streams{in: os.Stdin, out: protocolOut, errOut: errOut}
 	if err := run(ctx, streams, os.Args[1:], os.Getenv); err != nil {
 		fmt.Fprintln(os.Stderr, "OmaMessenger helper:", err)
 		return 1

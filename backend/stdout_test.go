@@ -9,8 +9,12 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"go.mau.fi/libsignal/logger"
+
+	"github.com/timlittle/omamessenger/backend/internal/ratelimit"
 )
 
 // TestClaimProtocolStdout_RedirectsStrayWritesAwayFromTheOriginal
@@ -169,4 +173,34 @@ func TestQuietLibsignalLogger_ConfiguresThePackageLogger(t *testing.T) {
 	if got := buf.String(); !strings.Contains(got, "a warning from the package-level logger") {
 		t.Errorf("log = %q, want the package-level Warning call to reach it", got)
 	}
+}
+
+// TestLibsignalLogger_RateLimitedWhenFlooded confirms a storm of
+// libsignal warnings - a bad-MAC stanza can log one line per archived
+// session state, dozens at once - is capped the same as any other
+// stderr writer, once its logger is built over a ratelimit.Writer the
+// way exitCode wires it, rather than bypassing the limit by writing
+// through a *log.Logger of its own.
+func TestLibsignalLogger_RateLimitedWhenFlooded(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var buf bytes.Buffer
+		limited := ratelimit.NewWriter(&buf, 1, 5)
+		l := libsignalLogger{log: log.New(limited, "", 0)}
+
+		for i := 0; i < 50; i++ {
+			l.Warning("SessionCipher.go:263", "a warning message")
+		}
+
+		if got := strings.Count(buf.String(), "a warning message"); got != 5 {
+			t.Errorf("wrote %d warning lines out of 50, want exactly the burst of 5", got)
+		}
+
+		time.Sleep(time.Second)
+		synctest.Wait()
+		l.Warning("SessionCipher.go:263", "one more warning")
+
+		if !strings.Contains(buf.String(), "suppressed") {
+			t.Error("log does not report the flood of suppressed lines, once the bucket refilled")
+		}
+	})
 }

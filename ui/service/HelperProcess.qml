@@ -40,6 +40,18 @@ Item {
   // its own stderr lines either, so this is the only limit in the path.
   property int maxLogLineLength: 2048
 
+  // stderrLineRatePerSecond and stderrLineBurst bound how many stderr
+  // lines this shell will handle per second, as defence in depth
+  // behind the helper's own rate limit (see backend/internal/ratelimit):
+  // a line past the bucket is dropped before it ever touches detail or
+  // the shell's console.
+  property int stderrLineRatePerSecond: 50
+  property int stderrLineBurst: 50
+
+  // _stderrLimiterState is the token bucket LogLine.limitLogLines
+  // carries from one stderr line to the next.
+  property var _stderrLimiterState: LogLine.newLineLimiterState(stderrLineBurst)
+
   // line is emitted once per line the helper writes to stdout: one
   // JSON-RPC response or notification.
   signal line(string text)
@@ -165,6 +177,10 @@ Item {
     // line is bounded before either use (see maxLogLineLength above).
     stderr: SplitParser {
       onRead: function(data) {
+        const result = LogLine.limitLogLines(root._stderrLimiterState, Date.now(), root.stderrLineRatePerSecond, root.stderrLineBurst);
+        root._stderrLimiterState = result.state;
+        if (!result.allow) return;
+
         const bounded = LogLine.truncateLogLine(data, root.maxLogLineLength);
         root.detail = bounded;
         console.info(`OmaMessenger helper: ${bounded}`);
