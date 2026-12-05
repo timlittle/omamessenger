@@ -114,7 +114,7 @@ func message(ctx context.Context, dev device, info types.MessageInfo, raw *waE2E
 	out := domain.Message{
 		RemoteID: info.ID, Text: text,
 		Outgoing: info.IsFromMe, Status: domain.StatusReceived, Created: info.Timestamp.UnixMilli(),
-		Media: messageMedia, ReplyTo: replyTo(contextInfo(content)),
+		Media: messageMedia, ReplyTo: replyTo(contextInfo(content), info.Chat),
 		Mentions: mentions, MentionsMe: mentionsMe,
 		ViewOnce:    viewOnce,
 		ExpireAfter: int64(contextInfo(content).GetExpiration()),
@@ -296,18 +296,6 @@ func contextInfo(msg *waE2E.Message) *waE2E.ContextInfo {
 	default:
 		return nil
 	}
-}
-
-// replyTo reports the message ctx quotes, from its stanza id, or nil
-// when it quotes nothing. The store fills in the quote's sender and
-// excerpt from its own copy of that message, if it has one.
-func replyTo(ctx *waE2E.ContextInfo) *domain.Reply {
-	id := ctx.GetStanzaID()
-	if id == "" {
-		return nil
-	}
-
-	return &domain.Reply{RemoteID: id}
 }
 
 // messageText is a message's text, its caption, or a label for media

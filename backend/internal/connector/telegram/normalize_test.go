@@ -241,6 +241,36 @@ func TestMessage_ReportsTheMessageItReplies(t *testing.T) {
 	}
 }
 
+// TestMessage_NeverResolvesAReplyToAnotherChat checks that a reply
+// header naming a different peer than the message's own chat is left
+// unresolved: Telegram's message ids are only unique within one chat,
+// so following such a header's id into this chat's own history would
+// quote whichever local message happens to share that number, under
+// the wrong sender's name.
+func TestMessage_NeverResolvesAReplyToAnotherChat(t *testing.T) {
+	t.Parallel()
+
+	crossChat := &tg.MessageReplyHeader{}
+	crossChat.SetReplyToMsgID(7)
+	crossChat.SetReplyToPeerID(&tg.PeerUser{UserID: 99})
+	withCrossChatReply := &tg.Message{ID: 20, Date: 1, Message: "sure", PeerID: &tg.PeerUser{UserID: 42}, ReplyTo: crossChat}
+
+	got := message(withCrossChatReply, testEntities(), 0)
+	if got.ReplyTo != nil {
+		t.Errorf("message.ReplyTo = %+v, want nil for a reply to another chat's message", got.ReplyTo)
+	}
+
+	sameChat := &tg.MessageReplyHeader{}
+	sameChat.SetReplyToMsgID(7)
+	sameChat.SetReplyToPeerID(&tg.PeerUser{UserID: 42})
+	withSameChatReply := &tg.Message{ID: 21, Date: 1, Message: "sure", PeerID: &tg.PeerUser{UserID: 42}, ReplyTo: sameChat}
+
+	got = message(withSameChatReply, testEntities(), 0)
+	if got.ReplyTo == nil || got.ReplyTo.RemoteID != "7" {
+		t.Errorf("message.ReplyTo = %+v, want it still resolved for a reply naming its own chat", got.ReplyTo)
+	}
+}
+
 // TestUserName_FallsBackSensibly confirms userName's name for each
 // shape of user this connector can be given.
 func TestUserName_FallsBackSensibly(t *testing.T) {

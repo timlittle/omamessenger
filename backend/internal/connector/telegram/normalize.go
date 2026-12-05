@@ -172,7 +172,7 @@ func message(m *tg.Message, e entities, selfID int64) domain.Message {
 		Status:      domain.StatusReceived,
 		Created:     int64(m.Date) * 1000,
 		Media:       messageMedia,
-		ReplyTo:     replyTo(m.ReplyTo),
+		ReplyTo:     replyTo(m.ReplyTo, m.PeerID),
 		Reactions:   reactions(m.Reactions),
 		Mentions:    mentions,
 		MentionsMe:  mentionsMe,
@@ -269,10 +269,23 @@ func selfDestructDocumentKind(dc tg.DocumentClass) string {
 // replyTo reports the message a Telegram message answers, from its
 // reply header, or nil when it answers nothing. The header carries only
 // the quoted message's id; the store fills in its sender and excerpt
-// from its own copy of that message, if it has one.
-func replyTo(h tg.MessageReplyHeaderClass) *domain.Reply {
+// from its own copy of that message, if it has one, looked up within
+// msgPeer's own chat. A Telegram message id is unique only within one
+// chat, so a header naming a different peer, or carrying a forward
+// header of its own, is left unresolved rather than risk quoting
+// whichever local message happens to share that number, under the
+// wrong sender's name.
+func replyTo(h tg.MessageReplyHeaderClass, msgPeer tg.PeerClass) *domain.Reply {
 	header, ok := h.(*tg.MessageReplyHeader)
 	if !ok {
+		return nil
+	}
+
+	if _, ok := header.GetReplyFrom(); ok {
+		return nil
+	}
+
+	if peer, ok := header.GetReplyToPeerID(); ok && !samePeer(peer, msgPeer) {
 		return nil
 	}
 
@@ -282,6 +295,23 @@ func replyTo(h tg.MessageReplyHeaderClass) *domain.Reply {
 	}
 
 	return &domain.Reply{RemoteID: strconv.Itoa(id)}
+}
+
+// samePeer reports whether a and b name the same Telegram chat.
+func samePeer(a, b tg.PeerClass) bool {
+	switch a := a.(type) {
+	case *tg.PeerUser:
+		b, ok := b.(*tg.PeerUser)
+		return ok && a.UserID == b.UserID
+	case *tg.PeerChat:
+		b, ok := b.(*tg.PeerChat)
+		return ok && a.ChatID == b.ChatID
+	case *tg.PeerChannel:
+		b, ok := b.(*tg.PeerChannel)
+		return ok && a.ChannelID == b.ChannelID
+	default:
+		return false
+	}
 }
 
 // messageText is a message's text, or a label for media without a

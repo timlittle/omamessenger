@@ -205,22 +205,6 @@ func TestSenderName_FallsBackSensibly(t *testing.T) {
 	}
 }
 
-func TestReplyTo_ReportsTheQuotedStanzaOrNil(t *testing.T) {
-	t.Parallel()
-
-	withReply := message(t.Context(), newFakeDevice(), testInfo(), &waE2E.Message{
-		ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: strPtr("sure"), ContextInfo: &waE2E.ContextInfo{StanzaID: strPtr("Q1")}},
-	})
-	if withReply.ReplyTo == nil || withReply.ReplyTo.RemoteID != "Q1" {
-		t.Fatalf("message.ReplyTo = %+v, want it to quote remote id Q1", withReply.ReplyTo)
-	}
-
-	plain := message(t.Context(), newFakeDevice(), testInfo(), &waE2E.Message{Conversation: strPtr("hi")})
-	if plain.ReplyTo != nil {
-		t.Errorf("message.ReplyTo = %+v, want nil for a message that answers nothing", plain.ReplyTo)
-	}
-}
-
 func TestMessageText_LabelsMediaWithoutACaption(t *testing.T) {
 	t.Parallel()
 
