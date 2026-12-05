@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -234,5 +235,272 @@ func TestSoundsSweep_RefusesACancelledContext(t *testing.T) {
 
 	if err := s.Sweep(ctx); !errors.Is(err, context.Canceled) {
 		t.Errorf("Sweep(cancelled ctx) error = %v, want context.Canceled", err)
+	}
+}
+
+// TestSoundsScrubLegacy_RebuildsEveryStoredSound covers the security
+// finding directly: a sound stored before the S/PDIF fix shipped has
+// no kept original to re-transcode, so ScrubLegacy must rebuild the
+// stored file itself, and only it - leaving the key still resolvable.
+func TestSoundsScrubLegacy_RebuildsEveryStoredSound(t *testing.T) {
+	t.Parallel()
+
+	dir := filepath.Join(t.TempDir(), "sounds")
+	s := cache.NewSounds(dir)
+	path, err := s.Store(t.Context(), "conversation-1", strings.NewReader("legacy bytes"))
+	if err != nil {
+		t.Fatalf("Store() error = %v", err)
+	}
+
+	var rebuilt []string
+	rebuild := func(p string) error {
+		rebuilt = append(rebuilt, p)
+		return os.WriteFile(p, []byte("rebuilt"), 0o600)
+	}
+
+	scrubbed, removed, err := s.ScrubLegacy(t.Context(), rebuild)
+	if err != nil {
+		t.Fatalf("ScrubLegacy() error = %v", err)
+	}
+	if scrubbed != 1 || removed != 0 {
+		t.Errorf("ScrubLegacy() = (%d, %d), want (1, 0)", scrubbed, removed)
+	}
+	if want := []string{path}; !slices.Equal(rebuilt, want) {
+		t.Errorf("rebuild called with %v, want %v", rebuilt, want)
+	}
+
+	got, err := os.ReadFile(path)
+	if err != nil || string(got) != "rebuilt" {
+		t.Errorf("stored content after ScrubLegacy() = %q, %v, want %q", got, err, "rebuilt")
+	}
+}
+
+// TestSoundsScrubLegacy_RemovesAFileRebuildRefuses covers a corrupt
+// stored file: ScrubLegacy must delete it rather than leave it
+// resolvable and unscrubbed.
+func TestSoundsScrubLegacy_RemovesAFileRebuildRefuses(t *testing.T) {
+	t.Parallel()
+
+	dir := filepath.Join(t.TempDir(), "sounds")
+	s := cache.NewSounds(dir)
+	path, err := s.Store(t.Context(), "conversation-1", strings.NewReader("corrupt"))
+	if err != nil {
+		t.Fatalf("Store() error = %v", err)
+	}
+
+	rebuild := func(string) error { return errors.New("not a valid sound") }
+
+	scrubbed, removed, err := s.ScrubLegacy(t.Context(), rebuild)
+	if err != nil {
+		t.Fatalf("ScrubLegacy() error = %v", err)
+	}
+	if scrubbed != 0 || removed != 1 {
+		t.Errorf("ScrubLegacy() = (%d, %d), want (0, 1)", scrubbed, removed)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("corrupt file was kept: %v", err)
+	}
+}
+
+// TestSoundsScrubLegacy_DoesNothingOnASecondCall covers the marker:
+// once ScrubLegacy has run to completion, a later start must not
+// rescan every stored sound again.
+func TestSoundsScrubLegacy_DoesNothingOnASecondCall(t *testing.T) {
+	t.Parallel()
+
+	dir := filepath.Join(t.TempDir(), "sounds")
+	s := cache.NewSounds(dir)
+	if _, err := s.Store(t.Context(), "conversation-1", strings.NewReader("legacy bytes")); err != nil {
+		t.Fatalf("Store() error = %v", err)
+	}
+
+	calls := 0
+	rebuild := func(p string) error {
+		calls++
+		return os.WriteFile(p, []byte("rebuilt"), 0o600)
+	}
+
+	if _, _, err := s.ScrubLegacy(t.Context(), rebuild); err != nil {
+		t.Fatalf("first ScrubLegacy() error = %v", err)
+	}
+	if calls != 1 {
+		t.Fatalf("first ScrubLegacy() called rebuild %d times, want 1", calls)
+	}
+
+	scrubbed, removed, err := s.ScrubLegacy(t.Context(), rebuild)
+	if err != nil {
+		t.Fatalf("second ScrubLegacy() error = %v", err)
+	}
+	if scrubbed != 0 || removed != 0 || calls != 1 {
+		t.Errorf("second ScrubLegacy() = (%d, %d), calls = %d, want (0, 0), 1", scrubbed, removed, calls)
+	}
+}
+
+// TestSoundsScrubLegacy_MarkerSurvivesSweep confirms Sweep, which runs
+// before ScrubLegacy on every start, never removes the marker
+// ScrubLegacy relies on to skip a later rescan.
+func TestSoundsScrubLegacy_MarkerSurvivesSweep(t *testing.T) {
+	t.Parallel()
+
+	dir := filepath.Join(t.TempDir(), "sounds")
+	s := cache.NewSounds(dir)
+	if _, err := s.Store(t.Context(), "conversation-1", strings.NewReader("legacy bytes")); err != nil {
+		t.Fatalf("Store() error = %v", err)
+	}
+
+	calls := 0
+	rebuild := func(p string) error {
+		calls++
+		return os.WriteFile(p, []byte("rebuilt"), 0o600)
+	}
+	if _, _, err := s.ScrubLegacy(t.Context(), rebuild); err != nil {
+		t.Fatalf("ScrubLegacy() error = %v", err)
+	}
+
+	if err := s.Sweep(t.Context()); err != nil {
+		t.Fatalf("Sweep() error = %v", err)
+	}
+
+	scrubbed, removed, err := s.ScrubLegacy(t.Context(), rebuild)
+	if err != nil {
+		t.Fatalf("ScrubLegacy() after Sweep() error = %v", err)
+	}
+	if scrubbed != 0 || removed != 0 || calls != 1 {
+		t.Errorf("ScrubLegacy() after Sweep() = (%d, %d), calls = %d, want (0, 0), 1", scrubbed, removed, calls)
+	}
+}
+
+// TestSoundsScrubLegacy_RefusesACancelledContext confirms ScrubLegacy
+// checks ctx before touching the filesystem.
+func TestSoundsScrubLegacy_RefusesACancelledContext(t *testing.T) {
+	t.Parallel()
+
+	s := cache.NewSounds(filepath.Join(t.TempDir(), "sounds"))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	if _, _, err := s.ScrubLegacy(ctx, func(string) error { return nil }); !errors.Is(err, context.Canceled) {
+		t.Errorf("ScrubLegacy(cancelled ctx) error = %v, want context.Canceled", err)
+	}
+}
+
+// TestSoundsScrubLegacy_ToleratesAnAreaNeverCreated confirms scrubbing
+// a sound store with nothing ever stored in it is not an error, and
+// writes no marker there either, since there is no directory to put
+// one in.
+func TestSoundsScrubLegacy_ToleratesAnAreaNeverCreated(t *testing.T) {
+	t.Parallel()
+
+	s := cache.NewSounds(filepath.Join(t.TempDir(), "sounds"))
+
+	scrubbed, removed, err := s.ScrubLegacy(t.Context(), func(string) error { return nil })
+	if err != nil {
+		t.Errorf("ScrubLegacy() on a fresh area = %v, want nil", err)
+	}
+	if scrubbed != 0 || removed != 0 {
+		t.Errorf("ScrubLegacy() = (%d, %d), want (0, 0)", scrubbed, removed)
+	}
+}
+
+// TestSoundsScrubLegacy_SkipsAnyEntryNotOneOfItsOwnWavFiles confirms
+// ScrubLegacy only ever calls rebuild for a *.wav file Store itself
+// could have written, never for a stray file Sweep would already
+// have removed on an earlier start.
+func TestSoundsScrubLegacy_SkipsAnyEntryNotOneOfItsOwnWavFiles(t *testing.T) {
+	t.Parallel()
+
+	dir := filepath.Join(t.TempDir(), "sounds")
+	s := cache.NewSounds(dir)
+	if _, err := s.Store(t.Context(), "conversation-1", strings.NewReader("legacy bytes")); err != nil {
+		t.Fatalf("Store() error = %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "conversation-1.sound"), []byte("stray"), 0o600); err != nil {
+		t.Fatalf("writing stray file: %v", err)
+	}
+
+	var rebuilt []string
+	rebuild := func(p string) error {
+		rebuilt = append(rebuilt, p)
+		return nil
+	}
+
+	scrubbed, removed, err := s.ScrubLegacy(t.Context(), rebuild)
+	if err != nil {
+		t.Fatalf("ScrubLegacy() error = %v", err)
+	}
+	if scrubbed != 1 || removed != 0 {
+		t.Errorf("ScrubLegacy() = (%d, %d), want (1, 0)", scrubbed, removed)
+	}
+	if want := []string{s.Path("conversation-1")}; !slices.Equal(rebuilt, want) {
+		t.Errorf("rebuild called with %v, want %v", rebuilt, want)
+	}
+}
+
+// TestSoundsScrubLegacy_ReportsAReadDirError covers ScrubLegacy's own
+// generic ReadDir failure, distinct from the area never having been
+// created at all: the directory exists but this process can no
+// longer list it.
+func TestSoundsScrubLegacy_ReportsAReadDirError(t *testing.T) {
+	t.Parallel()
+
+	dir := filepath.Join(t.TempDir(), "sounds")
+	s := cache.NewSounds(dir)
+	if _, err := s.Store(t.Context(), "conversation-1", strings.NewReader("legacy bytes")); err != nil {
+		t.Fatalf("Store() error = %v", err)
+	}
+
+	if err := os.Chmod(dir, 0o000); err != nil {
+		t.Fatalf("chmod: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) // restores access so t.TempDir() can clean up
+
+	if _, _, err := s.ScrubLegacy(t.Context(), func(string) error { return nil }); err == nil {
+		t.Error("ScrubLegacy() with an unreadable sound store = nil error, want one")
+	}
+}
+
+// TestSoundsScrubLegacy_ReportsARemovalError covers scrubEntries'
+// own failed-removal error: rebuild refuses a file, and removing it
+// also fails because the sound store itself can no longer be
+// written to.
+func TestSoundsScrubLegacy_ReportsARemovalError(t *testing.T) {
+	t.Parallel()
+
+	dir := filepath.Join(t.TempDir(), "sounds")
+	s := cache.NewSounds(dir)
+	if _, err := s.Store(t.Context(), "conversation-1", strings.NewReader("corrupt")); err != nil {
+		t.Fatalf("Store() error = %v", err)
+	}
+
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatalf("chmod: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) // restores write access so t.TempDir() can clean up
+
+	rebuild := func(string) error { return errors.New("not a valid sound") }
+	if _, _, err := s.ScrubLegacy(t.Context(), rebuild); err == nil {
+		t.Error("ScrubLegacy() error = nil, want one for a removal the read-only store refuses")
+	}
+}
+
+// TestSoundsScrubLegacy_ReportsAWriteMarkerError covers the marker
+// write itself failing, once every file has already been rebuilt
+// successfully.
+func TestSoundsScrubLegacy_ReportsAWriteMarkerError(t *testing.T) {
+	t.Parallel()
+
+	dir := filepath.Join(t.TempDir(), "sounds")
+	s := cache.NewSounds(dir)
+	if _, err := s.Store(t.Context(), "conversation-1", strings.NewReader("legacy bytes")); err != nil {
+		t.Fatalf("Store() error = %v", err)
+	}
+
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatalf("chmod: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) // restores write access so t.TempDir() can clean up
+
+	if _, _, err := s.ScrubLegacy(t.Context(), func(string) error { return nil }); err == nil {
+		t.Error("ScrubLegacy() error = nil, want one: the sound store itself cannot be written to")
 	}
 }

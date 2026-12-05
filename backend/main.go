@@ -25,6 +25,7 @@ import (
 	"github.com/timlittle/omamessenger/backend/internal/server"
 	"github.com/timlittle/omamessenger/backend/internal/spell"
 	"github.com/timlittle/omamessenger/backend/internal/store"
+	"github.com/timlittle/omamessenger/backend/internal/transcode"
 )
 
 // mediaCacheLimit is how much downloaded media the helper keeps before it
@@ -195,9 +196,7 @@ func serve(ctx context.Context, cfg config, s streams, env func(string) string) 
 
 	registry := newAccountRegistry(db, cfg.dataDir, providers())
 	caches := newMediaCaches(cfg.dataDir, db)
-	if err := caches.sounds.Sweep(ctx); err != nil {
-		logger.Printf("cache: sounds sweep failed")
-	}
+	sweepSounds(ctx, caches.sounds, logger)
 
 	commands, ingest, manager, err := wire(ctx, wireDeps{
 		db: db, srv: srv, registry: registry, caches: caches, logger: logger,
@@ -226,6 +225,25 @@ func serve(ctx context.Context, cfg config, s streams, env func(string) string) 
 	return runHelper(ctx, cancel, runHelperDeps{
 		srv: srv, manager: manager, s: s, commands: commands, ingest: ingest, caches: caches, logger: logger,
 	})
+}
+
+// sweepSounds removes anything in the sound store Store itself never
+// wrote, then rebuilds whatever is left: a sound stored before the
+// S/PDIF fix shipped has no kept original to re-transcode, so the
+// stored file itself has to be scrubbed (see docs/decisions.md).
+func sweepSounds(ctx context.Context, sounds *cache.Sounds, logger *log.Logger) {
+	if err := sounds.Sweep(ctx); err != nil {
+		logger.Printf("cache: sounds sweep failed")
+	}
+
+	scrubbed, removed, err := sounds.ScrubLegacy(ctx, transcode.ScrubStoredSound)
+	if err != nil {
+		logger.Printf("cache: sound scrub failed")
+		return
+	}
+	if scrubbed > 0 || removed > 0 {
+		logger.Printf("cache: scrubbed %d sound(s), removed %d invalid", scrubbed, removed)
+	}
 }
 
 // runHelperDeps is runHelper's own dependencies, bundled so it stays
