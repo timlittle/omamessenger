@@ -359,7 +359,13 @@ func distinctConversations(messages []domain.Message) []string {
 // is looking at right now is never shown: it means the service has not
 // caught up with a read reported while its debounce was still pending, or
 // a sync race, so it is marked read again, locally and with the service,
-// rather than left to resurrect the badge.
+// rather than left to resurrect the badge. A service can report this
+// count on every poll, so the publish is coalesced per conversation id
+// (see scheduleConversationUpdate) the same as every other update a
+// remote party can repeat faster than the UI needs to see it: unlike
+// scheduleConversationUpdate's own helper, the baseline passed to the
+// coalescer is the total from right before this call's own change, not
+// one read fresh when the coalescer later flushes.
 func (in *Ingest) Unread(ctx context.Context, accountID, conversationRemoteID string, count int) {
 	conv, err := in.store.ConversationByRemote(ctx, accountID, conversationRemoteID)
 	if err != nil {
@@ -369,7 +375,7 @@ func (in *Ingest) Unread(ctx context.Context, accountID, conversationRemoteID st
 	if count > 0 && in.looking(conv.ID) {
 		before := in.events.unreadTotal(ctx)
 		if changed, err := in.store.MarkRead(ctx, conv.ID); err == nil && changed {
-			in.events.conversationChanged(ctx, conv.ID, before)
+			in.conversationUpdates.schedule(ctx, conv.ID, before)
 		}
 		in.scheduleMarkRead(conv, count)
 		return
@@ -380,7 +386,7 @@ func (in *Ingest) Unread(ctx context.Context, accountID, conversationRemoteID st
 		return
 	}
 
-	in.events.conversationChanged(ctx, conv.ID, before)
+	in.conversationUpdates.schedule(ctx, conv.ID, before)
 }
 
 // Organized records a conversation's pinned and archived state, from a
@@ -406,7 +412,10 @@ func (in *Ingest) Organized(ctx context.Context, accountID, conversationRemoteID
 // the stored conversation. A period no real service's own timer
 // options go anywhere near - negative, or absurdly large - is a
 // corrupt or hostile report and is dropped rather than stored (see
-// domain.ValidDisappearingTimer).
+// domain.ValidDisappearingTimer). A sender can still toggle a valid
+// period back and forth faster than any "did it change" gate can
+// catch, so the publish is coalesced per conversation id, the same as
+// Conversation's own real changes (see scheduleConversationUpdate).
 func (in *Ingest) DisappearingTimer(ctx context.Context, accountID, conversationRemoteID string, seconds int64) {
 	if !domain.ValidDisappearingTimer(seconds) {
 		in.logDroppedDisappearingTimer(accountID)
@@ -423,9 +432,7 @@ func (in *Ingest) DisappearingTimer(ctx context.Context, accountID, conversation
 		return
 	}
 
-	if _, err := in.events.publishConversation(ctx, conv.ID); err != nil {
-		return
-	}
+	in.scheduleConversationUpdate(ctx, conv.ID)
 }
 
 // OutgoingStatus records the service's id for a sent message and
@@ -489,7 +496,11 @@ func (in *Ingest) SenderName(ctx context.Context, accountID, senderRemoteID, nam
 // ConversationRemoteIDChanged upgrades a conversation from oldRemoteID
 // to a connector's better-resolved newRemoteID, merging into an
 // existing newRemoteID conversation if there is one. Does nothing when
-// oldRemoteID is not known.
+// oldRemoteID is not known. A peer whose resolved id keeps changing -
+// Telegram's access hash can rotate - can repeat this call faster than
+// the UI needs to see it, so the publish is coalesced per conversation
+// id, the same as every other update a remote party can repeat (see
+// scheduleConversationUpdate).
 func (in *Ingest) ConversationRemoteIDChanged(ctx context.Context, accountID, oldRemoteID, newRemoteID string) {
 	conv, err := in.store.UpgradeConversationRemoteID(ctx, accountID, oldRemoteID, newRemoteID)
 	if err != nil {
@@ -499,7 +510,7 @@ func (in *Ingest) ConversationRemoteIDChanged(ctx context.Context, accountID, ol
 		return
 	}
 
-	in.events.publish(ctx, EventConversationUpdated, conv)
+	in.scheduleConversationUpdate(ctx, conv.ID)
 }
 
 // logDroppedRemoteIDUpgrade logs that a connector's resolved

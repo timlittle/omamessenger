@@ -359,26 +359,69 @@ func TestReacted_IgnoresUnknownConversationsAndMessages(t *testing.T) {
 	}
 }
 
+// TestUnread_TakesTheServicesCount confirms Unread records the
+// service's count and publishes it once it settles. A service can
+// repeat this report on every poll, so the publish is coalesced per
+// conversation id (see scheduleConversationUpdate), and the test runs
+// inside synctest and waits out coalesceWindow before checking what
+// was published.
 func TestUnread_TakesTheServicesCount(t *testing.T) {
-	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		f, ctx := freshFixture(t)
+		chat := f.conversation(t, "chat", "Alex", domain.KindDirect)
+		f.ingest.Unread(ctx, "wa", chat.RemoteID, 2)
+		time.Sleep(time.Second) // past coalesceWindow
+		synctest.Wait()
+		f.published.take()
 
-	f, ctx := freshFixture(t)
-	chat := f.conversation(t, "chat", "Alex", domain.KindDirect)
-	f.ingest.Unread(ctx, "wa", chat.RemoteID, 2)
-	f.published.take()
+		f.ingest.Unread(ctx, "wa", chat.RemoteID, 0)
+		f.ingest.Unread(ctx, "wa", chat.RemoteID, 0)
+		f.ingest.Unread(ctx, "wa", "nowhere", 4)
 
-	f.ingest.Unread(ctx, "wa", chat.RemoteID, 0)
-	f.ingest.Unread(ctx, "wa", chat.RemoteID, 0)
-	f.ingest.Unread(ctx, "wa", "nowhere", 4)
+		time.Sleep(time.Second)
+		synctest.Wait()
 
-	if got, _ := f.store.Conversation(ctx, chat.ID); got.Unread != 0 {
-		t.Errorf("unread = %d, want 0", got.Unread)
-	}
+		if got, _ := f.store.Conversation(ctx, chat.ID); got.Unread != 0 {
+			t.Errorf("unread = %d, want 0", got.Unread)
+		}
 
-	want := []string{app.EventConversationUpdated, app.EventUnreadChanged}
-	if got := f.published.take(); !slices.Equal(got, want) {
-		t.Errorf("events = %v, want %v once", got, want)
-	}
+		want := []string{app.EventConversationUpdated, app.EventUnreadChanged}
+		if got := f.published.take(); !slices.Equal(got, want) {
+			t.Errorf("events = %v, want %v once", got, want)
+		}
+	})
+}
+
+// TestUnread_CoalescesAFloodOfAlternatingCounts reproduces a service
+// reporting an unread count that flips back and forth faster than the
+// UI needs to see it, and confirms the coalescer caps the publish
+// rate: 1000 alternating reports produce only a handful of
+// conversation.updated events, settling on the final count.
+func TestUnread_CoalescesAFloodOfAlternatingCounts(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f, ctx := freshFixture(t)
+		chat := f.conversation(t, "chat", "Alex", domain.KindDirect)
+
+		for i := range 1000 {
+			count := 0
+			if i%2 == 0 {
+				count = 3
+			}
+			f.ingest.Unread(ctx, "wa", chat.RemoteID, count)
+		}
+
+		time.Sleep(time.Second) // past coalesceWindow
+		synctest.Wait()
+
+		got := f.published.take()
+		if len(got) > 5 {
+			t.Errorf("events = %d, want at most a handful for 1000 alternating reports", len(got))
+		}
+
+		if got, _ := f.store.Conversation(ctx, chat.ID); got.Unread != 0 {
+			t.Errorf("unread = %d, want the final value 0", got.Unread)
+		}
+	})
 }
 
 func TestAccountStatus_RecordsAndPublishes(t *testing.T) {
