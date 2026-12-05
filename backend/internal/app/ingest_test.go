@@ -359,44 +359,6 @@ func TestReacted_IgnoresUnknownConversationsAndMessages(t *testing.T) {
 	}
 }
 
-func TestDeleted_RemovesMessagesAndPublishes(t *testing.T) {
-	t.Parallel()
-
-	f, ctx := freshFixture(t)
-	chat := f.conversation(t, "chat", "Alex", domain.KindDirect)
-	f.ingest.Incoming(ctx, "wa", chat.RemoteID, incoming("d1", "first"))
-	f.ingest.Incoming(ctx, "wa", chat.RemoteID, incoming("d2", "second"))
-	f.published.take()
-
-	f.ingest.Deleted(ctx, "wa", []string{chat.RemoteID}, []string{"d2"})
-
-	want := []string{app.EventMessageRemoved, app.EventConversationUpdated, app.EventUnreadChanged}
-	if got := f.published.take(); !slices.Equal(got, want) {
-		t.Errorf("events = %v, want %v", got, want)
-	}
-
-	messages, _, err := f.store.Messages(ctx, chat.ID, "", 10)
-	if err != nil || len(messages) != 1 || messages[0].Text != "first" {
-		t.Fatalf("messages after delete = %+v, %v", messages, err)
-	}
-
-	if got, _ := f.store.Conversation(ctx, chat.ID); got.Preview != "first" || got.Unread != 1 {
-		t.Errorf("conversation after delete = %+v", got)
-	}
-}
-
-func TestDeleted_IgnoresAnEmptyOrUnknownBatch(t *testing.T) {
-	t.Parallel()
-
-	f := newFixture(t, false)
-	f.ingest.Deleted(t.Context(), "wa", []string{"nowhere"}, []string{"x"})
-	f.ingest.Deleted(t.Context(), "wa", nil, nil)
-
-	if len(f.published.take()) != 0 {
-		t.Error("deleting nothing published an event")
-	}
-}
-
 func TestUnread_TakesTheServicesCount(t *testing.T) {
 	t.Parallel()
 

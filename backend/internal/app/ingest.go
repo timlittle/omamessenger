@@ -43,12 +43,17 @@ type Ingest struct {
 	// rateBudget, so a burst spread over many large messages, however
 	// it is made of added, updated or removed events, cannot flood the
 	// UI's JSON.parse (see docs/decisions.md). conversationUpdates
-	// coalesces a conversation.updated event per conversation id, for
-	// SenderName's own fan-out; it carries no such budget, since a
-	// conversation's own summary is small.
+	// coalesces a conversation.updated event, and a trailing
+	// unread.changed if the total moved, per conversation id - for
+	// SenderName's own fan-out, Conversation settling on a real change
+	// and a flood of single-message Deleted calls in one conversation
+	// alike; it carries no byte budget, since a conversation's own
+	// summary is small. Its state is the unread total as it stood
+	// right before whichever change is being scheduled, so a flush
+	// publishes unread.changed only if that moved by the time it runs.
 	messageUpdates      *coalescer[domain.Message]
 	messageQueue        *messageQueue
-	conversationUpdates *coalescer[struct{}]
+	conversationUpdates *coalescer[int]
 
 	// eventBudget is the rateBudget messageUpdates and messageQueue
 	// both spend from; Run alone ticks it, through runEventBudget.
@@ -296,9 +301,14 @@ func (in *Ingest) Reacted(ctx context.Context, accountID, conversationRemoteID, 
 	in.scheduleMessageUpdate(ctx, updated)
 }
 
-// Deleted removes stored messages and publishes a removal for each one,
-// plus the conversations they left changed and the unread total if it
-// moved. It never notifies.
+// Deleted removes stored messages, publishing a removal for each one at
+// once through the paced messageQueue, plus the conversations they left
+// changed and the unread total if it moved, coalesced per conversation
+// id the same way SenderName's own fan-out is (see
+// scheduleConversationUpdate): whatsapp and signal report a delete one
+// message at a time, so a flood of them in one conversation must not
+// cost one uncoalesced conversation.updated and unread.changed pair per
+// message. It never notifies.
 func (in *Ingest) Deleted(ctx context.Context, accountID string, conversationRemoteIDs, remoteIDs []string) {
 	before := in.events.unreadTotal(ctx)
 
@@ -316,8 +326,7 @@ func (in *Ingest) Deleted(ctx context.Context, accountID string, conversationRem
 	}
 
 	for _, conv := range distinctConversations(deleted) {
-		in.events.conversationChanged(ctx, conv, before)
-		before = in.events.unreadTotal(ctx)
+		in.conversationUpdates.schedule(ctx, conv, before)
 	}
 }
 

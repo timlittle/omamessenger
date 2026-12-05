@@ -503,17 +503,22 @@ func (in *Ingest) cancelMessageUpdate(id string) {
 	in.messageUpdates.cancel(id)
 }
 
-// scheduleConversationUpdate coalesces a conversation.updated event
-// for conversationID: SenderName calls this once per conversation a
-// sender's corrected name touches, rather than publishing each one
-// uncoalesced. flush re-reads the conversation from the store, so a
-// conversation deleted while its own update was still pending simply
-// finds nothing to publish (see events.publishConversation) - no
-// explicit cancellation is needed the way a message update needs it,
-// since that one carries the message's state itself rather than
-// re-reading it at flush time.
+// scheduleConversationUpdate coalesces a conversation.updated event,
+// and a trailing unread.changed if the total ends up different by the
+// time it flushes, for conversationID: SenderName calls this once per
+// conversation a sender's corrected name touches, and Conversation
+// once per real change, rather than publishing each one uncoalesced.
+// Neither ever moves the unread total itself, so the current total is
+// a safe baseline; Deleted schedules the same coalescer directly with
+// the total from before its own delete, since that one does move it.
+// flush re-reads the conversation from the store, so a conversation
+// deleted while its own update was still pending simply finds nothing
+// to publish (see events.conversationChanged) - no explicit
+// cancellation is needed the way a message update needs it, since
+// that one carries the message's state itself rather than re-reading
+// it at flush time.
 func (in *Ingest) scheduleConversationUpdate(ctx context.Context, conversationID string) {
-	in.conversationUpdates.schedule(ctx, conversationID, struct{}{})
+	in.conversationUpdates.schedule(ctx, conversationID, in.events.unreadTotal(ctx))
 }
 
 // queueAdded enqueues a message.added event for m, then the

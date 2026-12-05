@@ -426,10 +426,8 @@ func newIngest(d Deps, events *events, state *uiState, retries *retrier, mb *mes
 	}, func(ctx context.Context, _ string, msg domain.Message) {
 		ingest.events.publish(ctx, EventMessageUpdated, msg)
 	})
-	ingest.conversationUpdates = newCoalescer(coalesceWindow, func(ctx context.Context, id string, _ struct{}) {
-		if _, err := ingest.events.publishConversation(ctx, id); err != nil {
-			return
-		}
+	ingest.conversationUpdates = newCoalescer(coalesceWindow, func(ctx context.Context, id string, unreadBefore int) {
+		ingest.events.conversationChanged(ctx, id, unreadBefore)
 	})
 
 	return ingest
