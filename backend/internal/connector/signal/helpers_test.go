@@ -59,6 +59,13 @@ type fakeDevice struct {
 	transferMeta *signalmeow.TransferArchiveMetadata
 	transferErr  error
 	fetchErr     error
+	// fetchGrowsForever stands in for signalmeow's own unbounded
+	// io.Copy (see backup.go in the module cache): it keeps writing
+	// into TMPDIR, the same directory the real download would use,
+	// until ctx is cancelled.
+	fetchGrowsForever bool
+	// fetchBlocks stands in for a CDN that never answers at all.
+	fetchBlocks bool
 
 	chats          []*sstore.BackupChat
 	recipients     map[uint64]*backuppb.Recipient
@@ -172,8 +179,40 @@ func (d *fakeDevice) waitForTransfer(context.Context) (*signalmeow.TransferArchi
 	return d.transferMeta, d.transferErr
 }
 
-func (d *fakeDevice) fetchAndProcessTransfer(context.Context, *signalmeow.TransferArchiveMetadata) error {
+func (d *fakeDevice) fetchAndProcessTransfer(ctx context.Context, _ *signalmeow.TransferArchiveMetadata) error {
+	if d.fetchBlocks {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+
+	if d.fetchGrowsForever {
+		return d.growTempFileUntilCancelled(ctx)
+	}
+
 	return d.fetchErr
+}
+
+// growTempFileUntilCancelled writes into TMPDIR until ctx is done,
+// standing in for the unbounded download fetchAndProcessTransfer
+// wraps in production.
+func (d *fakeDevice) growTempFileUntilCancelled(ctx context.Context) error {
+	f, err := os.CreateTemp("", "fake-transfer-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = f.Close(); _ = os.Remove(f.Name()) }() // best effort cleanup; ctx's own error is what matters
+
+	chunk := make([]byte, 64)
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Millisecond):
+			if _, err := f.Write(chunk); err != nil {
+				return err
+			}
+		}
+	}
 }
 
 func (d *fakeDevice) backupChats(context.Context) ([]*sstore.BackupChat, error) {

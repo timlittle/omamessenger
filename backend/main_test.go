@@ -276,8 +276,49 @@ func assertNoContent(t *testing.T, log string) {
 // startInProcess runs the helper on pipes, so the wiring counts towards
 // coverage. done receives run's result; updates receives every
 // account.updated notification the helper sends.
+// startupTMPDIR is TMPDIR's value when this test binary started,
+// captured before any test's own run()/serve() call could have
+// pointed the process's own TMPDIR somewhere else (see
+// setUpTempDir in main.go).
+var startupTMPDIR = os.Getenv("TMPDIR")
+
+// withFixedTMPDIR returns env with TMPDIR forced to startupTMPDIR,
+// so a subprocess a test execs - go build, or the built helper
+// itself - never inherits a different, parallel test's own private
+// temp directory, possibly already removed by the time this one
+// forks.
+func withFixedTMPDIR(env []string) []string {
+	fixed := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		if !strings.HasPrefix(kv, "TMPDIR=") {
+			fixed = append(fixed, kv)
+		}
+	}
+
+	return append(fixed, "TMPDIR="+startupTMPDIR)
+}
+
+// restoreTMPDIR saves TMPDIR and restores it once t ends, so a test
+// that runs serve() - which points the process's own TMPDIR at its
+// own, temporary data directory (see setUpTempDir) - cannot leave a
+// dangling value for another test in the same binary, run before or
+// after it, to inherit.
+func restoreTMPDIR(t *testing.T) {
+	t.Helper()
+
+	original, hadOriginal := os.LookupEnv("TMPDIR")
+	t.Cleanup(func() {
+		if hadOriginal {
+			_ = os.Setenv("TMPDIR", original)
+			return
+		}
+		_ = os.Unsetenv("TMPDIR")
+	})
+}
+
 func startInProcess(t *testing.T, ctx context.Context) (io.Closer, *jsonrpc2.Conn, *lockedBuffer, chan error, chan domain.Account) {
 	t.Helper()
+	restoreTMPDIR(t)
 
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
@@ -318,11 +359,13 @@ func startBinary(t *testing.T) (*exec.Cmd, io.Closer, *jsonrpc2.Conn, *lockedBuf
 
 	binary := filepath.Join(t.TempDir(), "oma-messenger-service")
 	build := exec.CommandContext(t.Context(), "go", "build", "-tags", "fake", "-buildvcs=false", "-o", binary, ".")
+	build.Env = withFixedTMPDIR(os.Environ())
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
 
 	cmd := exec.CommandContext(t.Context(), binary, "--data-dir", filepath.Join(t.TempDir(), "data"))
+	cmd.Env = withFixedTMPDIR(os.Environ())
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -456,5 +499,37 @@ func TestResetWorkRoot_ReportsAnErrorWhenItCannotCreateTheDirectory(t *testing.T
 
 	if err := resetWorkRoot(filepath.Join(blocked, "work")); err == nil {
 		t.Fatal("resetWorkRoot() under a file, not a directory, succeeded")
+	}
+}
+
+// TestSetUpTempDir_PointsTMPDIRAtAPrivateDirectoryAndClearsLeftovers
+// confirms every library's os.TempDir() resolves under the data
+// directory, private and 0700, after startup, with anything a
+// previous, uncleanly stopped run left behind already gone.
+func TestSetUpTempDir_PointsTMPDIRAtAPrivateDirectoryAndClearsLeftovers(t *testing.T) {
+	restoreTMPDIR(t)
+
+	dataDir := t.TempDir()
+	tempDir := filepath.Join(dataDir, helperTempDirName)
+	if err := os.MkdirAll(tempDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	leftover := filepath.Join(tempDir, "stale-transfer")
+	if err := os.WriteFile(leftover, []byte("leftover"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := setUpTempDir(dataDir); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := os.TempDir(); got != tempDir {
+		t.Errorf("os.TempDir() = %q, want %q", got, tempDir)
+	}
+	if _, err := os.Stat(leftover); !os.IsNotExist(err) {
+		t.Errorf("leftover file still exists after setUpTempDir(), err = %v", err)
+	}
+	if info, err := os.Stat(tempDir); err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
+		t.Errorf("temp dir after setUpTempDir() = %v, %v, want a fresh 0700 directory", info, err)
 	}
 }

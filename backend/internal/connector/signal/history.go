@@ -32,7 +32,7 @@ func (c *Connector) importHistory(ctx context.Context, dev device, sink connecto
 		return
 	}
 
-	if err := dev.fetchAndProcessTransfer(ctx, meta); err != nil {
+	if err := fetchAndProcessTransferBounded(ctx, dev, meta, productionTransferLimits); err != nil {
 		return
 	}
 

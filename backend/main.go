@@ -182,6 +182,10 @@ func printDoctorReport(w io.Writer, report doctor.Report) {
 // env resolves the locale environment the spell checker picks a
 // dictionary from, the same lookup resolveConfig already used.
 func serve(ctx context.Context, cfg config, s streams, env func(string) string) error {
+	if err := setUpTempDir(cfg.dataDir); err != nil {
+		return fmt.Errorf("set up temp dir: %w", err)
+	}
+
 	logger := log.New(s.errOut, "", 0)
 	db, err := store.Open(ctx, cfg.dbPath, logger)
 	if err != nil {
@@ -286,11 +290,38 @@ func runHelper(ctx context.Context, cancel context.CancelFunc, d runHelperDeps) 
 // resetWorkRoot recreates path, private to this user, clearing out
 // anything a previous, uncleanly stopped run left behind.
 func resetWorkRoot(path string) error {
+	return resetPrivateDir("transcode work directory", path)
+}
+
+// helperTempDirName is the private, 0700 directory under the data
+// directory that the helper's own TMPDIR points at, so nothing it or a
+// library it uses - such as Signal's history transfer archive, see
+// connector/signal/history.go - ever writes into RAM-backed /tmp.
+const helperTempDirName = "tmp"
+
+// setUpTempDir resets the helper's own private temp directory, clearing
+// anything a previous, uncleanly stopped run left behind, and points
+// the process's own TMPDIR there so os.TempDir and os.CreateTemp("", …)
+// resolve to it everywhere, not only in this package. Must run before
+// anything else in the process can create a temp file.
+func setUpTempDir(dataDir string) error {
+	dir := filepath.Join(dataDir, helperTempDirName)
+	if err := resetPrivateDir("temp directory", dir); err != nil {
+		return err
+	}
+
+	return os.Setenv("TMPDIR", dir)
+}
+
+// resetPrivateDir recreates path, private to this user, clearing out
+// anything a previous, uncleanly stopped run left behind. label names
+// the directory in a returned error.
+func resetPrivateDir(label, path string) error {
 	if err := os.RemoveAll(path); err != nil {
-		return fmt.Errorf("transcode work directory: %w", err)
+		return fmt.Errorf("%s: %w", label, err)
 	}
 	if err := os.MkdirAll(path, 0o700); err != nil {
-		return fmt.Errorf("transcode work directory: %w", err)
+		return fmt.Errorf("%s: %w", label, err)
 	}
 
 	return nil
