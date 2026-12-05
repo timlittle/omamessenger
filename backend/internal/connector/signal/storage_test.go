@@ -235,6 +235,36 @@ func TestPollStore_VoteAndCloseSurviveAReopen(t *testing.T) {
 	}
 }
 
+// TestPollStore_ReSendNeverRelabelsAnAlreadyTrackedPoll checks that a
+// second putPoll call for the same message id, such as the author
+// resending its creation, leaves the question and option text it
+// already saved unchanged: option ids are positions, so relabelling
+// them after people have voted would move those votes to the new
+// labels.
+func TestPollStore_ReSendNeverRelabelsAnAlreadyTrackedPoll(t *testing.T) {
+	t.Parallel()
+
+	store := newTestMediaStore(t)
+	if err := store.putPoll(t.Context(), "conv-1", "msg-1", newPoll{question: "Pizza?", options: []string{"Yes", "No"}, multipleChoice: false}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := store.putPoll(t.Context(), "conv-1", "msg-1", newPoll{question: "Pizza??", options: []string{"No", "Yes"}, multipleChoice: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	poll, found, err := store.pollTally(t.Context(), "conv-1", "msg-1", "")
+	if err != nil || !found {
+		t.Fatalf("pollTally() = found %t, %v", found, err)
+	}
+	if poll.Question != "Pizza?" || poll.MultipleChoice {
+		t.Errorf("poll = %+v, want the first report kept", poll)
+	}
+	if poll.Options[0].Text != "Yes" || poll.Options[1].Text != "No" {
+		t.Errorf("Options = %+v, want the first labels kept", poll.Options)
+	}
+}
+
 // TestPollStore_RevoteReplaces checks that a second vote from the
 // same voter replaces their first, since Signal always sends a
 // voter's whole current choice rather than a delta.

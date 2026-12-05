@@ -77,12 +77,14 @@ func TestPollUpdated_SkipsPublishingWhenTheTallyIsUnchanged(t *testing.T) {
 	})
 }
 
-// TestPollUpdated_CapsOptionCountAndText reproduces a live poll update
-// reporting more options, or longer option text, than domain's own
-// caps allow: a vote or tally reported this way, without a full
-// message, must never bypass the same caps domain.SanitizeIncoming
-// gives a poll arriving as part of one.
-func TestPollUpdated_CapsOptionCountAndText(t *testing.T) {
+// TestPollUpdated_IgnoresANewQuestionAndOptionsOutsideWhatIsStored
+// reproduces a live poll update naming a new question and a flood of
+// option ids the stored poll never had, such as a hostile or
+// malfunctioning re-send: domain.MergePoll locks a poll's question and
+// options to what was first stored, so none of it takes effect,
+// leaving no room for such a report to also bypass domain's own caps
+// on option count or text length.
+func TestPollUpdated_IgnoresANewQuestionAndOptionsOutsideWhatIsStored(t *testing.T) {
 	t.Parallel()
 
 	f := newFixture(t, false)
@@ -108,16 +110,11 @@ func TestPollUpdated_CapsOptionCountAndText(t *testing.T) {
 		t.Fatalf("messages = %+v, %v", messages, err)
 	}
 	poll := messages[0].Media.Poll
-	if got := len(poll.Options); got != domain.MaxPollOptions {
-		t.Errorf("stored %d poll options, want exactly %d", got, domain.MaxPollOptions)
+	if poll.Question != "Lunch?" {
+		t.Errorf("Question = %q, want kept as first stored", poll.Question)
 	}
-	if n := domain.UTF16Len(poll.Question); n > domain.MaxPollQuestionLength {
-		t.Errorf("poll question is %d UTF-16 units, want at most %d", n, domain.MaxPollQuestionLength)
-	}
-	for _, o := range poll.Options {
-		if n := domain.UTF16Len(o.Text); n > domain.MaxPollOptionTextLength {
-			t.Errorf("poll option text is %d UTF-16 units, want at most %d", n, domain.MaxPollOptionTextLength)
-		}
+	if len(poll.Options) != 1 || poll.Options[0].ID != "a" || poll.Options[0].Text != "Pizza" {
+		t.Errorf("Options = %+v, want only the one first stored, unchanged", poll.Options)
 	}
 }
 

@@ -26,35 +26,37 @@ type PollOption struct {
 	Correct bool   `json:"correct,omitempty"`
 }
 
-// MergePoll folds a tallies-only update into the poll already stored
-// for a message: an empty Question, or an empty Text on one of update's
-// options, means "unchanged" rather than "cleared", since Telegram's
-// own poll update only resends the question and option text the first
-// time a client sees a poll, and WhatsApp's vote protocol never sends
-// them at all. existing is nil the first time a message gets a poll,
-// in which case update is returned as given.
+// MergePoll folds an update into the poll already stored for a
+// message. Once a poll exists, its question, option text, ids and
+// order are locked to what was first stored: an update can never
+// relabel or reorder them, since a sender who resends a poll's
+// creation message with swapped option labels must not move votes
+// already cast against the old ones. Only tallies, each option's
+// Chosen and Correct, Closed and TotalVoters follow the update; an
+// option id the stored poll does not have is ignored. existing is nil
+// the first time a message gets a poll, in which case update is
+// returned as given.
 func MergePoll(existing *Poll, update Poll) Poll {
 	if existing == nil {
 		return update
 	}
 
-	if update.Question == "" {
-		update.Question, update.MultipleChoice, update.Quiz = existing.Question, existing.MultipleChoice, existing.Quiz
-	}
+	merged := *existing
+	merged.Closed = update.Closed
+	merged.TotalVoters = update.TotalVoters
 
-	byID := make(map[string]PollOption, len(existing.Options))
-	for _, o := range existing.Options {
+	byID := make(map[string]PollOption, len(update.Options))
+	for _, o := range update.Options {
 		byID[o.ID] = o
 	}
 
-	for i, o := range update.Options {
-		if o.Text == "" {
-			if prev, ok := byID[o.ID]; ok {
-				o.Text = prev.Text
-			}
+	merged.Options = make([]PollOption, len(existing.Options))
+	for i, o := range existing.Options {
+		if u, ok := byID[o.ID]; ok {
+			o.Votes, o.Chosen, o.Correct = u.Votes, u.Chosen, u.Correct
 		}
-		update.Options[i] = o
+		merged.Options[i] = o
 	}
 
-	return update
+	return merged
 }

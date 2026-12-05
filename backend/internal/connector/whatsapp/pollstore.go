@@ -14,6 +14,7 @@ package whatsapp
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 
 	"github.com/timlittle/omamessenger/backend/internal/domain"
@@ -56,10 +57,14 @@ func ensurePollTables(ctx context.Context, db *sql.DB) error {
 }
 
 // putPoll saves a poll's question, multiple-choice flag and option
-// text, replacing whatever was saved before. Called once, when a poll
-// creation message is first seen; the option list and each option id
-// are bounded before the insert loop, since the wire gives neither a
-// limit of its own.
+// text, the first time a poll creation message for this id is seen. A
+// later call for the same id, such as the sender resending that
+// message, is a no-op: an option's id here is a hash of its text (see
+// poll.go's pollOptionID), so a relabel would otherwise add new option
+// rows alongside the ones votes were already cast against, rather
+// than replacing them. The option list and each option id are bounded
+// before the insert loop, since the wire gives neither a limit of its
+// own.
 func (m *mediaStore) putPoll(ctx context.Context, conversationRemoteID, messageRemoteID string, poll domain.Poll) error {
 	tx, err := m.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -67,14 +72,20 @@ func (m *mediaStore) putPoll(ctx context.Context, conversationRemoteID, messageR
 	}
 	defer func() { _ = tx.Rollback() }() // only reached after Commit fails or on an early return, nothing left to flush
 
-	const meta = `INSERT INTO poll_meta (conversation_id, message_id, question, multiple_choice) VALUES (?, ?, ?, ?)
-		ON CONFLICT (conversation_id, message_id) DO UPDATE SET question = excluded.question, multiple_choice = excluded.multiple_choice`
+	exists, err := pollMetaExists(ctx, tx, conversationRemoteID, messageRemoteID)
+	if err != nil {
+		return fmt.Errorf("whatsapp: save poll: %w", err)
+	}
+	if exists {
+		return nil
+	}
+
+	const meta = `INSERT INTO poll_meta (conversation_id, message_id, question, multiple_choice) VALUES (?, ?, ?, ?)`
 	if _, err := tx.ExecContext(ctx, meta, conversationRemoteID, messageRemoteID, poll.Question, poll.MultipleChoice); err != nil {
 		return fmt.Errorf("whatsapp: save poll: %w", err)
 	}
 
-	const option = `INSERT INTO poll_options (conversation_id, message_id, option_id, text, position) VALUES (?, ?, ?, ?, ?)
-		ON CONFLICT (conversation_id, message_id, option_id) DO UPDATE SET text = excluded.text, position = excluded.position`
+	const option = `INSERT INTO poll_options (conversation_id, message_id, option_id, text, position) VALUES (?, ?, ?, ?, ?)`
 	options := poll.Options
 	if len(options) > domain.MaxPollOptions {
 		options = options[:domain.MaxPollOptions]
@@ -93,6 +104,23 @@ func (m *mediaStore) putPoll(ctx context.Context, conversationRemoteID, messageR
 	}
 
 	return nil
+}
+
+// pollMetaExists reports whether a poll is already saved under
+// messageRemoteID, so putPoll can tell a fresh poll from a re-send.
+func pollMetaExists(ctx context.Context, tx *sql.Tx, conversationRemoteID, messageRemoteID string) (bool, error) {
+	const q = `SELECT 1 FROM poll_meta WHERE conversation_id = ? AND message_id = ?`
+
+	var found int
+	err := tx.QueryRowContext(ctx, q, conversationRemoteID, messageRemoteID).Scan(&found)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return false, nil
+	case err != nil:
+		return false, err
+	default:
+		return true, nil
+	}
 }
 
 // pollShell returns a poll's question, multiple-choice flag and

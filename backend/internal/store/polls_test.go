@@ -57,6 +57,36 @@ func TestSetPoll_MergesATalliesOnlyUpdateOntoTheStoredPoll(t *testing.T) {
 	}
 }
 
+// TestSetPoll_IgnoresARelabelOfAnAlreadyStoredPoll confirms a later
+// report naming a different question or swapped option text, such as
+// a re-send of the poll's creation message, never overwrites what the
+// first report stored.
+func TestSetPoll_IgnoresARelabelOfAnAlreadyStoredPoll(t *testing.T) {
+	t.Parallel()
+
+	s, _ := openChatStore(t)
+	ctx := t.Context()
+	first := &domain.Media{Kind: domain.MediaPoll, Poll: &domain.Poll{
+		Question: "Lunch?", Options: []domain.PollOption{{ID: "a", Text: "Pizza"}, {ID: "b", Text: "Salad"}},
+	}}
+	addMessages(t, s, domain.Message{ID: "m1", ConversationID: "chat", RemoteID: "r1", Text: "[Poll: Lunch?]", Media: first, Created: 1})
+
+	relabel := domain.Poll{
+		Question: "Dinner?",
+		Options:  []domain.PollOption{{ID: "a", Text: "Salad"}, {ID: "b", Text: "Pizza"}},
+	}
+	got, found, _, err := s.SetPoll(ctx, "chat", "r1", relabel)
+	if err != nil || !found {
+		t.Fatalf("SetPoll(relabel) = found %t, %v", found, err)
+	}
+	if got.Media.Poll.Question != "Lunch?" {
+		t.Errorf("Question = %q, want kept as first stored", got.Media.Poll.Question)
+	}
+	if got.Media.Poll.Options[0].Text != "Pizza" || got.Media.Poll.Options[1].Text != "Salad" {
+		t.Errorf("Options = %+v, want unchanged order and text", got.Media.Poll.Options)
+	}
+}
+
 func TestSetPoll_IgnoresAMessageThatIsNotStored(t *testing.T) {
 	t.Parallel()
 

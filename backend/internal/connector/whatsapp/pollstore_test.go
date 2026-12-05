@@ -61,6 +61,41 @@ func TestPollStore_PutAndTally(t *testing.T) {
 	}
 }
 
+// TestPutPoll_ReSendNeverRelabelsAnAlreadyStoredPoll checks that a
+// second putPoll call for the same message id, such as the author
+// resending its creation message with swapped option labels, leaves
+// the question and option text already saved unchanged: option ids
+// here are hashes of the option text, so a relabel would otherwise
+// add new option rows alongside the ones votes were already cast
+// against.
+func TestPutPoll_ReSendNeverRelabelsAnAlreadyStoredPoll(t *testing.T) {
+	t.Parallel()
+
+	store := newTestMediaStore(t)
+	ctx := t.Context()
+	first := domain.Poll{
+		Question: "Lunch?", Options: []domain.PollOption{{ID: "a", Text: "Pizza"}, {ID: "b", Text: "Salad"}},
+	}
+	if err := store.putPoll(ctx, "chat", "m1", first); err != nil {
+		t.Fatal(err)
+	}
+
+	relabel := domain.Poll{
+		Question: "Dinner?", Options: []domain.PollOption{{ID: "c", Text: "Salad"}, {ID: "d", Text: "Pizza"}},
+	}
+	if err := store.putPoll(ctx, "chat", "m1", relabel); err != nil {
+		t.Fatal(err)
+	}
+
+	shell, found, err := store.pollShell(ctx, "chat", "m1")
+	if err != nil || !found {
+		t.Fatalf("pollShell = %+v, found %t, %v", shell, found, err)
+	}
+	if shell.Question != "Lunch?" || !reflect.DeepEqual(shell.Options, first.Options) {
+		t.Errorf("shell = %+v, want the first report kept unchanged", shell)
+	}
+}
+
 func TestPollStore_SetVotesReplacesAVotersEarlierChoice(t *testing.T) {
 	t.Parallel()
 

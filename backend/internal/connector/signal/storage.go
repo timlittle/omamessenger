@@ -269,7 +269,11 @@ func (m *mediaStore) messageMeta(ctx context.Context, conversationRemoteID, mess
 }
 
 // putPoll saves a newly created poll's question, multiple-choice flag
-// and option text, replacing whatever was saved before.
+// and option text, the first time this message id is seen. A later
+// call for the same id, such as the author resending the poll's
+// creation message, is a no-op: option ids are positions, so
+// relabelling or reordering them after people have voted would move
+// those votes to the new labels.
 func (m *mediaStore) putPoll(ctx context.Context, conversationRemoteID, messageRemoteID string, p newPoll) error {
 	tx, err := m.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -277,14 +281,20 @@ func (m *mediaStore) putPoll(ctx context.Context, conversationRemoteID, messageR
 	}
 	defer func() { _ = tx.Rollback() }() // only reached after Commit fails or on an early return, nothing left to flush
 
-	const meta = `INSERT INTO poll_meta (conversation_id, message_id, question, multiple_choice) VALUES (?, ?, ?, ?)
-		ON CONFLICT (conversation_id, message_id) DO UPDATE SET question = excluded.question, multiple_choice = excluded.multiple_choice`
+	exists, err := pollMetaExists(ctx, tx, conversationRemoteID, messageRemoteID)
+	if err != nil {
+		return fmt.Errorf("signal: save poll: %w", err)
+	}
+	if exists {
+		return nil
+	}
+
+	const meta = `INSERT INTO poll_meta (conversation_id, message_id, question, multiple_choice) VALUES (?, ?, ?, ?)`
 	if _, err := tx.ExecContext(ctx, meta, conversationRemoteID, messageRemoteID, p.question, p.multipleChoice); err != nil {
 		return fmt.Errorf("signal: save poll: %w", err)
 	}
 
-	const option = `INSERT INTO poll_options (conversation_id, message_id, option_id, text, position) VALUES (?, ?, ?, ?, ?)
-		ON CONFLICT (conversation_id, message_id, option_id) DO UPDATE SET text = excluded.text, position = excluded.position`
+	const option = `INSERT INTO poll_options (conversation_id, message_id, option_id, text, position) VALUES (?, ?, ?, ?, ?)`
 	for i, text := range p.options {
 		if _, err := tx.ExecContext(ctx, option, conversationRemoteID, messageRemoteID, formatOptionID(i), text, i); err != nil {
 			return fmt.Errorf("signal: save poll: %w", err)
@@ -296,6 +306,23 @@ func (m *mediaStore) putPoll(ctx context.Context, conversationRemoteID, messageR
 	}
 
 	return nil
+}
+
+// pollMetaExists reports whether a poll is already saved under
+// messageRemoteID, so putPoll can tell a fresh poll from a re-send.
+func pollMetaExists(ctx context.Context, tx *sql.Tx, conversationRemoteID, messageRemoteID string) (bool, error) {
+	const q = `SELECT 1 FROM poll_meta WHERE conversation_id = ? AND message_id = ?`
+
+	var found int
+	err := tx.QueryRowContext(ctx, q, conversationRemoteID, messageRemoteID).Scan(&found)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return false, nil
+	case err != nil:
+		return false, err
+	default:
+		return true, nil
+	}
 }
 
 // setVotes replaces voterID's selected options: Signal always sends
