@@ -630,6 +630,9 @@ function styledHtml(text, linkColor, mentions, spans, anchors = []) {
   const endingAt = rangesByBound(ranges, (r) => r.end);
   // Computed once per render, not per boundary.
   const continuesLookup = continuesURLTokenLookup(text);
+  // Keyed by link range object, so a link covered by many segments
+  // (nested bold spans or mentions inside it) has its label checked once.
+  const linkLabelCache = new Map();
 
   let html = '';
   let active = [];
@@ -638,7 +641,7 @@ function styledHtml(text, linkColor, mentions, spans, anchors = []) {
     const end = bounds[i + 1];
 
     active = active.concat(startingAt.get(start) || []);
-    html += styledSegment(text, start, end, linkColor, active, anchors, hiddenCharAnywhere, continuesLookup);
+    html += styledSegment(text, start, end, linkColor, active, anchors, hiddenCharAnywhere, continuesLookup, linkLabelCache);
 
     const leaving = endingAt.get(end);
     if (leaving) {
@@ -693,7 +696,9 @@ function rangesByBound(ranges, boundAt) {
 // link range's whole own text, so a link split by a nested style still
 // reports its full visible text. suspicious is set as in linkify, here
 // also when the link range ends inside what reads as a longer URL.
-function styledSegment(text, start, end, linkColor, active, anchors = [], hiddenCharAnywhere = false, continuesLookup = null) {
+// linkLabelCache memoizes that per-link work (see linkLabelInfo) across
+// the many segments one link range can be cut into.
+function styledSegment(text, start, end, linkColor, active, anchors = [], hiddenCharAnywhere = false, continuesLookup = null, linkLabelCache = null) {
   const continues = continuesLookup || continuesURLTokenLookup(text);
   const link = active.find((r) => r.kind === 'link');
   let html = link ? plainHtml(text.slice(start, end)) : segmentHtml(text, start, end, linkColor, anchors, hiddenCharAnywhere, continues);
@@ -711,23 +716,43 @@ function styledSegment(text, start, end, linkColor, active, anchors = [], hidden
   if (link) {
     const style = linkColor ? ` style="color:${linkColor}"` : '';
     const href = linkHref(anchors.length);
-    const displayText = text.slice(link.start, link.end);
-    // A link range is its own boundary (the sender's own span, not a
-    // regex's natural stopping point), so both ends are checked
-    // unconditionally: URL text running into either end, or a narrow
-    // space with more URL-shaped text past it, means the span is part
-    // of a longer URL (see linkify's own matching checks). A span's
-    // label and address are set separately by the sender, so either
-    // one can carry an RTL letter.
-    const cutAfter = continues[link.end] || cutByHairSpace(text, link.end, continues);
-    const cutBefore = (link.start > 0 && URL_TOKEN_CHAR.test(text[link.start - 1])) || cutByHairSpaceBefore(text, link.start);
-    const suspicious = hiddenCharAnywhere || cutAfter || cutBefore ||
-      HIDDEN_CHAR_IN_LABEL.test(displayText) || RTL_LETTER.test(displayText) || RTL_LETTER.test(link.url);
-    anchors.push({ url: link.url, displayText, suspicious });
+    const info = linkLabelInfo(text, link, continues, hiddenCharAnywhere, linkLabelCache);
+    anchors.push({ url: link.url, displayText: info.displayText, suspicious: info.suspicious });
     html = `<a href="${href}"${style}>${html}</a>`;
   }
 
   return html;
+}
+
+// linkLabelInfo computes a link range's displayText and whether it is
+// suspicious - work that depends only on the link's own start and end,
+// never on the segment being rendered - and caches the result in cache
+// (keyed by the link range object) so a link cut into many segments by
+// nested styles or mentions does this scan once, not once per segment.
+function linkLabelInfo(text, link, continues, hiddenCharAnywhere, cache) {
+  const cached = cache && cache.get(link);
+  if (cached) {
+    return cached;
+  }
+
+  const displayText = text.slice(link.start, link.end);
+  // A link range is its own boundary (the sender's own span, not a
+  // regex's natural stopping point), so both ends are checked
+  // unconditionally: URL text running into either end, or a narrow
+  // space with more URL-shaped text past it, means the span is part
+  // of a longer URL (see linkify's own matching checks). A span's
+  // label and address are set separately by the sender, so either
+  // one can carry an RTL letter.
+  const cutAfter = continues[link.end] || cutByHairSpace(text, link.end, continues);
+  const cutBefore = (link.start > 0 && URL_TOKEN_CHAR.test(text[link.start - 1])) || cutByHairSpaceBefore(text, link.start);
+  const suspicious = hiddenCharAnywhere || cutAfter || cutBefore ||
+    HIDDEN_CHAR_IN_LABEL.test(displayText) || RTL_LETTER.test(displayText) || RTL_LETTER.test(link.url);
+
+  const info = { displayText, suspicious };
+  if (cache) {
+    cache.set(link, info);
+  }
+  return info;
 }
 
 // mentionHtml renders text with each mention's span wrapped in <b>,

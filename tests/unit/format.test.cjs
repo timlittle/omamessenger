@@ -1417,3 +1417,24 @@ test('messageHtml and messageLinkAnchors stay fast on many overlapping formattin
 
   assert.ok(elapsed < 400, `rendering took ${elapsed}ms, want well under 400ms`);
 });
+
+test('messageHtml and messageLinkAnchors stay fast on one link cut into many segments by bold spans and mentions', () => {
+  // A security review found styledSegment re-scanning a link range's
+  // whole label for hidden characters and RTL letters once per segment
+  // inside it, rather than once per link: a link this long, cut into
+  // hundreds of pieces by spans and mentions, re-ran that scan hundreds
+  // of times over.
+  const text = 'a'.repeat(65536);
+  const spans = [{ kind: 'link', start: 0, end: 65536, url: 'https://example.com' }];
+  for (let i = 0; i < 255; i++) {
+    spans.push({ kind: 'bold', start: i * 256, end: i * 256 + 1 });
+  }
+  const mentions = Array.from({ length: 64 }, (_, i) => ({ offset: i * 1000 + 500, length: 1 }));
+
+  const start = Date.now();
+  Format.messageHtml(text, '#ffffff', '#888888', mentions, spans);
+  Format.messageLinkAnchors(text, mentions, spans);
+  const elapsed = Date.now() - start;
+
+  assert.ok(elapsed < 400, `rendering took ${elapsed}ms, want well under 400ms`);
+});
