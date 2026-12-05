@@ -1,5 +1,6 @@
 import QtQuick
 import Quickshell.Io
+import "../lib/LogLine.js" as LogLine
 
 // Runs the plugin's helper launcher as a child process and restarts it on
 // crash. status is one of "starting", "ready", "stopped", "error",
@@ -24,8 +25,20 @@ Item {
   // status reports the helper's lifecycle; see the type comment above.
   property string status: "starting"
 
-  // detail is the helper's last line of stderr, shown beside the status.
+  // detail is the helper's last line of stderr, shown beside the
+  // status, bounded to maxLogLineLength (see the stderr handler below):
+  // it holds only the most recent line, never a running history, so
+  // capping each line it is set from already bounds everything this
+  // keeps.
   property string detail: ""
+
+  // maxLogLineLength is the most of one stderr line kept in detail or
+  // written to the shell's own log. A property, not a constant, so a
+  // test can shrink it. SplitParser has no size limit of its own - it
+  // buffers a whole line in Quickshell's own memory before onRead ever
+  // fires, however long that line is - and the helper does not bound
+  // its own stderr lines either, so this is the only limit in the path.
+  property int maxLogLineLength: 2048
 
   // line is emitted once per line the helper writes to stdout: one
   // JSON-RPC response or notification.
@@ -148,11 +161,13 @@ Item {
     }
 
     // The helper's diagnostics never hold message content (see
-    // tools/nologcontent), so they go to the shell's log as well.
+    // tools/nologcontent), so they go to the shell's log as well. Each
+    // line is bounded before either use (see maxLogLineLength above).
     stderr: SplitParser {
       onRead: function(data) {
-        root.detail = data;
-        console.info(`OmaMessenger helper: ${data}`);
+        const bounded = LogLine.truncateLogLine(data, root.maxLogLineLength);
+        root.detail = bounded;
+        console.info(`OmaMessenger helper: ${bounded}`);
       }
     }
 
@@ -175,7 +190,7 @@ Item {
     command: [root._installScriptPath]
 
     stderr: SplitParser {
-      onRead: function(data) { root.detail = data; }
+      onRead: function(data) { root.detail = LogLine.truncateLogLine(data, root.maxLogLineLength); }
     }
   }
 
