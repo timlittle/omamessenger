@@ -176,6 +176,21 @@ function hasPercentEncodedAuthority(url) {
   return authority.includes('%');
 }
 
+// MAX_TRUSTED_HOST_LENGTH is how long a host can be before a row that
+// elides to fit a narrow list (the link chooser, say) could show a
+// genuine-looking start while cutting off the part that actually
+// decides where the link goes: the registrable domain, always at the
+// host's end. Comfortably below what still fits at the window's own
+// minimum width.
+var MAX_TRUSTED_HOST_LENGTH = 40;
+
+// hostTooLongToShow reports whether url's own host is long enough
+// that a label eliding it to fit a narrow row cannot be trusted to
+// still show the part that matters (see MAX_TRUSTED_HOST_LENGTH).
+function hostTooLongToShow(url) {
+  return urlHost(url).length > MAX_TRUSTED_HOST_LENGTH;
+}
+
 // needsConfirmation reports whether a link's visible text could
 // mislead about where it actually goes, or the link is one
 // cannotOpenSafely would refuse outright even once confirmed (so the
@@ -186,11 +201,12 @@ function hasPercentEncodedAuthority(url) {
 // non-ASCII character (see hasNonASCIIHost), a percent-encoded
 // authority (see hasPercentEncodedAuthority), a userinfo part that
 // hides the real host (see hasUserinfo), a label whose own explicit
-// scheme differs from the address's (see schemeDowngrade), or a
+// scheme differs from the address's (see schemeDowngrade), a host too
+// long for a narrow row to show safely (see hostTooLongToShow), or a
 // textual mismatch (see sameTarget).
 function needsConfirmation(displayText, url, suspicious = false) {
   return suspicious || cannotOpenSafely(url) || isQueryMailto(url) || hasNonASCIIHost(url) || hasUserinfo(url) ||
-    hasPercentEncodedAuthority(url) || schemeDowngrade(displayText, url) || !sameTarget(displayText, url);
+    hasPercentEncodedAuthority(url) || schemeDowngrade(displayText, url) || hostTooLongToShow(url) || !sameTarget(displayText, url);
 }
 
 // resolveClickedLink turns href, from Qt's onLinkActivated, into

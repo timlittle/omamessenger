@@ -169,7 +169,7 @@ test('results/items: "conversations" mode shows a self-chosen title and matched 
   ]);
 });
 
-test('results/items: "links" mode matches and labels the offered urls, passing displayText through unchanged', () => {
+test('results/items: "links" mode matches on the url, passing results through unchanged for acceptPalette', () => {
   const ctx = { query: 'exam', linkChoices: [
     { url: 'https://example.com', displayText: 'https://example.com' },
     { url: 'https://other.test', displayText: 'https://other.test' }
@@ -177,7 +177,30 @@ test('results/items: "links" mode matches and labels the offered urls, passing d
 
   const results = Palette.results('links', ctx);
   assert.deepEqual(results, [{ url: 'https://example.com', displayText: 'https://example.com' }]);
-  assert.deepEqual(Palette.items('links', results, ctx), [{ label: 'Open link: https://example.com', detail: '', keys: '' }]);
+});
+
+// A security review found the row used to show the url cut off on
+// the right, which hides exactly the part of a long host that
+// decides where a link really goes. The row now shows the real host
+// (what LinkOpenConfirm would show), elided from the left so the
+// host's own end always stays visible, with the full url in the
+// detail instead of being dropped.
+test('items: "links" mode shows the real host first and the full url as detail', () => {
+  const ctx = { linkChoices: [] };
+  const results = [{ url: 'https://example.com/page', displayText: 'https://example.com/page' }];
+
+  assert.deepEqual(Palette.items('links', results, ctx), [
+    { label: 'Open link: example.com', detail: 'https://example.com/page', keys: '', labelElide: 'left' }
+  ]);
+});
+
+test('items: "links" mode falls back to the whole url when there is no host to show', () => {
+  const ctx = { linkChoices: [] };
+  const results = [{ url: 'tg://resolve?domain=durov', displayText: 'tg://resolve?domain=durov' }];
+
+  assert.deepEqual(Palette.items('links', results, ctx), [
+    { label: 'Open link: tg://resolve?domain=durov', detail: 'tg://resolve?domain=durov', keys: '', labelElide: 'left' }
+  ]);
 });
 
 test('results/items: "snoozeCustom" mode previews the typed time', () => {

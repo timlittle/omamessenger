@@ -8,7 +8,9 @@ import "../theme"
 Item {
   id: root
 
-  // item is {label, detail, keys}.
+  // item is {label, detail, keys}, plus an optional labelElide ("left"
+  // or the default "right") for a label whose own end matters more
+  // than its start, such as the link chooser's host.
   property var item: ({})
   // current highlights the row the keyboard is on.
   property bool current: false
@@ -43,7 +45,9 @@ Item {
       // both sender-controlled: PlainText.
       textFormat: Text.PlainText
       color: Theme.foreground
-      elide: Text.ElideRight
+      // A link chooser row elides from the left so a long host's own
+      // end - the part that decides where it goes - never gets cut.
+      elide: root.item.labelElide === "left" ? Text.ElideLeft : Text.ElideRight
       font { family: Theme.font.family; pixelSize: Theme.font.body }
     }
 

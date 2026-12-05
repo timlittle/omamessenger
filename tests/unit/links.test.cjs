@@ -875,3 +875,30 @@ test('needsConfirmation stays false for a short, ordinary tg: link whose label m
   const url = 'tg://resolve?domain=durov';
   assert.strictEqual(Links.needsConfirmation(url, url), false);
 });
+
+// A security review found a link chooser row cut to fit its own width
+// can hide everything past the start of a long host, including the
+// registrable domain at its end that actually decides where the link
+// goes - even when the label is exactly the url, which sameTarget
+// alone waves through. needsConfirmation must ask whenever the host
+// is too long for a narrow row to show safely (see
+// hostTooLongToShow), whatever the label says.
+
+test('hostTooLongToShow is false for an ordinary host', () => {
+  assert.strictEqual(Links.hostTooLongToShow('https://example.com/page'), false);
+});
+
+test('hostTooLongToShow is true for a host long enough to hide its own end when elided', () => {
+  const url = 'https://accounts.google.com' + '.aaaa'.repeat(10) + '.evil.example/login';
+  assert.strictEqual(Links.hostTooLongToShow(url), true);
+});
+
+test('needsConfirmation is true for a long host even when the label is the url itself', () => {
+  const url = 'https://accounts.google.com' + '.aaaa'.repeat(10) + '.evil.example/login';
+  assert.strictEqual(Links.needsConfirmation(url, url), true);
+});
+
+test('needsConfirmation stays false for a short host whose label is the url itself', () => {
+  const url = 'https://example.com/page';
+  assert.strictEqual(Links.needsConfirmation(url, url), false);
+});

@@ -4,6 +4,7 @@
 .import "Rail.js" as Rail
 .import "Snooze.js" as Snooze
 .import "Format.js" as Format
+.import "Links.js" as Links
 
 // Fuzzy matching for the command palette, in the style of Telescope or
 // Alfred: the letters typed must appear in order, and matches at word
@@ -197,10 +198,22 @@ var MODES = {
       keys: '', unread: 0, section: 'message'
     })))
   },
-  // linkChoices is already {url, displayText} pairs, passed through unchanged.
+  // linkChoices is already {url, displayText} pairs, passed through
+  // unchanged by results(); items() shows the real host first (the same
+  // one LinkOpenConfirm would show), eliding from the left when it must
+  // elide at all so the registrable domain at the host's own end always
+  // stays visible - cutting the other way once hid exactly the part
+  // that decides where the link really goes. The full url always goes
+  // in the detail, never cut. A link with no host to show (a tg: or
+  // mailto:, or one too long for Links.linkDestinationSummary to show
+  // in full) falls back to showing the url itself as the label.
   links: {
     results: (ctx) => search(ctx.linkChoices, ctx.query, (c) => c.url),
-    items: (results) => results.map((c) => ({ label: 'Open link: ' + c.url, detail: '', keys: '' }))
+    items: (results) => results.map((c) => {
+      const summary = Links.linkDestinationSummary(c.url);
+      const host = summary && !summary.tooLong ? summary.value : c.url;
+      return { label: 'Open link: ' + host, detail: c.url, keys: '', labelElide: 'left' };
+    })
   },
   snoozeCustom: {
     results: (ctx) => Snooze.preview(ctx.query, ctx.now),
