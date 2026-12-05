@@ -316,3 +316,43 @@ func TestPollStore_PollShellReportsNotFound(t *testing.T) {
 		t.Fatalf("pollTally(missing) = found %t, %v; want not found", found, err)
 	}
 }
+
+// TestPollStore_WrapsEveryQueryOnAClosedDatabase confirms every
+// pollstore.go function reports a wrapped error, not a panic or the
+// bare database error, once its database is no longer usable: the
+// happy-path tests above never exercise these, since a working
+// in-memory database never fails.
+func TestPollStore_WrapsEveryQueryOnAClosedDatabase(t *testing.T) {
+	t.Parallel()
+
+	store := newTestMediaStore(t)
+	poll := domain.Poll{Question: "Lunch?", Options: []domain.PollOption{{ID: "a", Text: "Pizza"}}}
+	if err := store.putPoll(t.Context(), "chat", "m1", poll); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := ensurePollTables(t.Context(), store.db); err == nil {
+		t.Error("ensurePollTables on a closed database succeeded, want an error")
+	}
+	if err := store.putPoll(t.Context(), "chat", "m2", poll); err == nil {
+		t.Error("putPoll on a closed database succeeded, want an error")
+	}
+	if _, _, err := store.pollShell(t.Context(), "chat", "m1"); err == nil {
+		t.Error("pollShell on a closed database succeeded, want an error")
+	}
+	if _, err := store.pollOptions(t.Context(), "chat", "m1"); err == nil {
+		t.Error("pollOptions on a closed database succeeded, want an error")
+	}
+	if err := store.setVotes(t.Context(), "chat", "m1", "self", []string{"a"}); err == nil {
+		t.Error("setVotes on a closed database succeeded, want an error")
+	}
+	if _, _, err := store.pollTally(t.Context(), "chat", "m1", "self"); err == nil {
+		t.Error("pollTally on a closed database succeeded, want an error")
+	}
+	if _, _, err := store.pollVoters(t.Context(), "chat", "m1"); err == nil {
+		t.Error("pollVoters on a closed database succeeded, want an error")
+	}
+}

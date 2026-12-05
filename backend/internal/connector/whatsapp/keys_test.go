@@ -313,6 +313,58 @@ func TestSenderKeyID(t *testing.T) {
 	}
 }
 
+// TestSameSender_MapsAPhoneAndItsKnownLIDTogether covers mappedSameSender's
+// phoneFormOf check: a phone JID and the LID whatsmeow's own LID store
+// already maps it to are the same sender, even though message_keys and
+// domain.Message.SenderID disagree on which form to use (see
+// docs/decisions.md).
+func TestSameSender_MapsAPhoneAndItsKnownLIDTogether(t *testing.T) {
+	t.Parallel()
+
+	phone := types.NewJID("15551234567", types.DefaultUserServer)
+	lid := types.NewJID("987654321", types.HiddenUserServer)
+	dev := &fakeDevice{lidPhones: map[string]types.JID{lid.String(): phone}}
+
+	same, ok := sameSender(t.Context(), dev, remoteID(phone), remoteID(lid))
+	if !same || !ok {
+		t.Errorf("sameSender = %v, %v, want true, true for a phone JID and its mapped LID", same, ok)
+	}
+}
+
+// TestSameSender_UnknownMappingIsUnresolved covers mappedSameSender's
+// final fallback: a phone JID and a LID that whatsmeow's LID store has
+// not yet mapped to each other cannot be told apart from two different
+// people, so the caller must decide (see reusesAnotherSendersID, which
+// treats this as a reuse).
+func TestSameSender_UnknownMappingIsUnresolved(t *testing.T) {
+	t.Parallel()
+
+	phone := types.NewJID("15551234567", types.DefaultUserServer)
+	lid := types.NewJID("987654321", types.HiddenUserServer)
+	dev := &fakeDevice{}
+
+	same, ok := sameSender(t.Context(), dev, remoteID(phone), remoteID(lid))
+	if same || ok {
+		t.Errorf("sameSender = %v, %v, want false, false for an unmapped phone JID and LID", same, ok)
+	}
+}
+
+// TestSameSender_SameKindDifferentValueIsNeverTheSame covers the cheap
+// short-circuit before any LID mapping is even consulted: two phone
+// JIDs, or two LIDs, that differ can never be the same person.
+func TestSameSender_SameKindDifferentValueIsNeverTheSame(t *testing.T) {
+	t.Parallel()
+
+	alice := types.NewJID("15551111111", types.DefaultUserServer)
+	bob := types.NewJID("15552222222", types.DefaultUserServer)
+	dev := &fakeDevice{}
+
+	same, ok := sameSender(t.Context(), dev, remoteID(alice), remoteID(bob))
+	if same || !ok {
+		t.Errorf("sameSender = %v, %v, want false, true for two different phone JIDs", same, ok)
+	}
+}
+
 func TestTargetKey(t *testing.T) {
 	t.Parallel()
 

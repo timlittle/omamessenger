@@ -11,6 +11,9 @@ import (
 	"time"
 
 	"go.mau.fi/whatsmeow/types"
+
+	"github.com/timlittle/omamessenger/backend/internal/connector/connectortest"
+	"github.com/timlittle/omamessenger/backend/internal/domain"
 )
 
 // TestRepairMediaSenders_CallsTheSinkForEverySavedKey confirms the
@@ -127,6 +130,73 @@ func TestRepairMediaSenders_DoesNothingWithoutAMediaStore(t *testing.T) {
 
 	if got := len(sink.ClearedMedia()); got != 0 {
 		t.Errorf("ClearedMedia = %d calls, want 0", got)
+	}
+}
+
+// TestRepairMediaSenders_DoesNothingWithoutASession confirms a
+// connector with a media store but no active session, such as one
+// disconnected between runs, is skipped rather than failing: there is
+// no device to check an ambiguous row's mapping against.
+func TestRepairMediaSenders_DoesNothingWithoutASession(t *testing.T) {
+	t.Parallel()
+
+	media := newTestMediaStore(t)
+	c := &Connector{account: domain.Account{ID: "wa-1"}, media: media}
+	seedMessageKey(t, media, "chat", "r1", messageKey{senderID: "15551111111@s.whatsapp.net"})
+
+	c.repairMediaSenders(t.Context())
+
+	if done, err := media.mediaSenderRepairDone(t.Context()); err != nil || done {
+		t.Errorf("mediaSenderRepairDone = %t, %v, want false: nothing ran without a session", done, err)
+	}
+}
+
+// TestClearGivenUpMedia_ClearsEveryStillAmbiguousRow confirms the
+// force-clear finishMediaSenderRepairPass runs once it gives up on a
+// row reaches the sink for every location named, not just the first.
+func TestClearGivenUpMedia_ClearsEveryStillAmbiguousRow(t *testing.T) {
+	t.Parallel()
+
+	sink := &connectortest.Sink{}
+	ambiguous := []messageLocation{
+		{conversationRemoteID: "chat-1", messageRemoteID: "r1"},
+		{conversationRemoteID: "chat-2", messageRemoteID: "r2"},
+	}
+
+	clearGivenUpMedia(t.Context(), sink, "wa-1", ambiguous)
+
+	got := sink.ClearedMedia()
+	if len(got) != 2 || !slices.Contains(got, "chat-1/r1") || !slices.Contains(got, "chat-2/r2") {
+		t.Errorf("ClearedMedia = %v, want both given-up rows cleared", got)
+	}
+}
+
+// TestSenderKind reports a sender id's own JID server, or "" for one
+// that is not a JID at all, such as "self", the fallback cand.senderIdentity
+// can be given a Kind for.
+func TestSenderKind(t *testing.T) {
+	t.Parallel()
+
+	lid := types.NewJID("999999", types.HiddenUserServer)
+	phone := types.NewJID("15551234567", types.DefaultUserServer)
+
+	tests := map[string]struct {
+		senderID string
+		want     string
+	}{
+		"a LID reports its own server":   {senderID: remoteID(lid), want: types.HiddenUserServer},
+		"a phone JID reports its server": {senderID: remoteID(phone), want: types.DefaultUserServer},
+		"self is not a JID at all":       {senderID: "self", want: ""},
+	}
+
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := senderKind(tt.senderID); got != tt.want {
+				t.Errorf("senderKind(%q) = %q, want %q", tt.senderID, got, tt.want)
+			}
+		})
 	}
 }
 
