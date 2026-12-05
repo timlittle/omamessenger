@@ -4,10 +4,12 @@ package transcode_test
 // its own output wiring, captured and written through fakeRunner
 // (see helpers_test.go). Audio's own rebuild step - validating and
 // rewriting the WAV ffmpeg wrote - is tested once, directly, in
-// wav_test.go; these tests only confirm Audio wires that step in
-// with its own sample rate and size cap.
+// wav_test.go; these tests mostly only confirm Audio wires that step
+// in with its own sample rate and size cap, plus one ffprobe check
+// that an IEC 61937 burst never survives into the finished play copy.
 
 import (
+	"os/exec"
 	"slices"
 	"testing"
 
@@ -100,6 +102,33 @@ func TestAudio_RealEncode(t *testing.T) {
 				t.Errorf("video codec = %q, want no video stream at all", codec)
 			}
 		})
+	}
+}
+
+// TestAudio_RebuildsAnSPDIFBurstAwayFromThePlayCopy proves the fix at
+// the profile level, not just rebuildWAV directly: a sandboxed ffmpeg
+// that is fully compromised, or an ordinary bit-exact source whose
+// samples simply happen to carry one, can leave an IEC 61937 burst in
+// the WAV data Audio's rebuild step copies through; ffprobe must
+// still read the finished play copy as plain PCM, never AC-3 or DTS.
+func TestAudio_RebuildsAnSPDIFBurstAwayFromThePlayCopy(t *testing.T) {
+	t.Parallel()
+
+	if _, err := exec.LookPath("ffprobe"); err != nil {
+		t.Skip("ffprobe not found on PATH")
+	}
+
+	fake := &fakeRunner{writeOutput: true, writeOutputData: validWAVBytesWithSPDIFBurst(1, 24000, 100)}
+	tr := transcode.NewTranscoder(fake, "/usr/bin/ffmpeg")
+
+	dir := t.TempDir()
+	out, err := tr.Audio(t.Context(), fakeInputFile(t, dir, "in.wav"), dir)
+	if err != nil {
+		t.Fatalf("Audio() error = %v", err)
+	}
+
+	if codec := probeEntry(t, out, "a", "codec_name"); codec != "pcm_s16le" {
+		t.Errorf("audio codec = %q, want pcm_s16le: a burst survived into the play copy", codec)
 	}
 }
 

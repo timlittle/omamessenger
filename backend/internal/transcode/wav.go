@@ -352,13 +352,21 @@ func writeWAV(outPath string, format pcmFormat, data io.Reader, dataLen int64) e
 }
 
 // writeWAVBody writes the header and sample data to out, leaving
-// out's own Close to writeWAV.
+// out's own Close to writeWAV. The samples are read into memory first
+// (bounded by rebuildWAV's own maxOutput check already run) so
+// breakSPDIFBursts can scrub them before anything is written.
 func writeWAVBody(out io.Writer, format pcmFormat, data io.Reader, dataLen int64) error {
+	samples := make([]byte, dataLen)
+	if _, err := io.ReadFull(data, samples); err != nil {
+		return fmt.Errorf("%w: reading samples: %w", ErrFailed, err)
+	}
+	breakSPDIFBursts(samples)
+
 	if _, err := out.Write(wavHeader(format, dataLen)); err != nil {
 		return fmt.Errorf("%w: writing header: %w", ErrFailed, err)
 	}
-	if _, err := io.CopyN(out, data, dataLen); err != nil {
-		return fmt.Errorf("%w: copying samples: %w", ErrFailed, err)
+	if _, err := out.Write(samples); err != nil {
+		return fmt.Errorf("%w: writing samples: %w", ErrFailed, err)
 	}
 	return nil
 }

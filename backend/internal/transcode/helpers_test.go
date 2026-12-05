@@ -256,6 +256,18 @@ func validWAVBytes(channels, sampleRate, frames int) []byte {
 	return buf.Bytes()
 }
 
+// validWAVBytesWithSPDIFBurst builds the same shape of WAV file as
+// validWAVBytes, but with an IEC 61937 burst preamble (plus a little
+// payload) planted at the very start of the data: a sender-controlled
+// sample stream a bit-exact rebuild would otherwise pass through
+// untouched, for a test proving this package's own rebuild breaks it.
+func validWAVBytesWithSPDIFBurst(channels, sampleRate, frames int) []byte {
+	raw := validWAVBytes(channels, sampleRate, frames)
+	burst := []byte{0x72, 0xF8, 0x1F, 0x4E, 0x01, 0x00, 0x60, 0x01, 0x0B, 0x77}
+	copy(raw[len(raw)-frames*channels*2:], burst)
+	return raw
+}
+
 // writeUint32LE appends v to buf as 4 little-endian bytes.
 func writeUint32LE(buf *bytes.Buffer, v uint32) {
 	var b [4]byte
