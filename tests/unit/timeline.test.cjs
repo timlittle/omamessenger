@@ -1141,7 +1141,9 @@ test('applyUpsert handles a flood of 50000 new messages within a generous time b
   }
 
   const elapsedMs = Date.now() - start;
-  assert.ok(elapsedMs < 8000, `50000 upserts took ${elapsedMs}ms, want well under 8000ms`);
+  // Loose enough for a loaded CI host with coverage on; a per-insert cost
+  // that grew with the flood would take minutes, not seconds.
+  assert.ok(elapsedMs < 30000, `50000 upserts took ${elapsedMs}ms, want well under 30000ms`);
   assert.strictEqual(order.length, Timeline.MAX_LOADED_ROWS);
   assert.strictEqual(order[0].id, 'm49999');
   assert.strictEqual(order[order.length - 1].id, `m${50000 - Timeline.MAX_LOADED_ROWS}`);
@@ -1173,7 +1175,7 @@ test('applyUpsert caps a 100000-message flood even while every upsert protects t
   }
 
   const elapsedMs = Date.now() - start;
-  assert.ok(elapsedMs < 16000, `100000 upserts took ${elapsedMs}ms, want well under 16000ms`);
+  assert.ok(elapsedMs < 60000, `100000 upserts took ${elapsedMs}ms, want well under 60000ms`);
   assert.strictEqual(order.length, Timeline.MAX_LOADED_ROWS);
   assert.strictEqual(order[0].id, 'm99999');
   assert.strictEqual(Object.keys(index).length, Timeline.MAX_LOADED_ROWS);
