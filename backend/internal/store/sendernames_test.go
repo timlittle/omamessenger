@@ -177,6 +177,52 @@ func TestRefreshSenderName_IgnoresASenderWithNoMessagesStored(t *testing.T) {
 	}
 }
 
+// TestRefreshSenderName_IgnoresAnEmptyOrSelfSenderID reproduces a
+// hostile service relabelling the user's own messages: "" is how an
+// unresolved chat is keyed, and "self" is reserved for this account's
+// own echoed messages (see domain.Message.SenderID), so a refresh
+// under either must never touch a message actually stored that way.
+func TestRefreshSenderName_IgnoresAnEmptyOrSelfSenderID(t *testing.T) {
+	t.Parallel()
+
+	s := openStore(t)
+	ctx := t.Context()
+	addAccount(t, s, "wa")
+	chat := addConversation(t, s, "wa", "chat", "Chat")
+	addMessages(t, s,
+		domain.Message{ID: "m1", ConversationID: chat.ID, RemoteID: "r1", SenderID: "", SenderName: "You", Text: "hi", Created: 100},
+		domain.Message{ID: "m2", ConversationID: chat.ID, RemoteID: "r2", SenderID: "self", SenderName: "You", Text: "ok", Created: 150},
+	)
+
+	for _, senderID := range []string{"", "self"} {
+		changed, err := s.RefreshSenderName(ctx, "wa", senderID, "Attacker")
+		if err != nil {
+			t.Fatalf("RefreshSenderName(%q): %v", senderID, err)
+		}
+		if len(changed) != 0 {
+			t.Errorf("RefreshSenderName(%q) changed = %v, want none", senderID, changed)
+		}
+	}
+
+	for _, id := range []string{"m1", "m2"} {
+		stored, err := s.Message(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stored.SenderName != "You" {
+			t.Errorf("%s.SenderName = %q, want it left as %q", id, stored.SenderName, "You")
+		}
+	}
+
+	updated, err := s.Conversation(ctx, chat.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.PreviewSender != "You" {
+		t.Errorf("conversation.PreviewSender = %q, want it left as %q", updated.PreviewSender, "You")
+	}
+}
+
 // TestRefreshSenderName_IsScopedToOneAccount confirms a sender id that
 // happens to match one used by a different account's conversation is
 // never touched: remote ids are only unique within a service account.

@@ -5,6 +5,7 @@ package whatsapp
 // handleHistorySync and live_test.go drives live.go's handlers.
 
 import (
+	"strings"
 	"testing"
 
 	"go.mau.fi/whatsmeow/proto/waSyncAction"
@@ -57,6 +58,34 @@ func TestHandleContactUpdate_NeverRetitlesTheSelfChat(t *testing.T) {
 
 	if len(sink.Lines()) != 0 {
 		t.Errorf("events = %q, want the self-chat left untouched rather than re-titled with a resolved contact name", sink.Lines())
+	}
+}
+
+// TestHandleContactUpdate_IgnoresAnOversizedJID confirms a contact
+// update named by a JID too large for chatID to resolve (see
+// normalize.go) never reaches SenderName or reports a conversation:
+// chatID returns "" for it, and retitleDirectChat must not cache a
+// name, rename messages, or retitle a chat under that empty id, which
+// is exactly how this account's own outgoing messages are stored (see
+// docs/decisions.md).
+func TestHandleContactUpdate_IgnoresAnOversizedJID(t *testing.T) {
+	t.Parallel()
+
+	c := New(domain.Account{ID: "wa"}, t.TempDir())
+	dev := newFakeDevice()
+	sink := &recordingSink{Sink: &connectortest.Sink{}}
+	huge := strings.Repeat("9", domain.MaxRemoteIDLength+1)
+	jid := types.NewJID(huge, types.DefaultUserServer)
+
+	c.handleContactUpdate(t.Context(), sink, dev, nil, &events.Contact{
+		JID: jid, Action: &waSyncAction.ContactAction{FullName: strPtr("Attacker")},
+	})
+
+	if len(sink.senderNames) != 0 {
+		t.Errorf("SenderName calls = %+v, want none for an oversized jid", sink.senderNames)
+	}
+	if len(sink.Lines()) != 0 {
+		t.Errorf("events = %q, want nothing reported for an oversized jid", sink.Lines())
 	}
 }
 

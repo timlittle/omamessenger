@@ -513,6 +513,14 @@ func (in *Ingest) Typing(ctx context.Context, accountID, conversationRemoteID, n
 // conversation id (see scheduleConversationUpdate), rather than sent
 // uncoalesced once per conversation for a single name change.
 func (in *Ingest) SenderName(ctx context.Context, accountID, senderRemoteID, name string) {
+	// "" is how a chat this connector could not resolve an id for is
+	// keyed, and "self" is reserved for this account's own echoed
+	// messages (see store.RefreshSenderName); neither is a real sender,
+	// so renaming under either would relabel the user's own messages.
+	if senderRemoteID == "" || senderRemoteID == "self" {
+		return
+	}
+
 	changed, err := in.store.RefreshSenderName(ctx, accountID, senderRemoteID, domain.CapDisplayName(name))
 	if err != nil {
 		return

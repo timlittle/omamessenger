@@ -158,6 +158,31 @@ func TestDeletedBy_DropsADeleteFromADifferentSender(t *testing.T) {
 	}
 }
 
+// TestDeletedBy_NeverMatchesAnEmptyActorID reproduces an incoming
+// message whose sender id never resolved, stored with SenderID "":
+// the same empty value this account's own messages are stored under
+// (see Commands.Send). An empty actor id must never be treated as a
+// match for either, or a hostile service could delete someone else's
+// message just by naming no actor at all.
+func TestDeletedBy_NeverMatchesAnEmptyActorID(t *testing.T) {
+	t.Parallel()
+
+	f, ctx := freshFixture(t)
+	chat := f.conversation(t, "chat", "Alex", domain.KindDirect)
+	if _, _, err := f.store.AddMessage(ctx, domain.Message{
+		ConversationID: chat.ID, RemoteID: "d1", SenderID: "", Text: "unresolved sender", Created: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	f.ingest.DeletedBy(ctx, "wa", []string{chat.RemoteID}, []string{"d1"}, []string{""})
+
+	messages, _, err := f.store.Messages(ctx, chat.ID, "", 10)
+	if err != nil || len(messages) != 1 {
+		t.Fatalf("messages = %+v, %v; want the message to survive an empty actor id", messages, err)
+	}
+}
+
 // TestDeletedBy_AllowsADeleteFromTheStoredSender confirms the genuine
 // case still works: the actor named matches the message's own stored
 // sender.

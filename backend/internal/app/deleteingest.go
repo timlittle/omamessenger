@@ -89,6 +89,9 @@ func (in *Ingest) logDroppedDelete() {
 // itself (see docs/decisions.md).
 func actorMatchesSender(actorIDs []string, m domain.Message) bool {
 	for _, id := range actorIDs {
+		if id == "" {
+			continue // never a real sender; m.SenderID can be "" too, but that is not this actor
+		}
 		if id == "self" {
 			if m.Outgoing {
 				return true

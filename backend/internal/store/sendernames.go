@@ -31,6 +31,14 @@ type senderRefresh struct {
 // touches another account's conversations even if their own remote
 // ids happen to collide.
 func (s *Store) RefreshSenderName(ctx context.Context, accountID, senderRemoteID, name string) ([]string, error) {
+	// "" keys an unresolved chat, and "self" keys this account's own
+	// echoed messages (see domain.Message.SenderID); an outgoing
+	// message sent from here carries neither as a real sender id, so a
+	// refresh under either would relabel the user's own messages.
+	if senderRemoteID == "" || senderRemoteID == "self" {
+		return nil, nil
+	}
+
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, wrap("refresh sender name", err)
@@ -65,7 +73,7 @@ func (s *Store) RefreshSenderName(ctx context.Context, accountID, senderRemoteID
 func renameSender(ctx context.Context, tx *sql.Tx, r senderRefresh) error {
 	_, err := tx.ExecContext(ctx, `
 		UPDATE messages SET sender_name=?
-		WHERE sender_id=? AND sender_name<>?
+		WHERE sender_id=? AND sender_id NOT IN ('', 'self') AND sender_name<>?
 			AND conversation_id IN (SELECT id FROM conversations WHERE account_id=?)`,
 		r.name, r.senderRemoteID, r.name, r.accountID)
 
@@ -83,7 +91,7 @@ func changedPreviews(ctx context.Context, tx *sql.Tx, accountID, senderRemoteID,
 		WHERE c.account_id=? AND c.preview_sender<>?
 			AND c.id IN (
 				SELECT m.conversation_id FROM messages m
-				WHERE m.sender_id=? AND m.rowid=(
+				WHERE m.sender_id=? AND m.sender_id NOT IN ('', 'self') AND m.rowid=(
 					SELECT rowid FROM messages WHERE conversation_id=m.conversation_id ORDER BY created DESC, rowid DESC LIMIT 1
 				)
 			)`,
@@ -116,7 +124,7 @@ func refreshPreviewSenders(ctx context.Context, tx *sql.Tx, accountID, senderRem
 				SELECT sender_name FROM messages WHERE conversation_id=conversations.id ORDER BY created DESC, rowid DESC LIMIT 1
 			), '')
 		WHERE account_id=?
-			AND id IN (SELECT conversation_id FROM messages WHERE sender_id=?)`,
+			AND id IN (SELECT conversation_id FROM messages WHERE sender_id=? AND sender_id NOT IN ('', 'self'))`,
 		accountID, senderRemoteID)
 
 	return err
@@ -135,7 +143,7 @@ func refreshReplyQuotes(ctx context.Context, tx *sql.Tx, r senderRefresh) error 
 		WHERE reply_to<>'' AND conversation_id IN (
 			SELECT m.conversation_id FROM messages m
 			JOIN conversations c ON c.id = m.conversation_id
-			WHERE m.sender_id=? AND c.account_id=?
+			WHERE m.sender_id=? AND m.sender_id NOT IN ('', 'self') AND c.account_id=?
 		)`, r.senderRemoteID, r.accountID)
 	if err != nil {
 		return err

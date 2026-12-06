@@ -113,6 +113,13 @@ func (c *Connector) retitleDirectChat(ctx context.Context, upd nameUpdate, jid t
 	}
 
 	remote := chatID(ctx, upd.dev, upd.media, jid)
+	// chatID returns "" for an id too large to be real, and never a
+	// stored chat's id is "self": either would collide with how this
+	// account's own messages are keyed (see sendernames.go).
+	if remote == "" || remote == "self" {
+		return
+	}
+
 	beforeName, _ := c.nameFor(remote)
 	afterName, _ := c.rememberName(remote, name, rank)
 	if afterName == beforeName {
