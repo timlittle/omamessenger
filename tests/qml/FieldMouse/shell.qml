@@ -127,9 +127,12 @@ ShellRoot {
     field.text = "hello world"
     field.deselect()
 
+    // Drag to the end of the text itself, not a fixed x: font metrics
+    // differ between machines.
+    const endX = field.positionToRectangle(field.text.length).x + 2
     t.mousePress(field, 5, 20, Qt.LeftButton)
-    t.mouseMove(field, 80, 20)
-    t.mouseRelease(field, 80, 20, Qt.LeftButton)
+    t.mouseMove(field, endX, 20)
+    t.mouseRelease(field, endX, 20, Qt.LeftButton)
     if (field.selectedText !== "hello world") return Check.fail("left-click drag selection did not select the dragged range: " + JSON.stringify(field.selectedText))
 
     root._checkTypingAfterClick()
