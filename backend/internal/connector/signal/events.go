@@ -78,7 +78,7 @@ func (c *Connector) handleDataMessage(ctx context.Context, sink connector.Sink, 
 // see the check below).
 func (c *Connector) handleMessage(ctx context.Context, sink connector.Sink, info events.MessageInfo, msg *signalpb.DataMessage, outgoing bool) {
 	name := c.resolveSenderName(ctx, info.Sender)
-	m, ptr := normalizeDataMessage(info.Sender, name, msg.GetTimestamp(), msg, outgoing)
+	m, ptr := normalizeDataMessage(info.Sender, name, messageTimestamps{Sent: msg.GetTimestamp(), Server: info.ServerTimestamp}, msg, outgoing)
 	m.MentionsMe = mentionsSelf(m.Mentions, c.selfID())
 	resolveMentionNames(m.Mentions, c.nameFor)
 	c.rememberAttachment(ctx, info.ChatID, m.RemoteID, ptr)
@@ -209,7 +209,7 @@ func (c *Connector) handleEdit(ctx context.Context, sink connector.Sink, info ev
 	}
 
 	name := c.resolveSenderName(ctx, info.Sender)
-	m, ptr := normalizeDataMessage(info.Sender, name, edit.GetTargetSentTimestamp(), data, outgoing)
+	m, ptr := normalizeDataMessage(info.Sender, name, messageTimestamps{Sent: edit.GetTargetSentTimestamp(), Server: info.ServerTimestamp}, data, outgoing)
 	m.Edited = true
 	m.MentionsMe = mentionsSelf(m.Mentions, c.selfID())
 	resolveMentionNames(m.Mentions, c.nameFor)

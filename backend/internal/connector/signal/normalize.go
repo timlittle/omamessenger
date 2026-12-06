@@ -2,6 +2,7 @@ package signal
 
 import (
 	"encoding/base64"
+	"time"
 
 	"github.com/google/uuid"
 	"go.mau.fi/mautrix-signal/pkg/signalmeow"
@@ -22,17 +23,29 @@ const genericGroupTitle = "Signal group"
 // noteToSelfTitle names the chat with this account itself, as Signal does.
 const noteToSelfTitle = "Note to Self"
 
+// messageTimestamps carries both of a message's Signal timestamps:
+// Sent is the sender's own claimed time, used only to identify the
+// message, since Signal references a message by its sender's
+// timestamp; Server, when Signal supplied one, dates the message
+// instead (see normalizeDataMessage).
+type messageTimestamps struct {
+	Sent, Server uint64
+}
+
 // normalizeDataMessage turns a DataMessage into the domain message
-// events.go reports. The returned pointer, when not nil, is the
+// events.go reports. ts.Server dates the message rather than
+// ts.Sent, since a sender fully controls their own claimed timestamp
+// and could otherwise backdate or future-date a message (see
+// docs/decisions.md). The returned pointer, when not nil, is the
 // attachment to remember for a later FetchMedia (see fetch.go).
-func normalizeDataMessage(aci uuid.UUID, senderName string, sentTimestamp uint64, msg *signalpb.DataMessage, outgoing bool) (domain.Message, *signalpb.AttachmentPointer) {
+func normalizeDataMessage(aci uuid.UUID, senderName string, ts messageTimestamps, msg *signalpb.DataMessage, outgoing bool) (domain.Message, *signalpb.AttachmentPointer) {
 	m := domain.Message{
-		RemoteID:   messageRemoteID(aci, sentTimestamp),
+		RemoteID:   messageRemoteID(aci, ts.Sent),
 		SenderID:   senderRemoteID(aci),
 		SenderName: senderName,
 		Text:       msg.GetBody(),
 		Outgoing:   outgoing,
-		Created:    int64(sentTimestamp),
+		Created:    arrivalTime(ts.Server),
 	}
 
 	if outgoing {
@@ -55,6 +68,17 @@ func normalizeDataMessage(aci uuid.UUID, senderName string, sentTimestamp uint64
 	}
 
 	return m, ptr
+}
+
+// arrivalTime is when a message actually reached this account: the
+// server's own timestamp when Signal provided one, the local receive
+// time otherwise. Never the sender's own claimed timestamp.
+func arrivalTime(serverTimestamp uint64) int64 {
+	if serverTimestamp == 0 {
+		return time.Now().UnixMilli()
+	}
+
+	return int64(serverTimestamp)
 }
 
 // placeholderText is the text a message with no body of its own gets:

@@ -9,6 +9,7 @@ package signal
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"go.mau.fi/mautrix-signal/pkg/libsignalgo"
@@ -72,6 +73,46 @@ func TestHandleEvent_TextMessage(t *testing.T) {
 	live := sink.LiveMessages()[sender.String()]
 	if len(live) != 1 || live[0].Text != "hi" || live[0].SenderName != "Alice" {
 		t.Errorf("live messages = %+v", live)
+	}
+}
+
+// TestHandleMessage_DatesByServerTimestampNotSender checks that a
+// live message carrying a sender timestamp from far in the past or
+// future is still reported with the server's own timestamp as
+// Created, and keeps its remote id keyed by the sender's timestamp
+// (which Signal uses to identify the message).
+func TestHandleMessage_DatesByServerTimestampNotSender(t *testing.T) {
+	t.Parallel()
+
+	sender := uuid.New()
+	dev := newFakeDevice(uuid.New())
+	c, sink := connectedTestConnector(dev)
+
+	tests := []struct {
+		name          string
+		sentTimestamp uint64
+	}{
+		{"backdated to yesterday", uint64(time.Now().Add(-24 * time.Hour).UnixMilli())},
+		{"future-dated to 2100", 4102444800000},
+	}
+	for _, tt := range tests {
+		sentTimestamp := tt.sentTimestamp
+		t.Run(tt.name, func(t *testing.T) {
+			serverTimestamp := uint64(1700000000000)
+			info := events.MessageInfo{Sender: sender, ChatID: sender.String(), ServerTimestamp: serverTimestamp}
+			msg := &signalpb.DataMessage{Body: proto.String("hi"), Timestamp: proto.Uint64(sentTimestamp)}
+
+			c.handleMessage(t.Context(), sink, info, msg, false)
+
+			live := sink.LiveMessages()[sender.String()]
+			got := live[len(live)-1]
+			if got.Created != int64(serverTimestamp) {
+				t.Errorf("Created = %d, want the server timestamp %d", got.Created, serverTimestamp)
+			}
+			if got.RemoteID != messageRemoteID(sender, sentTimestamp) {
+				t.Errorf("RemoteID = %q, want keyed by the sender's own timestamp", got.RemoteID)
+			}
+		})
 	}
 }
 

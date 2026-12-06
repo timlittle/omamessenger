@@ -2,6 +2,7 @@ package domain
 
 import (
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -536,11 +537,35 @@ func capText(s string, max int) string {
 	return s
 }
 
+// clampFutureSkew is how far a message's own Created time may run
+// ahead of now before ClampCreated pulls it back: enough for ordinary
+// clock drift between devices, not enough for a connector bug or a
+// hostile sender to date a message into the future and freeze its
+// preview at the top of the list (see docs/decisions.md).
+const clampFutureSkew = 5 * time.Minute
+
+// ClampCreated keeps a message's Created time in a sane range: never
+// negative (an overflowed or corrupt timestamp) and never more than
+// clampFutureSkew ahead of now. It is defence in depth behind each
+// connector's own choice of what dates a message (see the Signal
+// connector, which uses the server's own timestamp rather than the
+// sender's claimed one).
+func ClampCreated(created int64) int64 {
+	now := time.Now().UnixMilli()
+	if created < 0 || created > now+clampFutureSkew.Milliseconds() {
+		return now
+	}
+
+	return created
+}
+
 // SanitizeIncoming truncates text and caps every sender-controlled
 // collection a message or its media carries. app.Ingest calls this for
 // both a newly arrived message and an edit; store.scanMessage calls it
 // again on every read, so an older stored row is repaired too.
 func SanitizeIncoming(m Message) Message {
+	m.Created = ClampCreated(m.Created)
+
 	// Replaced, not stripped: Formatting and Mentions below are
 	// UTF-16 offsets into this same text, and a C1 rune and its
 	// replacement both take exactly one UTF-16 unit (see

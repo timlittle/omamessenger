@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/png"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"go.mau.fi/mautrix-signal/pkg/signalmeow/protobuf/signalpb"
@@ -29,7 +30,7 @@ func TestNormalizeDataMessage_Text(t *testing.T) {
 		ExpireTimer: proto.Uint32(3600),
 	}
 
-	got, ptr := normalizeDataMessage(aci, "Alice", 1700000000000, msg, false)
+	got, ptr := normalizeDataMessage(aci, "Alice", messageTimestamps{Sent: 1700000000000, Server: 1700000000000}, msg, false)
 
 	if got.RemoteID != "22222222-2222-2222-2222-222222222222:1700000000000" {
 		t.Errorf("RemoteID = %q", got.RemoteID)
@@ -60,13 +61,87 @@ func TestNormalizeDataMessage_Outgoing(t *testing.T) {
 
 	msg := &signalpb.DataMessage{Body: proto.String("sent"), ExpireTimer: proto.Uint32(60)}
 
-	got, _ := normalizeDataMessage(aci, "Me", 1700000000001, msg, true)
+	got, _ := normalizeDataMessage(aci, "Me", messageTimestamps{Sent: 1700000000001, Server: 1700000000001}, msg, true)
 
 	if !got.Outgoing || got.Status != domain.StatusSent {
 		t.Errorf("Outgoing = %t, Status = %q", got.Outgoing, got.Status)
 	}
 	if got.ArmOnRead {
 		t.Error("ArmOnRead = true for an outgoing message, want false")
+	}
+}
+
+// TestNormalizeDataMessage_CreatedFromServerTimestamp checks that a
+// message dated by its sender's own timestamp - whether backdated to
+// yesterday or future-dated to the year 2100 - is still stored with
+// the server's own timestamp as Created, so a sender cannot backdate a
+// message into the past or freeze its preview in the future. The
+// message's remote id still keys off the sender's own timestamp,
+// which Signal uses to identify the message.
+func TestNormalizeDataMessage_CreatedFromServerTimestamp(t *testing.T) {
+	t.Parallel()
+
+	yesterday := uint64(time.Now().Add(-24 * time.Hour).UnixMilli())
+	year2100 := uint64(4102444800000)
+	serverTimestamp := uint64(1700000000000)
+
+	tests := []struct {
+		name          string
+		sentTimestamp uint64
+	}{
+		{"backdated to yesterday", yesterday},
+		{"future-dated to 2100", year2100},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			msg := &signalpb.DataMessage{Body: proto.String("hi"), Timestamp: proto.Uint64(tt.sentTimestamp)}
+			got, _ := normalizeDataMessage(aci, "Alice", messageTimestamps{Sent: tt.sentTimestamp, Server: serverTimestamp}, msg, false)
+
+			if got.Created != int64(serverTimestamp) {
+				t.Errorf("Created = %d, want the server timestamp %d", got.Created, serverTimestamp)
+			}
+			if got.RemoteID != messageRemoteID(aci, tt.sentTimestamp) {
+				t.Errorf("RemoteID = %q, want keyed by the sender's own timestamp", got.RemoteID)
+			}
+		})
+	}
+}
+
+// TestNormalizeDataMessage_CreatedFallsBackToArrivalTime checks that a
+// message with no server timestamp at all - signalmeow gives none for
+// some events - still gets a sane Created, the local receive time,
+// rather than the sender's own claimed timestamp or zero.
+func TestNormalizeDataMessage_CreatedFallsBackToArrivalTime(t *testing.T) {
+	t.Parallel()
+
+	before := time.Now().UnixMilli()
+	msg := &signalpb.DataMessage{Body: proto.String("hi"), Timestamp: proto.Uint64(1)}
+	got, _ := normalizeDataMessage(aci, "Alice", messageTimestamps{Sent: 1, Server: 0}, msg, false)
+	after := time.Now().UnixMilli()
+
+	if got.Created < before || got.Created > after {
+		t.Errorf("Created = %d, want between %d and %d (local receive time)", got.Created, before, after)
+	}
+}
+
+// TestNormalizeDataMessage_CreatedOverflowSentTimestampDoesNotWrap
+// checks that a sender's timestamp above what int64 holds, which would
+// wrap negative if cast directly, never reaches Created: the server
+// timestamp is used instead, regardless of how large the sender's own
+// claimed value is.
+func TestNormalizeDataMessage_CreatedOverflowSentTimestampDoesNotWrap(t *testing.T) {
+	t.Parallel()
+
+	const overflow = uint64(1) << 63 // above math.MaxInt64; wraps negative if cast to int64
+	serverTimestamp := uint64(1700000000000)
+	msg := &signalpb.DataMessage{Body: proto.String("hi"), Timestamp: proto.Uint64(overflow)}
+
+	got, _ := normalizeDataMessage(aci, "Alice", messageTimestamps{Sent: overflow, Server: serverTimestamp}, msg, false)
+
+	if got.Created != int64(serverTimestamp) {
+		t.Errorf("Created = %d, want the server timestamp %d, not an overflowed sender timestamp", got.Created, serverTimestamp)
 	}
 }
 
@@ -80,7 +155,7 @@ func TestNormalizeDataMessage_ViewOnce(t *testing.T) {
 		Attachments: []*signalpb.AttachmentPointer{{ContentType: proto.String("image/jpeg")}},
 	}
 
-	got, ptr := normalizeDataMessage(aci, "Alice", 1700000000002, msg, false)
+	got, ptr := normalizeDataMessage(aci, "Alice", messageTimestamps{Sent: 1700000000002, Server: 1700000000002}, msg, false)
 
 	if !got.ViewOnce {
 		t.Error("ViewOnce = false, want true")
@@ -105,7 +180,7 @@ func TestNormalizeDataMessage_Attachment(t *testing.T) {
 		}},
 	}
 
-	got, ptr := normalizeDataMessage(aci, "Alice", 1700000000003, msg, false)
+	got, ptr := normalizeDataMessage(aci, "Alice", messageTimestamps{Sent: 1700000000003, Server: 1700000000003}, msg, false)
 
 	if got.Media == nil || got.Media.Kind != domain.MediaPhoto {
 		t.Fatalf("Media = %+v, want a photo", got.Media)
@@ -134,7 +209,7 @@ func TestNormalizeDataMessage_VoiceNote(t *testing.T) {
 		}},
 	}
 
-	got, _ := normalizeDataMessage(aci, "Alice", 1700000000004, msg, false)
+	got, _ := normalizeDataMessage(aci, "Alice", messageTimestamps{Sent: 1700000000004, Server: 1700000000004}, msg, false)
 
 	if got.Media == nil || got.Media.Kind != domain.MediaVoice {
 		t.Fatalf("Media = %+v, want voice", got.Media)
@@ -156,7 +231,7 @@ func TestNormalizeDataMessage_Sticker(t *testing.T) {
 		},
 	}
 
-	got, ptr := normalizeDataMessage(aci, "Alice", 1700000000005, msg, false)
+	got, ptr := normalizeDataMessage(aci, "Alice", messageTimestamps{Sent: 1700000000005, Server: 1700000000005}, msg, false)
 
 	if got.Media == nil || got.Media.Kind != domain.MediaSticker || got.Media.Emoji != "🎉" {
 		t.Fatalf("Media = %+v", got.Media)
@@ -189,7 +264,7 @@ func TestNormalizeDataMessage_PlaceholderText(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			got, _ := normalizeDataMessage(aci, "Alice", 1, tt.msg, false)
+			got, _ := normalizeDataMessage(aci, "Alice", messageTimestamps{Sent: 1, Server: 1}, tt.msg, false)
 			if got.Text != tt.want {
 				t.Errorf("Text = %q, want %q", got.Text, tt.want)
 			}
@@ -209,7 +284,7 @@ func TestNormalizeDataMessage_PollCreate(t *testing.T) {
 		},
 	}
 
-	got, _ := normalizeDataMessage(aci, "Alice", 1700000000006, msg, false)
+	got, _ := normalizeDataMessage(aci, "Alice", messageTimestamps{Sent: 1700000000006, Server: 1700000000006}, msg, false)
 
 	if got.Media == nil || got.Media.Kind != domain.MediaPoll {
 		t.Fatalf("Media = %+v, want a poll", got.Media)
@@ -234,7 +309,7 @@ func TestNormalizeDataMessage_LinkPreview(t *testing.T) {
 		Preview: []*signalpb.Preview{{Url: proto.String("javascript:alert(1)"), Title: proto.String("evil")}},
 	}
 
-	got, _ := normalizeDataMessage(aci, "Alice", 1700000000007, msg, false)
+	got, _ := normalizeDataMessage(aci, "Alice", messageTimestamps{Sent: 1700000000007, Server: 1700000000007}, msg, false)
 
 	if got.Media == nil {
 		t.Fatal("Media = nil, want a link preview")
@@ -257,7 +332,7 @@ func TestNormalizeDataMessage_LinkPreviewKind(t *testing.T) {
 		}},
 	}
 
-	got, _ := normalizeDataMessage(aci, "Alice", 1700000000008, msg, false)
+	got, _ := normalizeDataMessage(aci, "Alice", messageTimestamps{Sent: 1700000000008, Server: 1700000000008}, msg, false)
 
 	if got.Media == nil || got.Media.Kind != domain.MediaLink {
 		t.Fatalf("Media = %+v, want Kind %q", got.Media, domain.MediaLink)
@@ -419,7 +494,7 @@ func FuzzNormalizeDataMessage(f *testing.F) {
 			return
 		}
 
-		normalizeDataMessage(aci, "Fuzzer", msg.GetTimestamp(), &msg, false)
+		normalizeDataMessage(aci, "Fuzzer", messageTimestamps{Sent: msg.GetTimestamp(), Server: msg.GetTimestamp()}, &msg, false)
 	})
 }
 
