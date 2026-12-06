@@ -106,6 +106,39 @@ function sameTarget(displayText, url) {
   return normalizeTarget(displayText) === normalizeTarget(url);
 }
 
+// splitQuery separates a targetParts path from its own query string
+// (without the leading "?"), so the query's parameters can be
+// compared as a set rather than as an ordered string.
+function splitQuery(path) {
+  const mark = path.indexOf('?');
+  return mark < 0 ? { base: path, query: '' } : { base: path.slice(0, mark), query: path.slice(mark + 1) };
+}
+
+// sortedParams reduces a query string to its "&"-separated parameters
+// sorted, so a site that reports its own preview url with the same
+// parameters in a different order still compares equal.
+function sortedParams(query) {
+  return query.split('&').filter((part) => part !== '').sort().join('&');
+}
+
+// samePage reports whether aURL and bURL name the exact same page:
+// the same scheme, host and path (see targetParts), with the query's
+// own parameters compared as a set so a site that reorders them (as a
+// preview card's own url sometimes does) still counts as the same
+// page. A shared host with a different path, or no match at all, is
+// not the same page - that is for the caller to treat as suspicious.
+function samePage(aURL, bURL) {
+  const a = targetParts(aURL);
+  const b = targetParts(bURL);
+  if (a.scheme !== b.scheme || a.host !== b.host) {
+    return false;
+  }
+
+  const aPath = splitQuery(a.path);
+  const bPath = splitQuery(b.path);
+  return aPath.base === bPath.base && sortedParams(aPath.query) === sortedParams(bPath.query);
+}
+
 // explicitScheme returns the lowercase http/https scheme text starts
 // with, or '' when it has none - unlike targetParts, which folds http,
 // https and no scheme into one "web" bucket for the host/path compare.
@@ -509,29 +542,26 @@ function previewDisplayText(url, messageText, mentions, spans, title) {
 // message, and a click on its card, both actually open. A site often
 // hands back its own link reordered or otherwise rewritten (a query
 // string's fields in a different order, say) as previewUrl, even
-// though the message's own text already links to that same site: when
+// though the message's own text already links to that same page: when
 // it does, that text anchor is what opens - the same one "o" would
-// open, its own suspicious flag carried along - preferring whichever
-// shares the preview's path, else the first. Only when the text names
-// no link to that host at all does the preview's own url still open,
-// through previewDisplayText - and that always asks first, since
-// nothing in the message text can confirm a page's own claimed title.
+// open, its own suspicious flag carried along. A text link sharing
+// only the preview's host, or no match at all, is not enough: a
+// sender can attach a preview for one page on a host while linking a
+// different page on that same host (see docs/decisions.md), and the
+// card's title and image are the preview page's own claim, not proof
+// of where the text link goes. Only when the text names the exact
+// same page does that text anchor stand in for the preview's own url.
+// Otherwise the preview's own url still opens, through
+// previewDisplayText - and that always asks first, since nothing in
+// the message text can confirm a page's own claimed title.
 function previewTarget(previewUrl, messageText, mentions, spans, title) {
-  const previewParts = targetParts(previewUrl);
   const anchors = Format.messageLinkAnchors(messageText || '', mentions, spans);
-  const sameHost = previewParts.host ? anchors.filter((a) => targetParts(a.url).host === previewParts.host) : [];
+  const matched = anchors.find((a) => samePage(a.url, previewUrl));
 
-  if (sameHost.length > 0) {
-    const matched = sameHost.find((a) => targetParts(a.url).path === previewParts.path) || sameHost[0];
+  if (matched) {
     return { url: matched.url, displayText: matched.displayText, suspicious: matched.suspicious === true };
   }
 
-  // Nothing in the message text names this host at all, so the card's
-  // title is the only thing claiming where it goes - and that title is
-  // the linked page's own choice (its og:title), not the sender's. A
-  // title set to the url's own text would otherwise pass sameTarget
-  // trivially, even though the card itself may show only a truncated,
-  // misleading prefix of it. Always ask here rather than trust it.
   return {
     url: previewUrl,
     displayText: previewDisplayText(previewUrl, messageText, mentions, spans, title),

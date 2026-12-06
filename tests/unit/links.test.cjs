@@ -464,6 +464,26 @@ test('previewTarget prefers the text anchor whose path matches the preview\'s ow
   assert.deepEqual(target, { url: 'https://example.com/b', displayText: 'https://example.com/b', suspicious: false });
 });
 
+test('previewTarget stays suspicious when the text only links a different page on the preview\'s host', () => {
+  // A Telegram sender can attach a preview card for t.me/good_channel
+  // while the text links t.me/evil_channel: both share a host, but
+  // previewTarget must not treat that as confirming the click, or the
+  // card's good title and image open the sender's own chosen page.
+  const text = 'join us: https://t.me/evil_channel';
+  const target = Links.previewTarget('https://t.me/good_channel', text, [], [], 'Good Channel');
+
+  assert.deepEqual(target, { url: 'https://t.me/good_channel', displayText: 'Good Channel', suspicious: true });
+  assert.ok(Links.needsConfirmation(target.displayText, target.url, target.suspicious));
+});
+
+test('previewTarget opens with no prompt when the text links the exact same page, query order aside', () => {
+  const text = 'see https://example.com/a?x=1&y=2 for details';
+  const target = Links.previewTarget('https://example.com/a?y=2&x=1', text, [], [], 'Example');
+
+  assert.deepEqual(target, { url: 'https://example.com/a?x=1&y=2', displayText: 'https://example.com/a?x=1&y=2', suspicious: false });
+  assert.strictEqual(Links.needsConfirmation(target.displayText, target.url, target.suspicious), false);
+});
+
 // sameTarget strips a trailing slash run in linear time, not quadratic.
 // Mirrors tests/unit/format.test.cjs's and tests/unit/highlight.test.cjs's
 // own adversarial cases: a regex with no start anchor before a
