@@ -438,31 +438,26 @@ func TestSoundsScrubLegacy_SkipsAnyEntryNotOneOfItsOwnWavFiles(t *testing.T) {
 
 // TestSoundsScrubLegacy_ReportsAReadDirError covers ScrubLegacy's own
 // generic ReadDir failure, distinct from the area never having been
-// created at all: the directory exists but this process can no
-// longer list it.
+// created at all: the store path exists but is a plain file, so
+// listing it fails for root exactly as it would for anyone else.
 func TestSoundsScrubLegacy_ReportsAReadDirError(t *testing.T) {
 	t.Parallel()
 
 	dir := filepath.Join(t.TempDir(), "sounds")
+	if err := os.WriteFile(dir, nil, 0o600); err != nil {
+		t.Fatalf("writing a file where the store directory belongs: %v", err)
+	}
 	s := cache.NewSounds(dir)
-	if _, err := s.Store(t.Context(), "conversation-1", strings.NewReader("legacy bytes")); err != nil {
-		t.Fatalf("Store() error = %v", err)
-	}
-
-	if err := os.Chmod(dir, 0o000); err != nil {
-		t.Fatalf("chmod: %v", err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) // restores access so t.TempDir() can clean up
 
 	if _, _, err := s.ScrubLegacy(t.Context(), func(string) error { return nil }); err == nil {
-		t.Error("ScrubLegacy() with an unreadable sound store = nil error, want one")
+		t.Error("ScrubLegacy() with a store path that is a file, not a directory = nil error, want one")
 	}
 }
 
 // TestSoundsScrubLegacy_ReportsARemovalError covers scrubEntries'
-// own failed-removal error: rebuild refuses a file, and removing it
-// also fails because the sound store itself can no longer be
-// written to.
+// own failed-removal error: rebuild refuses the file, and removal
+// fails because rebuild itself replaced it with a non-empty
+// directory - os.Remove refuses that for any caller, root included.
 func TestSoundsScrubLegacy_ReportsARemovalError(t *testing.T) {
 	t.Parallel()
 
@@ -472,20 +467,29 @@ func TestSoundsScrubLegacy_ReportsARemovalError(t *testing.T) {
 		t.Fatalf("Store() error = %v", err)
 	}
 
-	if err := os.Chmod(dir, 0o500); err != nil {
-		t.Fatalf("chmod: %v", err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) // restores write access so t.TempDir() can clean up
+	rebuild := func(path string) error {
+		if err := os.Remove(path); err != nil {
+			t.Fatalf("removing stored sound before replacing it: %v", err)
+		}
+		if err := os.Mkdir(path, 0o700); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(path, "keep"), nil, 0o600); err != nil {
+			t.Fatalf("populating directory: %v", err)
+		}
 
-	rebuild := func(string) error { return errors.New("not a valid sound") }
+		return errors.New("not a valid sound")
+	}
+
 	if _, _, err := s.ScrubLegacy(t.Context(), rebuild); err == nil {
-		t.Error("ScrubLegacy() error = nil, want one for a removal the read-only store refuses")
+		t.Error("ScrubLegacy() error = nil, want one for removing a non-empty directory")
 	}
 }
 
 // TestSoundsScrubLegacy_ReportsAWriteMarkerError covers the marker
 // write itself failing, once every file has already been rebuilt
-// successfully.
+// successfully: rebuild leaves a directory at the marker's own path,
+// so the write fails for root exactly as for anyone else.
 func TestSoundsScrubLegacy_ReportsAWriteMarkerError(t *testing.T) {
 	t.Parallel()
 
@@ -495,12 +499,15 @@ func TestSoundsScrubLegacy_ReportsAWriteMarkerError(t *testing.T) {
 		t.Fatalf("Store() error = %v", err)
 	}
 
-	if err := os.Chmod(dir, 0o500); err != nil {
-		t.Fatalf("chmod: %v", err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) }) // restores write access so t.TempDir() can clean up
+	// mirrors scrubMarkerName in sounds.go; ScrubLegacy writes its
+	// marker at this name once every entry has been handled.
+	const scrubMarkerName = ".scrubbed"
 
-	if _, _, err := s.ScrubLegacy(t.Context(), func(string) error { return nil }); err == nil {
-		t.Error("ScrubLegacy() error = nil, want one: the sound store itself cannot be written to")
+	rebuild := func(string) error {
+		return os.Mkdir(filepath.Join(dir, scrubMarkerName), 0o700)
+	}
+
+	if _, _, err := s.ScrubLegacy(t.Context(), rebuild); err == nil {
+		t.Error("ScrubLegacy() error = nil, want one: the marker path is already a directory")
 	}
 }

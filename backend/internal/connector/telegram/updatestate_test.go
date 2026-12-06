@@ -218,16 +218,16 @@ func TestUpdateStorage_RecoversFromACorruptFile(t *testing.T) {
 }
 
 // TestUpdateStorage_RecoversFromAnUnreadableFile reproduces a state
-// file this process cannot read at all - permissions changed under it,
-// say - which must be as recoverable as a corrupt one.
+// file this process cannot read at all - here a symlink pointing to
+// itself, so opening it fails with a loop error for root exactly as
+// for anyone else - which must be as recoverable as a corrupt one.
 func TestUpdateStorage_RecoversFromAnUnreadableFile(t *testing.T) {
 	t.Parallel()
 
 	path := filepath.Join(t.TempDir(), "tg-unreadable.updates.json")
-	if err := os.WriteFile(path, []byte(`{}`), 0o000); err != nil {
+	if err := os.Symlink(path, path); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(path, 0o600) }) // let TempDir's own cleanup remove it
 
 	s, err := newUpdateStorage(path)
 	if err != nil {
