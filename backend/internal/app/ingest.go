@@ -60,6 +60,12 @@ type Ingest struct {
 	// than the UI needs to see it (see typing.go).
 	typing *typingLimiter
 
+	// notifyLimiter and soundLimiter bound how often a desktop
+	// notification and its sound actually show, however often a
+	// connector calls Incoming (see notifylimit.go).
+	notifyLimiter *notificationLimiter
+	soundLimiter  *soundLimiter
+
 	// eventBudget is the rateBudget messageUpdates and messageQueue
 	// both spend from; Run alone ticks it, through runEventBudget.
 	eventBudget *rateBudget
@@ -252,11 +258,30 @@ func (in *Ingest) Incoming(ctx context.Context, accountID, conversationRemoteID 
 	in.queueAdded(ctx, conv, m, before)
 
 	if policy.ShouldNotify(arrival) {
-		in.notifier.Notify(policy.Notification(arrival))
-		in.events.publish(ctx, EventNotificationSound, NotificationSound{
-			ConversationID: conv.ID, Service: conv.Service, HasCustomSound: conv.NotificationSound == "custom",
-		})
+		in.notify(ctx, conv, arrival)
 	}
+}
+
+// notify shows a desktop notification for arrival, and publishes its
+// sound, after notifyLimiter and soundLimiter have each had a say: a
+// burst of qualifying messages must never open more D-Bus calls or
+// sounds than those bound (see notifylimit.go).
+func (in *Ingest) notify(ctx context.Context, conv domain.Conversation, arrival policy.Input) {
+	switch in.notifyLimiter.allow(conv.ID) {
+	case allowSummary:
+		in.notifier.Notify("OmaMessenger", "More new messages", conv.ID)
+	case allowNormal:
+		in.notifier.Notify(policy.Notification(arrival))
+	default:
+		return
+	}
+
+	if !in.soundLimiter.allow() {
+		return
+	}
+	in.events.publish(ctx, EventNotificationSound, NotificationSound{
+		ConversationID: conv.ID, Service: conv.Service, HasCustomSound: conv.NotificationSound == "custom",
+	})
 }
 
 // History records an earlier message: the first open of a conversation

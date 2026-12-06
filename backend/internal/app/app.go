@@ -417,7 +417,7 @@ func newIngest(d Deps, events *events, state *uiState, retries *retrier, mb *mes
 	ingest := &Ingest{
 		store: d.Store, notifier: d.Notifier, dispatcher: d.Dispatcher, events: events, ui: state,
 		outgoing: d.Outgoing, cache: d.Cache, logger: d.Logger, retries: retries, limiter: d.Limiter,
-		drops: newDropLog(),
+		drops: newDropLog(), notifyLimiter: newNotificationLimiter(), soundLimiter: &soundLimiter{},
 	}
 	ingest.eventBudget = mb.rate
 	ingest.messageQueue = mb.queue
