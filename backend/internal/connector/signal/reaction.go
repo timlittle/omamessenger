@@ -28,6 +28,12 @@ var _ connector.Reactor = (*Connector)(nil)
 // bounds its own in-memory reaction table.
 const maxTrackedReactions = 1024
 
+// maxReactorsPerMessage bounds how many distinct senders one message's
+// own tally remembers, the same cap a group's own member list is
+// already bounded to (domain.MaxGroupMembers): nobody reacting to one
+// message can ever outnumber that group's own membership.
+const maxReactorsPerMessage = domain.MaxGroupMembers
+
 // reactTimeout bounds how long React waits for Signal to accept the
 // reaction, matching Send's own send timeout.
 const reactTimeout = 30 * time.Second
@@ -93,10 +99,17 @@ func (c *Connector) selfEmoji(key string, self uuid.UUID, fallback string) strin
 
 // setReaction records who reacted to messageKey (a conversation and
 // message remote id pair) with emoji, or clears their reaction when
-// emoji is "", and reports the resulting chips.
+// emoji is "", and reports the resulting chips. An oversized emoji is
+// treated as a clear rather than stored, and a sender past
+// maxReactorsPerMessage for this message is refused rather than
+// displacing one already on record.
 func (c *Connector) setReaction(messageKey string, sender uuid.UUID, emoji string, self uuid.UUID) []domain.Reaction {
 	c.identityMu.Lock()
 	defer c.identityMu.Unlock()
+
+	if domain.UTF16Len(emoji) > domain.MaxReactionEmojiLength {
+		emoji = ""
+	}
 
 	if c.reactions == nil {
 		c.reactions = map[string]map[uuid.UUID]string{}
@@ -111,13 +124,15 @@ func (c *Connector) setReaction(messageKey string, sender uuid.UUID, emoji strin
 		c.reactionOrder = append(c.reactionOrder, messageKey)
 	}
 
-	if emoji == "" {
-		delete(c.reactions[messageKey], sender)
-	} else {
-		c.reactions[messageKey][sender] = emoji
+	by := c.reactions[messageKey]
+	switch {
+	case emoji == "":
+		delete(by, sender)
+	case len(by) < maxReactorsPerMessage || by[sender] != "":
+		by[sender] = emoji
 	}
 
-	return reactionChips(c.reactions[messageKey], self)
+	return reactionChips(by, self)
 }
 
 // reactionChips tallies by, grouping every reactor by emoji.

@@ -2,6 +2,7 @@ package signal
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -172,5 +173,43 @@ func TestSetReaction_Eviction(t *testing.T) {
 
 	if len(c.reactions) != maxTrackedReactions {
 		t.Errorf("len(reactions) = %d, want %d", len(c.reactions), maxTrackedReactions)
+	}
+}
+
+// TestSetReaction_DropsAnOversizedEmoji checks that an emoji past
+// domain.MaxReactionEmojiLength is treated as a clear rather than
+// stored, so a sender cannot grow one message's own tally entry
+// without bound just by sending a long "emoji".
+func TestSetReaction_DropsAnOversizedEmoji(t *testing.T) {
+	t.Parallel()
+
+	c := &Connector{}
+	self := uuid.New()
+
+	huge := strings.Repeat("x", domain.MaxReactionEmojiLength+500)
+	chips := c.setReaction("conv1/msg1", self, huge, self)
+	if len(chips) != 0 {
+		t.Errorf("chips = %+v, want the oversized emoji dropped", chips)
+	}
+}
+
+// TestSetReaction_CapsReactorsPerMessage checks that a message's own
+// tally never tracks more distinct senders than maxReactorsPerMessage,
+// so a flood of fabricated senders cannot grow one message's reaction
+// map without bound; every reactor already on record keeps their own
+// chip rather than being displaced by the one past the cap.
+func TestSetReaction_CapsReactorsPerMessage(t *testing.T) {
+	t.Parallel()
+
+	c := &Connector{}
+	self := uuid.New()
+
+	for i := 0; i < maxReactorsPerMessage; i++ {
+		c.setReaction("conv1/msg1", uuid.New(), "👍", self)
+	}
+
+	chips := c.setReaction("conv1/msg1", uuid.New(), "👍", self)
+	if len(chips) != 1 || chips[0].Count != maxReactorsPerMessage {
+		t.Errorf("chips = %+v, want the reactor past the cap refused", chips)
 	}
 }
