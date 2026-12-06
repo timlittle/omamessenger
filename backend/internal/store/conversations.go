@@ -480,6 +480,11 @@ func scanConversationWith(row scanner, extra ...any) (domain.Conversation, error
 	c.Title = domain.CapDisplayName(c.Title)
 	c.PreviewSender = domain.CapDisplayName(c.PreviewSender)
 	c.Preview = domain.CapPreview(c.Preview)
+	// Defence in depth behind the migration that repairs an already
+	// stored, sender-dated-into-the-future last_activity (see
+	// clampdates.go): the same bound domain.ClampCreated applies to a
+	// message on every read.
+	c.LastActivity = domain.ClampCreated(c.LastActivity)
 
 	// A row written before every path into this column validated it
 	// (see docs/decisions.md) can still hold an out-of-range value;

@@ -23,11 +23,12 @@ func TestMigrate_RemovesOversizedStoredConversationsAndContacts(t *testing.T) {
 	t.Parallel()
 
 	db := openRaw(t, filepath.Join(t.TempDir(), "oversized-remote-ids.db"))
-	// This cleanup is second-from-last, followed only by its own
-	// byte-counting, NUL-aware follow-up (see
-	// TestMigrate_RemovesRemoteIDsOversizedInBytesOrHoldingANUL); stop
-	// two short so the pre-fix rows below are still present for it to find.
-	if err := migrate(t.Context(), db, migrations[:len(migrations)-2]); err != nil {
+	// This cleanup is third-from-last, followed by its own byte-counting,
+	// NUL-aware follow-up (see
+	// TestMigrate_RemovesRemoteIDsOversizedInBytesOrHoldingANUL) and the
+	// future message-date clamp appended after it; stop three short so
+	// the pre-fix rows below are still present for it to find.
+	if err := migrate(t.Context(), db, migrations[:len(migrations)-3]); err != nil {
 		t.Fatal(err)
 	}
 
@@ -79,10 +80,11 @@ func TestMigrate_RemovesRemoteIDsOversizedInBytesOrHoldingANUL(t *testing.T) {
 	t.Parallel()
 
 	db := openRaw(t, filepath.Join(t.TempDir(), "oversized-remote-id-bytes.db"))
-	// Stop one short of the full set, so only this last migration runs
-	// below, over rows the earlier, character-counting cleanup already
-	// ran against and left alone.
-	if err := migrate(t.Context(), db, migrations[:len(migrations)-1]); err != nil {
+	// Stop two short of the full set, so only this migration runs below,
+	// over rows the earlier, character-counting cleanup already ran
+	// against and left alone; the future message-date clamp appended
+	// after it stays out of the way.
+	if err := migrate(t.Context(), db, migrations[:len(migrations)-2]); err != nil {
 		t.Fatal(err)
 	}
 

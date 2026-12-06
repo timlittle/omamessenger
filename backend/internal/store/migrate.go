@@ -270,6 +270,14 @@ var migrations = []migrationStep{
 		DELETE FROM messages
 			WHERE length(CAST(remote_id AS BLOB)) > 64 OR instr(CAST(remote_id AS BLOB), x'00') > 0
 				OR length(CAST(sender_id AS BLOB)) > 64 OR instr(CAST(sender_id AS BLOB), x'00') > 0;`},
+	// Before the Signal connector was fixed to date an incoming message
+	// by when it arrived (see domain.ClampCreated and docs/decisions.md),
+	// a sender-chosen future date could already be sitting in a stored
+	// row, with its conversation's last_activity and preview still
+	// following it. ClampCreated only ever bounded a new message at
+	// ingest and scanMessage's own returned value, never the stored row
+	// itself (see clampdates.go).
+	{repair: clampStoredMessageDates},
 }
 
 // ErrSchemaTooNew reports a database written by a newer helper. Opening it
