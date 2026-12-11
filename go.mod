@@ -17,9 +17,9 @@ require (
 	github.com/elastic/go-seccomp-bpf v1.6.0
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/google/uuid v1.6.0
-	github.com/gotd/td v0.166.1
+	github.com/gotd/td v0.179.0
 	github.com/rs/zerolog v1.35.1
-	github.com/sourcegraph/jsonrpc2 v0.2.3
+	github.com/sourcegraph/jsonrpc2 v0.2.5
 	go.mau.fi/libsignal v0.2.3
 	go.mau.fi/mautrix-signal v0.2611.0
 	go.mau.fi/util v0.11.1
@@ -70,7 +70,6 @@ require (
 	go.opentelemetry.io/otel v1.47.0 // indirect
 	go.opentelemetry.io/otel/metric v1.47.0 // indirect
 	go.opentelemetry.io/otel/trace v1.47.0 // indirect
-	go.uber.org/atomic v1.11.0 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
 	go.uber.org/zap v1.28.0 // indirect
 	golang.org/x/crypto v0.59.0 // indirect
