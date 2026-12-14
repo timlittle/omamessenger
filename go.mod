@@ -9,7 +9,7 @@ go 1.26.0
 // tests. GOTOOLCHAIN=auto (the default) downloads and uses this exact
 // version for every `go` command in this module, overriding whatever
 // toolchain is on PATH.
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	github.com/Eyevinn/mp4ff v0.64.0
@@ -25,7 +25,7 @@ require (
 	go.mau.fi/util v0.11.1
 	go.mau.fi/whatsmeow v0.0.0-20261007111105-c386243a72ba
 	golang.org/x/image v0.48.0
-	golang.org/x/net v0.63.0
+	golang.org/x/net v0.64.0
 	golang.org/x/tools v0.53.0
 	google.golang.org/protobuf v1.36.12
 	modernc.org/sqlite v1.64.0
@@ -73,7 +73,7 @@ require (
 	go.uber.org/atomic v1.11.0 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
 	go.uber.org/zap v1.28.0 // indirect
-	golang.org/x/crypto v0.59.0 // indirect
+	golang.org/x/crypto v0.60.0 // indirect
 	golang.org/x/exp v0.0.0-20261113113407-e3970619a1a4 // indirect
 	golang.org/x/mod v0.43.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
