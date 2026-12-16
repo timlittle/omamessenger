@@ -209,12 +209,21 @@ ShellRoot {
     root.checkOpenConversation();
   }
 
+  // _unreadWaits counts retries while the fake accounts' unread counts
+  // arrive.
+  property int _unreadWaits: 0
+
   // checkOpenConversation opens a conversation with unread messages and
   // starts waiting for it to be marked read and for its messages to load.
   function checkOpenConversation(): void {
     const alex = root.findByTitle(listController.model, "Alex Chen");
     if (!alex) return Check.fail("no conversation titled Alex Chen in the fake accounts");
-    if (alex.unread <= 0) return Check.fail("Alex Chen already has no unread messages to clear");
+    // The helper reports unread counts a moment after the conversations
+    // themselves, so wait for Alex's before testing that opening clears it.
+    if (alex.unread <= 0) {
+      if (++root._unreadWaits >= 100) return Check.fail("Alex Chen never showed unread messages to clear");
+      return stepper.retry(root.checkOpenConversation);
+    }
 
     conversationController.open(alex);
     stepper.attempts = 0;

@@ -238,13 +238,22 @@ ShellRoot {
     stepper.retry(root.waitForConversationClosed);
   }
 
+  // _unreadWaits counts retries while the fake accounts' unread counts
+  // arrive.
+  property int _unreadWaits: 0
+
   // checkUnreadNextOpensFromListMode presses Alt+Shift+Down from the
   // plain list: unread.next must now open the next unread conversation
   // (not just move the list cursor) and land in scroll mode.
   function checkUnreadNextOpensFromListMode(listView: var): void {
     const cursorIndex = root.indexOfId(listView, listPane_selectedId());
     const want = root.nextUnreadFrom(listView, cursorIndex >= 0 ? cursorIndex : -1);
-    if (!want) return Check.fail("no unread conversation found to test unread.next against");
+    // The helper reports unread counts a moment after the conversations
+    // themselves, so wait for one to show before testing unread.next.
+    if (!want) {
+      if (++root._unreadWaits >= 100) return Check.fail("no unread conversation ever showed to test unread.next against");
+      return stepper.retry(() => root.checkUnreadNextOpensFromListMode(listView));
+    }
 
     root._wantUnread = want;
     t.keyClick(Qt.Key_Down, Qt.AltModifier | Qt.ShiftModifier);
