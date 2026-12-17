@@ -32,8 +32,8 @@ func (Provider) Connect(account domain.Account, dir string) connector.Connector 
 	return New(account, dir)
 }
 
-// Forget deletes the account's session database, including its
-// write-ahead log and shared-memory files, and the sidecar file
+// Forget deletes the account's session and media databases, each with
+// its write-ahead log and shared-memory files, and the sidecar file
 // remembering which account it linked as.
 func (Provider) Forget(dir, accountID string) error {
 	return errors.Join(
@@ -41,6 +41,9 @@ func (Provider) Forget(dir, accountID string) error {
 		removeIfExists(sessionPath(dir, accountID)+"-wal"),
 		removeIfExists(sessionPath(dir, accountID)+"-shm"),
 		removeIfExists(aciSidecarPath(dir, accountID)),
+		removeIfExists(mediaStorePath(dir, accountID)),
+		removeIfExists(mediaStorePath(dir, accountID)+"-wal"),
+		removeIfExists(mediaStorePath(dir, accountID)+"-shm"),
 	)
 }
 

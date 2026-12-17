@@ -44,7 +44,7 @@ func TestProvider_Forget(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	for _, suffix := range []string{".db", ".db-wal", ".db-shm", ".aci.json"} {
+	for _, suffix := range []string{".db", ".db-wal", ".db-shm", ".aci.json", "-media.db", "-media.db-wal", "-media.db-shm"} {
 		if err := os.WriteFile(filepath.Join(dir, "acc1"+suffix), []byte("x"), 0o600); err != nil {
 			t.Fatalf("seed file: %v", err)
 		}
