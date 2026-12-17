@@ -110,9 +110,10 @@ type messageQueueItem struct {
 type messageQueue struct {
 	budget *rateBudget
 
-	mu    sync.Mutex
-	items []*messageQueueItem
-	wg    sync.WaitGroup
+	mu      sync.Mutex
+	items   []*messageQueueItem
+	stopped bool
+	wg      sync.WaitGroup
 }
 
 // newMessageQueue returns an empty messageQueue spending from budget.
@@ -150,6 +151,10 @@ func newMessageBudget(events *events) *messageBudget {
 // caller that has moved on cannot cancel a still-queued publish.
 func (q *messageQueue) enqueue(ctx context.Context, id string, size int, publish func(ctx context.Context)) {
 	q.mu.Lock()
+	if q.stopped {
+		q.mu.Unlock()
+		return
+	}
 	q.items = append(q.items, &messageQueueItem{id: id, ctx: context.WithoutCancel(ctx), size: size, publish: publish})
 	q.mu.Unlock()
 
@@ -182,7 +187,7 @@ func (q *messageQueue) drain() {
 	for {
 		q.mu.Lock()
 
-		if len(q.items) == 0 {
+		if q.stopped || len(q.items) == 0 {
 			q.mu.Unlock()
 			return
 		}
@@ -194,21 +199,24 @@ func (q *messageQueue) drain() {
 		}
 
 		q.items = q.items[1:]
+		// Add before unlocking, so stop and wait can never miss a
+		// publish that started after them.
+		q.wg.Add(1)
 		q.mu.Unlock()
 
-		q.wg.Add(1)
 		item.publish(item.ctx)
 		q.wg.Done()
 	}
 }
 
-// stop drops every item still queued without publishing it, for
-// shutdown: the UI connection is going away too, so there is nothing
-// left to deliver it to.
+// stop drops every item still queued without publishing it, and any
+// enqueued afterwards, for shutdown: the UI connection is going away
+// too, so there is nothing left to deliver it to.
 func (q *messageQueue) stop() {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 
+	q.stopped = true
 	q.items = nil
 }
 
