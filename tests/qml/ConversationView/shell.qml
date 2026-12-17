@@ -408,7 +408,11 @@ ShellRoot {
   // scroll and the assertion that follows it, so newly realized
   // delegates have settled before the pill's geometry check reads them.
   function startDatePillCheck(): void {
-    const now = Date.now();
+    // Midday today, so each day's run of messages stays within its own
+    // calendar day whatever time the test runs, even just after midnight.
+    const noon = new Date();
+    noon.setHours(12, 0, 0, 0);
+    const now = noon.getTime();
     const messages = root.buildMultiDayMessages(now);
 
     view.nowMs = now;
