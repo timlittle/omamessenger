@@ -135,6 +135,44 @@ func TestNormalizeBackupItem_StandardMessage(t *testing.T) {
 	}
 }
 
+// TestNormalizeBackupItem_DatesAnIncomingItemByTheServer checks an
+// imported incoming message is dated by Signal's server, not by the
+// time its sender claimed, so a sender cannot backdate or future-date
+// it through a history transfer.
+func TestNormalizeBackupItem_DatesAnIncomingItemByTheServer(t *testing.T) {
+	t.Parallel()
+
+	sender := uuid.New()
+	senderBytes, err := sender.MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dev := newFakeDevice(uuid.New())
+	dev.recipients = map[uint64]*backuppb.Recipient{
+		1: {Destination: &backuppb.Recipient_Contact{Contact: &backuppb.Contact{Aci: senderBytes}}},
+	}
+	c := newTestConnector(dev)
+
+	const claimed, server = 4102444800000, 1700000000000
+	item := &backuppb.ChatItem{
+		AuthorId: 1, DateSent: claimed,
+		DirectionalDetails: &backuppb.ChatItem_Incoming{Incoming: &backuppb.ChatItem_IncomingMessageDetails{DateServerSent: proto.Uint64(server), DateReceived: server + 500}},
+		Item:               &backuppb.ChatItem_StandardMessage{StandardMessage: &backuppb.StandardMessage{Text: &backuppb.Text{Body: "hello"}}},
+	}
+
+	m, ok := c.normalizeBackupItem(t.Context(), dev, "conv1", item)
+	if !ok {
+		t.Fatal("normalizeBackupItem() reported not ok for a standard message")
+	}
+	if m.Created != server {
+		t.Errorf("Created = %d, want the server's %d, not the claimed %d", m.Created, int64(server), int64(claimed))
+	}
+	if m.RemoteID != messageRemoteID(sender, claimed) {
+		t.Errorf("RemoteID = %q, want it still keyed by the sender's own timestamp", m.RemoteID)
+	}
+}
+
 // TestNormalizeBackupItem_UnsupportedKind checks an item kind this
 // connector does not import yet is skipped rather than reported as an
 // empty message.

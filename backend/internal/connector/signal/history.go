@@ -226,6 +226,25 @@ func joinName(given, family string) string {
 	return strings.TrimSpace(given + " " + family)
 }
 
+// backupItemTime is when an imported message is dated. An incoming
+// one uses the time Signal's server or this account's own device
+// recorded, never the sender's claimed time, which the sender controls
+// (the same rule live messages follow). An outgoing one keeps its own
+// sent time, which this account set itself.
+func backupItemTime(item *backuppb.ChatItem, outgoing bool) int64 {
+	if !outgoing {
+		in := item.GetIncoming()
+		if t := in.GetDateServerSent(); t != 0 {
+			return int64(t)
+		}
+		if t := in.GetDateReceived(); t != 0 {
+			return int64(t)
+		}
+	}
+
+	return int64(item.GetDateSent())
+}
+
 // normalizeBackupItem maps one transferred message to a domain
 // message, or ok false for an item kind not imported yet.
 func (c *Connector) normalizeBackupItem(ctx context.Context, dev device, conversationRemoteID string, item *backuppb.ChatItem) (domain.Message, bool) {
@@ -250,7 +269,7 @@ func (c *Connector) normalizeBackupItem(ctx context.Context, dev device, convers
 		SenderName: c.resolveSenderName(ctx, aci),
 		Text:       standard.StandardMessage.GetText().GetBody(),
 		Outgoing:   outgoing,
-		Created:    int64(item.GetDateSent()),
+		Created:    backupItemTime(item, outgoing),
 	}
 	if outgoing {
 		m.Status = domain.StatusSent
