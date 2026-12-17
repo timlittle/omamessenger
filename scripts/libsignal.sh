@@ -47,7 +47,7 @@ if [ "$got" != "$commit" ]; then
 fi
 
 printf 'libsignal: building libsignal-ffi for %s (CARGO_BUILD_JOBS=%s)...\n' "$arch" "$jobs"
-(cd "$src_dir" && CARGO_BUILD_JOBS="$jobs" cargo build -p libsignal-ffi --release \
+(cd "$src_dir" && CARGO_BUILD_JOBS="$jobs" cargo build --locked -p libsignal-ffi --release \
     --target-dir "$cargo_target_dir" -j "$jobs")
 
 mkdir -p "$repo_root/$out_dir"
