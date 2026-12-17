@@ -74,6 +74,26 @@ ShellRoot {
 
         FieldMouse {}
       }
+
+      // scroller holds a tall TextArea in a short viewport, the shape of
+      // the composer, so a drag past its bottom edge has to auto-scroll.
+      Flickable {
+        id: scroller
+        objectName: "scroller"
+        width: 300
+        height: 40
+        clip: true
+        contentWidth: width
+        contentHeight: tall.height
+
+        TextArea {
+          id: tall
+          width: 300
+          text: "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten"
+
+          FieldMouse {}
+        }
+      }
     }
   }
 
@@ -188,7 +208,41 @@ ShellRoot {
     t.mouseClick(area, 20, 10, Qt.LeftButton)
     if (area.selectedText !== "first line") return Check.fail("a triple click on a multi-line field selected " + JSON.stringify(area.selectedText) + ", want the clicked line only")
 
-    root._checkPlainMiddleClick()
+    root._checkDragPastEdgeScrolls()
+  }
+
+  // _checkDragPastEdgeScrolls drags from the top of a scrolled field to
+  // just past its viewport's bottom edge and holds there: the viewport
+  // must scroll on its own, the way a native drag-select does.
+  function _checkDragPastEdgeScrolls(): void {
+    scroller.contentY = 0
+    t.mousePress(tall, 10, 5, Qt.LeftButton)
+    t.mouseMove(tall, 10, scroller.height - 2)
+    root._dragScrollWaits = 0
+    root._waitForDragScroll()
+  }
+
+  // _dragScrollWaits counts polls while the auto-scroll timer runs.
+  property int _dragScrollWaits: 0
+
+  // _waitForDragScroll polls until the viewport has scrolled, then
+  // releases the drag.
+  function _waitForDragScroll(): void {
+    if (scroller.contentY > 0) {
+      t.mouseRelease(tall, 10, scroller.height - 2, Qt.LeftButton)
+      return root._checkPlainMiddleClick()
+    }
+    if (++root._dragScrollWaits >= 50) {
+      t.mouseRelease(tall, 10, scroller.height - 2, Qt.LeftButton)
+      return Check.fail("dragging to the viewport's bottom edge never scrolled it")
+    }
+    dragScrollPoll.start()
+  }
+
+  Timer {
+    id: dragScrollPoll
+    interval: 20
+    onTriggered: root._waitForDragScroll()
   }
 
   // _checkPlainMiddleClick confirms a plain middle press and release

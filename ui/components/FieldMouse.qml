@@ -131,12 +131,15 @@ Item {
     const flickable = root._multiline ? root._flickableAncestor() : null
     if (!flickable) { autoScrollTimer.stop(); return }
 
+    // Compare against the visible viewport, not the field: a tall field
+    // inside a scroller is taller than what shows of it.
+    const viewY = root.mapToItem(flickable, 0, localY).y
     const edgeBand = 16
-    if (localY < edgeBand) {
+    if (viewY < edgeBand) {
       autoScrollTimer.flickable = flickable
       autoScrollTimer.step = -4
       autoScrollTimer.start()
-    } else if (localY > root.height - edgeBand) {
+    } else if (viewY > flickable.height - edgeBand) {
       autoScrollTimer.flickable = flickable
       autoScrollTimer.step = 4
       autoScrollTimer.start()
