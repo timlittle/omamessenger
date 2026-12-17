@@ -153,7 +153,12 @@ Item {
 
     if (result.update) {
       const merged = Timeline.mergeRow(messagesModel.get(result.at), message);
-      messagesModel.set(result.at, Timeline.row(merged));
+      const mergedRow = Timeline.row(merged);
+      messagesModel.set(result.at, mergedRow);
+      // applyUpsert counted the update alone; the merged row also keeps
+      // the media paths already resolved for it, so count those too.
+      const at = root._index[message.id];
+      if (at !== undefined) root._resizeBy(message.id, Timeline.rowBytes(mergedRow) - root._order[at].bytes);
     } else if (result.inserted) {
       messagesModel.insert(result.at, Timeline.row(message));
       root._insertAnnotation(result.at);

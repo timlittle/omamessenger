@@ -615,6 +615,13 @@ ShellRoot {
     if (timeline.mediaPath("mp1") !== "/data/omamessenger/media/mp1.jpg") {
       return Check.fail("upsert dropped an already-confirmed photo's resolved mediaPath on a later status update: " + timeline.mediaPath("mp1"));
     }
+    // The update kept mediaPath on the row, so the row's byte count must
+    // still include it, or the open chat's byte cap undercounts.
+    const at = timeline._index["mp1"];
+    const want = Timeline.rowBytes(timeline.model.get(at));
+    if (timeline._order[at].bytes !== want) {
+      return Check.fail("upsert counted " + timeline._order[at].bytes + " bytes for a row that holds " + want + ", missing the mediaPath it kept");
+    }
 
     timeline.upsert(Object.assign(root.message("mt1", 91), { outgoing: true, status: "pending" }), false);
     timeline.setMediaPath("mt1", "/data/omamessenger/media/outgoing/mt1.txt");
