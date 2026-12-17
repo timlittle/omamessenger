@@ -5,12 +5,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"syscall"
 	"time"
@@ -312,18 +314,60 @@ func resetWorkRoot(path string) error {
 // connector/signal/history.go - ever writes into RAM-backed /tmp.
 const helperTempDirName = "tmp"
 
-// setUpTempDir resets the helper's own private temp directory, clearing
-// anything a previous, uncleanly stopped run left behind, and points
-// the process's own TMPDIR there so os.TempDir and os.CreateTemp("", …)
-// resolve to it everywhere, not only in this package. Must run before
-// anything else in the process can create a temp file.
+// setUpTempDir gives this run its own private temp directory, named
+// after its process id, clearing whatever a previous, uncleanly stopped
+// run left behind, and points the process's own TMPDIR there so
+// os.TempDir and os.CreateTemp("", …) resolve to it everywhere, not
+// only in this package. A helper still running on the same data
+// directory (a restart overlapping the old one's shutdown) keeps its
+// own files. Must run before anything else in the process can create a
+// temp file.
 func setUpTempDir(dataDir string) error {
-	dir := filepath.Join(dataDir, helperTempDirName)
+	root := filepath.Join(dataDir, helperTempDirName)
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return fmt.Errorf("temp directory: %w", err)
+	}
+	if err := clearDeadRuns(root); err != nil {
+		return fmt.Errorf("temp directory: %w", err)
+	}
+
+	dir := filepath.Join(root, strconv.Itoa(os.Getpid()))
 	if err := resetPrivateDir("temp directory", dir); err != nil {
 		return err
 	}
 
 	return os.Setenv("TMPDIR", dir)
+}
+
+// clearDeadRuns removes everything under root except the directories
+// of helpers still running, named by their process ids.
+func clearDeadRuns(root string) error {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return err
+	}
+
+	for _, entry := range entries {
+		if pid, err := strconv.Atoi(entry.Name()); err == nil && entry.IsDir() && processAlive(pid) {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(root, entry.Name())); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// processAlive reports whether a process with pid exists. A permission
+// error still means it exists, just not as this user's.
+func processAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	err := syscall.Kill(pid, 0)
+
+	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
 // resetPrivateDir recreates path, private to this user, clearing out

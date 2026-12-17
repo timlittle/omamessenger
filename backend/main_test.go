@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -523,13 +524,46 @@ func TestSetUpTempDir_PointsTMPDIRAtAPrivateDirectoryAndClearsLeftovers(t *testi
 		t.Fatal(err)
 	}
 
-	if got := os.TempDir(); got != tempDir {
-		t.Errorf("os.TempDir() = %q, want %q", got, tempDir)
+	own := filepath.Join(tempDir, strconv.Itoa(os.Getpid()))
+	if got := os.TempDir(); got != own {
+		t.Errorf("os.TempDir() = %q, want this run's own %q", got, own)
 	}
 	if _, err := os.Stat(leftover); !os.IsNotExist(err) {
 		t.Errorf("leftover file still exists after setUpTempDir(), err = %v", err)
 	}
-	if info, err := os.Stat(tempDir); err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
+	if info, err := os.Stat(own); err != nil || !info.IsDir() || info.Mode().Perm() != 0o700 {
 		t.Errorf("temp dir after setUpTempDir() = %v, %v, want a fresh 0700 directory", info, err)
+	}
+}
+
+// TestSetUpTempDir_KeepsARunningHelpersFiles checks a helper starting
+// on the same data directory as one still running, such as a restart
+// that overlaps the old helper's shutdown, leaves the running one's
+// temp files alone and clears only a dead run's.
+func TestSetUpTempDir_KeepsARunningHelpersFiles(t *testing.T) {
+	restoreTMPDIR(t)
+
+	dataDir := t.TempDir()
+	tempDir := filepath.Join(dataDir, helperTempDirName)
+	running := filepath.Join(tempDir, strconv.Itoa(os.Getppid()), "transfer")
+	dead := filepath.Join(tempDir, "999999999", "transfer")
+	for _, path := range []string{running, dead} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := setUpTempDir(dataDir); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := os.Stat(running); err != nil {
+		t.Errorf("a running helper's temp file was removed: %v", err)
+	}
+	if _, err := os.Stat(dead); !os.IsNotExist(err) {
+		t.Errorf("a dead run's temp file still exists, err = %v", err)
 	}
 }
