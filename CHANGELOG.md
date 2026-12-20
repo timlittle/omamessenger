@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.3.9](https://github.com/timlittle/omamessenger/compare/v0.3.8...v0.3.9) (2026-12-18)
+
+
+### Bug Fixes
+
+* **app:** stop the message queue publishing once shutdown has begun ([22f3149](https://github.com/timlittle/omamessenger/commit/22f31494e1882a550b684762a9508d8829b5b228))
+* **deps:** update Go to 1.27.5 and x/net to 0.64.0 for two HTTP/2 vulnerabilities ([ecc08fd](https://github.com/timlittle/omamessenger/commit/ecc08fd7c46da51aebd2b6293ba003f2d7298396))
+* give each helper run its own temp directory ([8eeea8c](https://github.com/timlittle/omamessenger/commit/8eeea8c7ee6036acc6b9ba8fe55e3ffbfe389756))
+* **signal:** date imported history by when the server sent it, not the sender's claim ([ff5ff30](https://github.com/timlittle/omamessenger/commit/ff5ff30b82c555bf23c8b20b4af5242f4ffdf084))
+* **signal:** delete the account's media database when it is removed ([78f5fef](https://github.com/timlittle/omamessenger/commit/78f5fef01da1c0bc80d37dbe8108cdbdd8f2ebd2))
+* **ui:** count the media paths an updated row keeps toward the open chat's byte cap ([ea980e3](https://github.com/timlittle/omamessenger/commit/ea980e35a8fba7987b5b476c89204e25dc589bd2))
+* **ui:** scroll the message box while drag-selecting past its visible edge ([2dae142](https://github.com/timlittle/omamessenger/commit/2dae14216a0e7494364811b53ddb65b1a3b0f858))
+
 ## [0.3.8](https://github.com/timlittle/omamessenger/compare/v0.3.7...v0.3.8) (2026-12-06)
 
 
