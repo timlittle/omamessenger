@@ -431,6 +431,7 @@ func (h *fakeHistory) LoadOlder(ctx context.Context, conv domain.Conversation, b
 // fakeMedia plays a service's media downloads, writing the message's
 // remote id as the file's content, or data instead when a test sets
 // it (to drive the cache's own size limit, say), or failing with err.
+// autos records each fetch's Auto flag, in order.
 // It also implements app.MediaSenderChecker, so a test can make
 // CheckMediaSender disagree (senderMismatch) or fail outright
 // (checkErr) without the real WhatsApp connector.
@@ -438,6 +439,7 @@ type fakeMedia struct {
 	fetched        []string
 	senders        []string
 	paths          []string
+	autos          []bool
 	err            error
 	data           []byte
 	checked        []string
@@ -449,6 +451,7 @@ func (m *fakeMedia) FetchMedia(_ context.Context, _ domain.Conversation, message
 	m.fetched = append(m.fetched, messageRemoteID)
 	m.senders = append(m.senders, messageSenderID)
 	m.paths = append(m.paths, dest.Path)
+	m.autos = append(m.autos, dest.Auto)
 	if m.err != nil {
 		return m.err
 	}

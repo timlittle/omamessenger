@@ -90,7 +90,7 @@ func (c *Commands) FetchMedia(ctx context.Context, messageID string, auto, play 
 	}
 
 	if local, ok := c.localAttachment(m); ok {
-		path, width, height, err = c.servedPath(ctx, conv, m, local, false)
+		path, width, height, err = c.servedPath(ctx, conv, m, local, noRetry)
 	} else {
 		path, width, height, err = c.fetchAndServe(ctx, conv, m, auto)
 	}
@@ -103,6 +103,29 @@ func (c *Commands) FetchMedia(ctx context.Context, messageID string, auto, play 
 	}
 
 	return path, playPath, width, height, kind, mediaSize, nil
+}
+
+// retryMode says whether a display copy that fails to build may be
+// downloaded once more, and if so with which limits: an automatic
+// fetch's retry keeps the automatic limits.
+type retryMode int
+
+const (
+	// noRetry is for a local copy the service cannot send again.
+	noRetry retryMode = iota
+	// retryAuto retries with the limits of a fetch the UI made itself.
+	retryAuto
+	// retryRequested retries with the limits of a user's own download.
+	retryRequested
+)
+
+// retryFor returns the retry that matches a fetch's auto flag.
+func retryFor(auto bool) retryMode {
+	if auto {
+		return retryAuto
+	}
+
+	return retryRequested
 }
 
 // fetchAndServe downloads m's media when nothing local exists yet,
@@ -121,7 +144,7 @@ func (c *Commands) fetchAndServe(ctx context.Context, conv domain.Conversation, 
 		return "", 0, 0, err
 	}
 
-	return c.servedPath(ctx, conv, m, downloaded, true)
+	return c.servedPath(ctx, conv, m, downloaded, retryFor(auto))
 }
 
 // imageSafeProfile returns the imagesafe.Profile a message of kind
@@ -142,10 +165,10 @@ func imageSafeProfile(kind string) (profile imagesafe.Profile, ok bool) {
 
 // servedPath turns the original bytes at path into the display copy a
 // photo or sticker must pass before FetchMedia returns it; every other
-// kind passes path straight through. refetchable allows
-// recoverUnsafeImage one retry from the service when that copy fails
-// to build; it is false for an outgoing message's own local copy.
-func (c *Commands) servedPath(ctx context.Context, conv domain.Conversation, m domain.Message, path string, refetchable bool) (string, int, int, error) {
+// kind passes path straight through. retry says whether
+// recoverUnsafeImage may download once more when that copy fails to
+// build; never for an outgoing message's own local copy.
+func (c *Commands) servedPath(ctx context.Context, conv domain.Conversation, m domain.Message, path string, retry retryMode) (string, int, int, error) {
 	profile, ok := imageSafeProfile(m.Media.Kind)
 	if !ok {
 		return path, 0, 0, nil
@@ -153,7 +176,7 @@ func (c *Commands) servedPath(ctx context.Context, conv domain.Conversation, m d
 
 	view, width, height, err := c.tryDisplayCopy(ctx, m, path, profile)
 	if err != nil {
-		return c.recoverUnsafeImage(ctx, conv, m, err, refetchable)
+		return c.recoverUnsafeImage(ctx, conv, m, err, retry)
 	}
 
 	return view, width, height, nil
@@ -285,12 +308,12 @@ func dimensionsOf(path string) (width, height int, ok bool) {
 // copy, since tryDisplayCopy already removed the bad original. An
 // outgoing message's own copy, or a retry that fails again, is
 // classified and logged via failDecodeCheck instead.
-func (c *Commands) recoverUnsafeImage(ctx context.Context, conv domain.Conversation, m domain.Message, checkErr error, refetchable bool) (string, int, int, error) {
-	if !refetchable {
+func (c *Commands) recoverUnsafeImage(ctx context.Context, conv domain.Conversation, m domain.Message, checkErr error, retry retryMode) (string, int, int, error) {
+	if retry == noRetry {
 		return "", 0, 0, c.failDecodeCheck(ctx, m, checkErr)
 	}
 
-	path, err := c.download(ctx, conv, m, false)
+	path, err := c.download(ctx, conv, m, retry == retryAuto)
 	if err != nil {
 		return "", 0, 0, err
 	}

@@ -182,6 +182,34 @@ func TestFetchMedia_RemovesAnUnsafeLegacyCacheFileAndRefetches(t *testing.T) {
 	}
 }
 
+// TestFetchMedia_RetryKeepsTheAutomaticFetchLimits checks the one
+// retry after a failed display copy asks the connector for the same
+// kind of fetch as the first try: an automatic fetch must not get the
+// larger limits of a download the user asked for.
+func TestFetchMedia_RetryKeepsTheAutomaticFetchLimits(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, false)
+	ctx := t.Context()
+	chat := f.conversation(t, "chat", "Chat", domain.KindDirect)
+	if _, _, err := f.store.AddMessage(ctx, domain.Message{
+		ID: "m1", ConversationID: chat.ID, RemoteID: "40", Text: "[Photo]", Created: 1,
+		Media: &domain.Media{Kind: domain.MediaPhoto},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.media.data = []byte("not an image")
+	f.transcoder.err = errors.New("ffmpeg: no video stream found")
+
+	if _, _, _, _, _, _, err := f.commands.FetchMedia(ctx, "m1", true, false); err == nil {
+		t.Fatal("FetchMedia() succeeded on bytes that are not an image")
+	}
+
+	if !slices.Equal(f.media.autos, []bool{true, true}) {
+		t.Errorf("connector fetches auto = %v, want [true true]", f.media.autos)
+	}
+}
+
 // TestFetchMedia_NeverServesAnUnsafeFileWhenNoSafeReplacementExists
 // covers the other half: when even the retry fails the same image
 // check, FetchMedia fails safely - a *MediaFetchError, never a path -
