@@ -1,6 +1,6 @@
 name: CodeQL
 
-# Scans the Go helper and the workflow files themselves for known
+# Scans the Go helper, the UI's JavaScript and the workflow files for known
 # vulnerability and misconfiguration patterns, and uploads the results to
 # GitHub's code scanning tab. Read-only: it never changes anything in the
 # repository.
@@ -37,6 +37,8 @@ jobs:
           - language: go
             build-mode: manual
           - language: actions
+            build-mode: none
+          - language: javascript-typescript
             build-mode: none
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
