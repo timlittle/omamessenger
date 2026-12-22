@@ -51,13 +51,19 @@ ShellRoot {
     root.waitForConversations();
   }
 
+  // waitForConversations also waits for every account to connect: each
+  // fake account reports its unread counts before connecting, and a count
+  // landing after a step read that chat would bring its unread back.
   function waitForConversations(): void {
     const listView = Check.find(panel, "conversationListView");
-    if (listView && listView.count === 13) return root.checkListModeCursorRelative(listView);
+    const accounts = service.accounts;
+    const seeded = accounts.length === 4 && accounts.every((a) => a.status === "connected");
+    if (listView && listView.count === 13 && seeded) return root.checkListModeCursorRelative(listView);
 
     stepper.attempts++;
     if (stepper.attempts >= 100)
-      return Check.fail("got " + (listView ? listView.count : "no list view") + " conversations after retrying, want 13");
+      return Check.fail("got " + (listView ? listView.count : "no list view") + " conversations and "
+        + accounts.filter((a) => a.status === "connected").length + " connected accounts after retrying, want 13 and 4");
     stepper.retry(root.waitForConversations);
   }
 
