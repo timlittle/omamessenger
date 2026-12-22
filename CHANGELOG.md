@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.10](https://github.com/timlittle/omamessenger/compare/v0.3.9...v0.3.10) (2026-12-22)
+
+
+### Bug Fixes
+
+* keep automatic fetch limits when a photo download is retried ([9d8fa38](https://github.com/timlittle/omamessenger/commit/9d8fa386a7218393a0ed9fc385c76772f9386401))
+
 ## [0.3.9](https://github.com/timlittle/omamessenger/compare/v0.3.8...v0.3.9) (2026-12-18)
 
 
