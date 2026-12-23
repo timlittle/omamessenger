@@ -1,8 +1,0 @@
-{
-  "name": "omamessenger-security-review",
-  "private": true,
-  "description": "Pins the Claude Code CLI the security review workflow runs.",
-  "dependencies": {
-    "@anthropic-ai/claude-code": "2.1.337"
-  }
-}
