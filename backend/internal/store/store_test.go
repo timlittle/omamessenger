@@ -180,6 +180,14 @@ func storeCalls(t *testing.T, s *store.Store) map[string]func() error {
 			return err
 		},
 		"RefreshSenderName": func() error { _, err := s.RefreshSenderName(ctx, "wa", "r", "Name"); return err },
+		"AddScheduledMessage": func() error {
+			_, err := s.AddScheduledMessage(ctx, domain.ScheduledMessage{ConversationID: "c", Text: "hi", SendAt: 1})
+			return err
+		},
+		"ScheduledMessages":      func() error { _, err := s.ScheduledMessages(ctx); return err },
+		"UpdateScheduledMessage": func() error { _, err := s.UpdateScheduledMessage(ctx, "sm", "hi", 1); return err },
+		"CancelScheduledMessage": func() error { return s.CancelScheduledMessage(ctx, "sm") },
+		"ClaimScheduledMessage":  func() error { _, err := s.ClaimScheduledMessage(ctx, "sm"); return err },
 	}
 }
 
