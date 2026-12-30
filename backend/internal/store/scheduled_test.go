@@ -78,7 +78,7 @@ func TestUpdateScheduledMessage_NotFoundOnceClaimed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := s.ClaimScheduledMessage(t.Context(), m.ID); err != nil {
+	if _, _, err := s.ClaimScheduledMessage(t.Context(), m.ID, 1000); err != nil {
 		t.Fatal(err)
 	}
 
@@ -120,7 +120,7 @@ func TestClaimScheduledMessage_ClaimsOnceOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	claimed, err := s.ClaimScheduledMessage(t.Context(), m.ID)
+	_, claimed, err := s.ClaimScheduledMessage(t.Context(), m.ID, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +128,7 @@ func TestClaimScheduledMessage_ClaimsOnceOnly(t *testing.T) {
 		t.Fatal("expected the first claim to succeed")
 	}
 
-	claimedAgain, err := s.ClaimScheduledMessage(t.Context(), m.ID)
+	_, claimedAgain, err := s.ClaimScheduledMessage(t.Context(), m.ID, 1000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,10 +137,59 @@ func TestClaimScheduledMessage_ClaimsOnceOnly(t *testing.T) {
 	}
 }
 
+// TestClaimScheduledMessage_ReturnsTheVersionItRemoved covers an edit saved
+// after the sender listed the message but before it claimed it: the claim
+// must hand back the edited text, not the text the sender listed.
+func TestClaimScheduledMessage_ReturnsTheVersionItRemoved(t *testing.T) {
+	s, conv := openChatStore(t)
+
+	m, err := s.AddScheduledMessage(t.Context(), domain.ScheduledMessage{ConversationID: conv.ID, Text: "draft", SendAt: 1000, Created: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateScheduledMessage(t.Context(), m.ID, "final text", 1500); err != nil {
+		t.Fatal(err)
+	}
+
+	got, claimed, err := s.ClaimScheduledMessage(t.Context(), m.ID, 2000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !claimed || got.Text != "final text" || got.SendAt != 1500 || got.ConversationID != conv.ID {
+		t.Errorf("claim = %+v, %v; want the edited version", got, claimed)
+	}
+}
+
+// TestClaimScheduledMessage_LeavesAPostponedMessageQueued covers a
+// postponement saved after the sender listed the message as due: the claim
+// must fail and the message stay queued for its new time.
+func TestClaimScheduledMessage_LeavesAPostponedMessageQueued(t *testing.T) {
+	s, conv := openChatStore(t)
+
+	m, err := s.AddScheduledMessage(t.Context(), domain.ScheduledMessage{ConversationID: conv.ID, Text: "draft", SendAt: 1000, Created: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateScheduledMessage(t.Context(), m.ID, "draft", 5000); err != nil {
+		t.Fatal(err)
+	}
+
+	_, claimed, err := s.ClaimScheduledMessage(t.Context(), m.ID, 2000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claimed {
+		t.Error("claimed a message postponed past the due time")
+	}
+	if got, err := s.ScheduledMessage(t.Context(), m.ID); err != nil || got.SendAt != 5000 {
+		t.Errorf("after the refused claim: %+v, %v; want it queued for 5000", got, err)
+	}
+}
+
 func TestClaimScheduledMessage_FalseForUnknownID(t *testing.T) {
 	s, _ := openChatStore(t)
 
-	claimed, err := s.ClaimScheduledMessage(t.Context(), "missing")
+	_, claimed, err := s.ClaimScheduledMessage(t.Context(), "missing", 1000)
 	if err != nil {
 		t.Fatal(err)
 	}

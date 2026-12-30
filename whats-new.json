@@ -1,6 +1,13 @@
 {
   "releases": [
     {
+      "version": "0.3.11",
+      "date": "2026-12-30",
+      "changes": [
+        "A scheduled message edited or postponed just as it was due sends the latest version, at its new time"
+      ]
+    },
+    {
       "version": "0.3.10",
       "date": "2026-12-21",
       "changes": [

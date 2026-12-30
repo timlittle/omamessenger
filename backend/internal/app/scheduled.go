@@ -12,6 +12,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -70,13 +71,15 @@ func (sc *scheduledSender) fireDue(ctx context.Context) (next time.Time, ok bool
 	}
 
 	now := time.Now()
-	for _, m := range pending {
-		due := time.UnixMilli(m.SendAt)
+	for _, listed := range pending {
+		due := time.UnixMilli(listed.SendAt)
 		if due.After(now) {
 			return due, true, nil // ScheduledMessages orders soonest first
 		}
 
-		claimed, err := sc.store.ClaimScheduledMessage(ctx, m.ID)
+		// The claim rechecks the due time and returns the row as stored, so
+		// an edit or postponement saved since the listing is not lost.
+		m, claimed, err := sc.store.ClaimScheduledMessage(ctx, listed.ID, now.UnixMilli())
 		if err != nil {
 			return time.Time{}, false, err
 		}
@@ -198,12 +201,7 @@ func (c *Commands) CancelScheduled(ctx context.Context, id string) error {
 // instead of waiting for its own time, failing with domain.ErrNotFound
 // if it was already sent or cancelled.
 func (c *Commands) SendScheduledNow(ctx context.Context, id string) (domain.Message, error) {
-	m, err := c.store.ScheduledMessage(ctx, id)
-	if err != nil {
-		return domain.Message{}, err
-	}
-
-	claimed, err := c.store.ClaimScheduledMessage(ctx, id)
+	m, claimed, err := c.store.ClaimScheduledMessage(ctx, id, math.MaxInt64) // sent early, so due or not
 	if err != nil {
 		return domain.Message{}, err
 	}

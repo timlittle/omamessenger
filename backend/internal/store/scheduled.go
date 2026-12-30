@@ -6,6 +6,8 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"time"
 
 	"github.com/timlittle/omamessenger/backend/internal/domain"
@@ -79,16 +81,24 @@ func (s *Store) CancelScheduledMessage(ctx context.Context, id string) error {
 	return requireRow("cancel scheduled message", res)
 }
 
-// ClaimScheduledMessage removes a queued message, reporting whether this
-// call is the one that removed it; false means another claim or a
-// cancellation already won the race.
-func (s *Store) ClaimScheduledMessage(ctx context.Context, id string) (claimed bool, _ error) {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM scheduled_messages WHERE id=?`, id)
+// ClaimScheduledMessage removes a queued message due by dueBy (Unix
+// milliseconds) and returns it as it was when removed, so the caller sends
+// the latest edit. One statement does both, so no edit or postponement can
+// slip in between. False means it was already claimed or cancelled, or is
+// now due later.
+func (s *Store) ClaimScheduledMessage(ctx context.Context, id string, dueBy int64) (domain.ScheduledMessage, bool, error) {
+	row := s.db.QueryRowContext(ctx,
+		`DELETE FROM scheduled_messages WHERE id=? AND send_at<=? RETURNING `+scheduledColumns, id, dueBy)
+
+	m, err := scanScheduled(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.ScheduledMessage{}, false, nil
+	}
 	if err != nil {
-		return false, wrap("claim scheduled message", err)
+		return domain.ScheduledMessage{}, false, wrap("claim scheduled message", err)
 	}
 
-	return rowsChanged("claim scheduled message", res)
+	return m, true, nil
 }
 
 // scanScheduled reads one row selected with scheduledColumns.
