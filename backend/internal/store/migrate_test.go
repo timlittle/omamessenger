@@ -92,7 +92,7 @@ func TestMigrate_ReclassifiesAStoredGIFDocumentAsAnimatedVideo(t *testing.T) {
 	// NUL-byte follow-up and the future message-date clamp, all appended
 	// after it; stop short of all twenty so inserting the pre-fix rows
 	// below still finds them unreclassified.
-	if err := migrate(t.Context(), db, migrations[:len(migrations)-21]); err != nil {
+	if err := migrate(t.Context(), db, migrations[:len(migrations)-22]); err != nil {
 		t.Fatal(err)
 	}
 
@@ -125,7 +125,7 @@ func TestMigrate_ReclassifiesAStoredGIFDocumentAsAnimatedVideo(t *testing.T) {
 	// database through migrate's own version gate, but the UPDATE
 	// itself is idempotent too, since its WHERE clause no longer
 	// matches a row it already turned into a video.
-	if _, err := db.ExecContext(t.Context(), migrations[len(migrations)-21].sql); err != nil {
+	if _, err := db.ExecContext(t.Context(), migrations[len(migrations)-22].sql); err != nil {
 		t.Fatal(err)
 	}
 
@@ -159,7 +159,7 @@ func TestMigrate_ReclassifiesAStoredWhatsAppAudioFileAsAudio(t *testing.T) {
 	// reset, the oversized remote id cleanup, its NUL-byte follow-up
 	// and the future message-date clamp, all appended after it; stop
 	// short of all nineteen.
-	if err := migrate(t.Context(), db, migrations[:len(migrations)-20]); err != nil {
+	if err := migrate(t.Context(), db, migrations[:len(migrations)-21]); err != nil {
 		t.Fatal(err)
 	}
 
@@ -192,7 +192,7 @@ func TestMigrate_ReclassifiesAStoredWhatsAppAudioFileAsAudio(t *testing.T) {
 	// database through migrate's own version gate, but the UPDATE
 	// itself is idempotent too, since its WHERE clause no longer
 	// matches a row it already turned into audio.
-	if _, err := db.ExecContext(t.Context(), migrations[len(migrations)-20].sql); err != nil {
+	if _, err := db.ExecContext(t.Context(), migrations[len(migrations)-21].sql); err != nil {
 		t.Fatal(err)
 	}
 
@@ -225,7 +225,7 @@ func TestMigrate_BackfillsDistinctPinOrderForConversationsPinnedBeforeOrdering(t
 	// the forged group timer reset, the oversized remote id cleanup, its
 	// NUL-byte follow-up and the future message-date clamp, all appended
 	// after it.
-	if err := migrate(t.Context(), db, migrations[:len(migrations)-15]); err != nil {
+	if err := migrate(t.Context(), db, migrations[:len(migrations)-16]); err != nil {
 		t.Fatal(err)
 	}
 
@@ -256,7 +256,7 @@ func TestMigrate_BackfillsDistinctPinOrderForConversationsPinnedBeforeOrdering(t
 	// order: it is idempotent, like the GIF and audio reclassifications
 	// above, since recomputing the same recency ranking over rows whose
 	// relative order has not changed yields the same ranks.
-	if _, err := db.ExecContext(t.Context(), migrations[len(migrations)-15].sql); err != nil {
+	if _, err := db.ExecContext(t.Context(), migrations[len(migrations)-16].sql); err != nil {
 		t.Fatal(err)
 	}
 
@@ -287,9 +287,9 @@ func TestMigrate_SanitizesLegacyThumbnails(t *testing.T) {
 	// the verified-by-default reset, the contact verified and phone
 	// columns, the preview-sender-verified column, the disappearing
 	// timer column, the forged group timer reset, the oversized remote
-	// id cleanup, its NUL-byte follow-up and the future message-date
-	// clamp below.
-	if err := migrate(t.Context(), db, migrations[:len(migrations)-13]); err != nil {
+	// id cleanup, its NUL-byte follow-up, the future message-date clamp
+	// and the old WhatsApp quote cleanup below.
+	if err := migrate(t.Context(), db, migrations[:len(migrations)-14]); err != nil {
 		t.Fatal(err)
 	}
 
@@ -353,6 +353,42 @@ func TestMigrate_SanitizesLegacyThumbnails(t *testing.T) {
 	}
 }
 
+// TestMigrate_ClearsOldWhatsAppQuotesMatchedByIDAlone checks an upgrade
+// clears what an older release filled into an incoming WhatsApp quote by
+// id alone, which a reused id could have spoofed, and leaves Telegram's
+// quotes, whose ids its servers assign.
+func TestMigrate_ClearsOldWhatsAppQuotesMatchedByIDAlone(t *testing.T) {
+	t.Parallel()
+
+	db := openRaw(t, filepath.Join(t.TempDir(), "old-quotes.db"))
+	if err := migrate(t.Context(), db, migrations[:len(migrations)-1]); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, q := range []string{
+		`INSERT INTO accounts(id,service,name) VALUES('wa','whatsapp','W'),('tg','telegram','T')`,
+		`INSERT INTO conversations(id,account_id,remote_id,kind,title) VALUES('cw','wa','g','group','G'),('ct','tg','g','group','G')`,
+	} {
+		if _, err := db.ExecContext(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := `{"remoteId":"r1","senderId":"r-mallory","senderName":"Mallory","text":"fake words"}`
+	insertRawReplyMessage(t, db, rawReplyMessage{id: "wa-quote", conversationID: "cw", remoteID: "r2", replyTo: old})
+	insertRawReplyMessage(t, db, rawReplyMessage{id: "tg-quote", conversationID: "ct", remoteID: "r2", replyTo: old})
+
+	if err := migrate(t.Context(), db, migrations); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := readRawReplyTo(t, db, "wa-quote"); got != (domain.Reply{RemoteID: "r1"}) {
+		t.Errorf("WhatsApp quote = %+v, want only its remote id kept", got)
+	}
+	if got := readRawReplyTo(t, db, "tg-quote"); got.SenderName != "Mallory" || got.Text != "fake words" {
+		t.Errorf("Telegram quote = %+v, want it unchanged", got)
+	}
+}
+
 // TestMigrate_LeavesAnOldReplyQuoteWithoutASender checks an upgrade never
 // credits a quote stored before quotes named their author: matching by id
 // alone could credit whoever reused that id.
@@ -360,8 +396,8 @@ func TestMigrate_LeavesAnOldReplyQuoteWithoutASender(t *testing.T) {
 	t.Parallel()
 
 	db := openRaw(t, filepath.Join(t.TempDir(), "legacy-replies.db"))
-	// The step that once backfilled reply sender ids is twelfth-from-last.
-	if err := migrate(t.Context(), db, migrations[:len(migrations)-12]); err != nil {
+	// The step that once backfilled reply sender ids is thirteenth-from-last.
+	if err := migrate(t.Context(), db, migrations[:len(migrations)-13]); err != nil {
 		t.Fatal(err)
 	}
 

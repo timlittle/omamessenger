@@ -23,7 +23,7 @@ func TestMigrate_ClampsStoredMessageDatesASenderClaimedWereInTheFuture(t *testin
 	t.Parallel()
 
 	db := openRaw(t, filepath.Join(t.TempDir(), "future-dates.db"))
-	if err := migrate(t.Context(), db, migrations[:len(migrations)-1]); err != nil {
+	if err := migrate(t.Context(), db, migrations[:len(migrations)-2]); err != nil {
 		t.Fatal(err)
 	}
 
@@ -93,7 +93,7 @@ func TestMigrate_ClampsNegativeStoredMessageDates(t *testing.T) {
 	t.Parallel()
 
 	db := openRaw(t, filepath.Join(t.TempDir(), "negative-dates.db"))
-	if err := migrate(t.Context(), db, migrations[:len(migrations)-1]); err != nil {
+	if err := migrate(t.Context(), db, migrations[:len(migrations)-2]); err != nil {
 		t.Fatal(err)
 	}
 
@@ -118,7 +118,7 @@ func TestMigrate_ClampsAConversationsOwnActivityWhenItHasNoMessages(t *testing.T
 	t.Parallel()
 
 	db := openRaw(t, filepath.Join(t.TempDir(), "empty-conversation.db"))
-	if err := migrate(t.Context(), db, migrations[:len(migrations)-1]); err != nil {
+	if err := migrate(t.Context(), db, migrations[:len(migrations)-2]); err != nil {
 		t.Fatal(err)
 	}
 
