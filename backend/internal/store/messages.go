@@ -129,6 +129,11 @@ func (s *Store) resolveReply(ctx context.Context, m domain.Message) domain.Messa
 	if err != nil {
 		return m
 	}
+	// A sender can reuse an id this device never stored, so a quote that
+	// names its author only matches a message from that author.
+	if m.ReplyTo.SenderID != "" && quoted.SenderID != m.ReplyTo.SenderID {
+		return m
+	}
 
 	reply := *m.ReplyTo
 	reply.SenderID = quoted.SenderID

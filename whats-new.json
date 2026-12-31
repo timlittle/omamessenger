@@ -4,7 +4,8 @@
       "version": "0.3.11",
       "date": "2026-12-30",
       "changes": [
-        "A scheduled message edited or postponed just as it was due sends the latest version, at its new time"
+        "A scheduled message edited or postponed just as it was due sends the latest version, at its new time",
+        "A WhatsApp reply can no longer show someone else's message as the one it quotes"
       ]
     },
     {

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/types"
 )
 
 func TestReplyTo_ReportsTheQuotedStanzaOrNil(t *testing.T) {
@@ -19,6 +20,31 @@ func TestReplyTo_ReportsTheQuotedStanzaOrNil(t *testing.T) {
 	plain := message(t.Context(), newFakeDevice(), testInfo(), &waE2E.Message{Conversation: strPtr("hi")}, nil)
 	if plain.ReplyTo != nil {
 		t.Errorf("message.ReplyTo = %+v, want nil for a message that answers nothing", plain.ReplyTo)
+	}
+}
+
+// TestReplyTo_NamesTheQuotedAuthorWhatsAppReports checks the quote keeps
+// the author WhatsApp names (the user's own messages as "self"), so the
+// store can refuse a stored message that only reuses the quoted id.
+func TestReplyTo_NamesTheQuotedAuthorWhatsAppReports(t *testing.T) {
+	t.Parallel()
+
+	dev := newFakeDevice()
+	dev.selfJID = types.NewJID("15550000000", types.DefaultUserServer)
+
+	for name, tc := range map[string]struct{ participant, want string }{
+		"someone else": {"15552222222@s.whatsapp.net", "15552222222@s.whatsapp.net"},
+		"the user":     {"15550000000@s.whatsapp.net", "self"},
+		"no author":    {"", ""},
+	} {
+		got := message(t.Context(), dev, testInfo(), &waE2E.Message{
+			ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: strPtr("sure"), ContextInfo: &waE2E.ContextInfo{
+				StanzaID: strPtr("Q1"), Participant: strPtr(tc.participant),
+			}},
+		}, nil)
+		if got.ReplyTo == nil || got.ReplyTo.SenderID != tc.want {
+			t.Errorf("%s: ReplyTo = %+v, want SenderID %q", name, got.ReplyTo, tc.want)
+		}
 	}
 }
 

@@ -115,7 +115,7 @@ func message(ctx context.Context, dev device, info types.MessageInfo, raw *waE2E
 	out := domain.Message{
 		RemoteID: info.ID, Text: text,
 		Outgoing: info.IsFromMe, Status: domain.StatusReceived, Created: info.Timestamp.UnixMilli(),
-		Media: messageMedia, ReplyTo: replyTo(contextInfo(content), info.Chat),
+		Media: messageMedia, ReplyTo: replyTo(ctx, dev, contextInfo(content), info.Chat),
 		Mentions: mentions, MentionsMe: mentionsMe,
 		ViewOnce:    viewOnce,
 		ExpireAfter: int64(contextInfo(content).GetExpiration()),

@@ -177,10 +177,10 @@ var migrations = []migrationStep{
 	// Re-sanitizes a thumbnail stored before imagesafe.Sanitize existed,
 	// or clears it when it fails that check (see sanitizeLegacyThumbnails).
 	{repair: sanitizeLegacyThumbnails},
-	// Backfills a reply quote's sender id for one stored before it kept
-	// its own copy (see domain.Reply.SenderID), the same way resolveReply
-	// resolves a new reply, within its own conversation only.
-	{repair: backfillReplySenderIDs},
+	// Once backfilled old reply quotes' sender ids by remote id alone, which
+	// could credit whoever reused that id. Now does nothing; kept so later
+	// steps keep their version numbers.
+	{sql: `SELECT 1;`},
 	// Whether a message's sender name and a conversation's title are
 	// verified, rather than a bare self-chosen name (see
 	// domain.Message.SenderVerified). A row stored before this column

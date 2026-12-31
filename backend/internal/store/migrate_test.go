@@ -353,80 +353,27 @@ func TestMigrate_SanitizesLegacyThumbnails(t *testing.T) {
 	}
 }
 
-// TestMigrate_BackfillsReplySenderID confirms the migration that fills
-// in a reply quote's own stored sender id, added so RefreshSenderName
-// can scope a name correction to the sender who actually sent the
-// quoted message instead of trusting a message's remote id, which is
-// only unique within one conversation (see sendernames.go and
-// docs/decisions.md). A quote resolves against the quoted message
-// stored in its own conversation; one whose remote id only exists in
-// a different conversation is left with no sender id at all, exactly
-// as an unresolved reply already is, rather than guessed from the
-// wrong conversation's message.
-func TestMigrate_BackfillsReplySenderID(t *testing.T) {
+// TestMigrate_LeavesAnOldReplyQuoteWithoutASender checks an upgrade never
+// credits a quote stored before quotes named their author: matching by id
+// alone could credit whoever reused that id.
+func TestMigrate_LeavesAnOldReplyQuoteWithoutASender(t *testing.T) {
 	t.Parallel()
 
 	db := openRaw(t, filepath.Join(t.TempDir(), "legacy-replies.db"))
-	// The reply sender id backfill is eleventh-from-last, appended after
-	// the thumbnail repair above and before the sender/title verified
-	// columns, the conversation phone column, the verified-by-default
-	// reset, the contact verified and phone columns, the
-	// preview-sender-verified column, the disappearing timer column,
-	// the forged group timer reset, the oversized remote id cleanup, its
-	// NUL-byte follow-up and the future message-date clamp.
+	// The step that once backfilled reply sender ids is twelfth-from-last.
 	if err := migrate(t.Context(), db, migrations[:len(migrations)-12]); err != nil {
 		t.Fatal(err)
 	}
 
-	insertRawReplyMessage(t, db, rawReplyMessage{id: "quoted", conversationID: "c1", remoteID: "r1", senderID: "r-alex"})
-	insertRawReplyMessage(t, db, rawReplyMessage{id: "resolvable", conversationID: "c1", remoteID: "r2", replyTo: `{"remoteId":"r1"}`})
-	insertRawReplyMessage(t, db, rawReplyMessage{id: "already-set", conversationID: "c1", remoteID: "r3", replyTo: `{"remoteId":"r1","senderId":"r-someone-else"}`})
-	// "other-chat" shares remote id "r1" with "quoted" above, but lives
-	// in a different conversation, c2 - exactly the natural collision
-	// (or a reused id) the fix must not cross.
-	insertRawReplyMessage(t, db, rawReplyMessage{id: "other-chat", conversationID: "c2", remoteID: "r1", senderID: "r-other-chat-sender"})
-	insertRawReplyMessage(t, db, rawReplyMessage{id: "cross-conversation-quote", conversationID: "c2", remoteID: "r4", replyTo: `{"remoteId":"r1"}`})
-	insertRawReplyMessage(t, db, rawReplyMessage{id: "truly-unresolvable", conversationID: "c3", remoteID: "r5", replyTo: `{"remoteId":"no-such-message"}`})
+	insertRawReplyMessage(t, db, rawReplyMessage{id: "quoted", conversationID: "c1", remoteID: "r1", senderID: "r-mallory"})
+	insertRawReplyMessage(t, db, rawReplyMessage{id: "old-quote", conversationID: "c1", remoteID: "r2", replyTo: `{"remoteId":"r1"}`})
 
 	if err := migrate(t.Context(), db, migrations); err != nil {
 		t.Fatal(err)
 	}
 
-	if got := readRawReplyTo(t, db, "resolvable"); got.SenderID != "r-alex" {
-		t.Errorf("resolvable quote's SenderID = %q, want it resolved within its own conversation, r-alex", got.SenderID)
-	}
-
-	if got := readRawReplyTo(t, db, "already-set"); got.SenderID != "r-someone-else" {
-		t.Errorf("already-set quote's SenderID = %q, want it left alone", got.SenderID)
-	}
-
-	// "cross-conversation-quote" is in c2, which has its own message
-	// under remote id "r1" ("other-chat"): it must resolve to that
-	// message's own sender, never to "quoted"'s sender in c1, even
-	// though both conversations share the same remote id.
-	if got := readRawReplyTo(t, db, "cross-conversation-quote"); got.SenderID != "r-other-chat-sender" {
-		t.Errorf("cross-conversation-quote's SenderID = %q, want it resolved within its own conversation c2, r-other-chat-sender, never c1's r-alex", got.SenderID)
-	}
-
-	if got := readRawReplyTo(t, db, "truly-unresolvable"); got.SenderID != "" {
-		t.Errorf("truly-unresolvable quote's SenderID = %q, want it left empty", got.SenderID)
-	}
-
-	// Idempotent: re-running the backfill directly, bypassing migrate's
-	// own version gate, must not touch an already-backfilled row again.
-	tx, err := db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := backfillReplySenderIDs(t.Context(), tx); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-
-	if got := readRawReplyTo(t, db, "resolvable"); got.SenderID != "r-alex" {
-		t.Errorf("re-running the backfill changed resolvable's SenderID: %q, want r-alex", got.SenderID)
+	if got := readRawReplyTo(t, db, "old-quote"); got.SenderID != "" {
+		t.Errorf("old quote's SenderID = %q, want it left empty", got.SenderID)
 	}
 }
 

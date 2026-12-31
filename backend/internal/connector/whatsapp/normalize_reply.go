@@ -4,6 +4,8 @@ package whatsapp
 // reply reference, scoped to the chat it actually belongs to.
 
 import (
+	"context"
+
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 
@@ -18,19 +20,34 @@ import (
 // a message from a different chat, naming it in ctx's RemoteJID: such
 // a quote is left unresolved, rather than risk looking its id up
 // against chat's own history and showing whichever unrelated message
-// happens to share it.
-func replyTo(ctx *waE2E.ContextInfo, chat types.JID) *domain.Reply {
-	id := ctx.GetStanzaID()
+// happens to share it. The reply also names the quoted author WhatsApp
+// reports, so the store only fills it in from that author's message.
+func replyTo(ctx context.Context, dev device, info *waE2E.ContextInfo, chat types.JID) *domain.Reply {
+	id := info.GetStanzaID()
 	if id == "" {
 		return nil
 	}
 
-	if remote := ctx.GetRemoteJID(); remote != "" {
+	if remote := info.GetRemoteJID(); remote != "" {
 		quotedChat, err := types.ParseJID(remote)
 		if err != nil || remoteID(quotedChat) != remoteID(chat) {
 			return nil
 		}
 	}
 
-	return &domain.Reply{RemoteID: id}
+	return &domain.Reply{RemoteID: id, SenderID: quotedAuthor(ctx, dev, info.GetParticipant())}
+}
+
+// quotedAuthor is the sender id a stored message by participant carries:
+// "self" for the user's own, or "" when WhatsApp names no valid author.
+func quotedAuthor(ctx context.Context, dev device, participant string) string {
+	jid, err := types.ParseJID(participant)
+	if participant == "" || err != nil {
+		return ""
+	}
+	if dev.isSelfChat(ctx, jid) {
+		return "self"
+	}
+
+	return remoteID(jid)
 }
