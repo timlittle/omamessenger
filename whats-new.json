@@ -6,7 +6,8 @@
       "changes": [
         "A scheduled message edited or postponed just as it was due sends the latest version, at its new time",
         "A WhatsApp reply can no longer show someone else's message as the one it quotes",
-        "A group chat still open when the window is reopened shows who sent each message"
+        "A group chat still open when the window is reopened shows who sent each message",
+        "A link in a message with right-to-left text asks before opening, showing where it really goes"
       ]
     },
     {

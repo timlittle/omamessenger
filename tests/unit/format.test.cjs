@@ -329,6 +329,17 @@ test('messageLinkAnchors flags a span link suspicious when its address carries a
   assert.strictEqual(anchors[0].suspicious, true);
 });
 
+// Right-to-left text anywhere in the message can lay a Latin label out
+// right to left too, swapping "93.184.216.34/accounts.google.com" into
+// what reads as accounts.google.com, so the link must ask first.
+test('messageLinkAnchors flags a span link suspicious when the text around it is right-to-left', () => {
+  const label = '93.184.216.34/accounts.google.com';
+  const text = String.fromCodePoint(0x05E9, 0x05DC, 0x05D5, 0x05DD) + ' ' + label;
+  const spans = [{ kind: 'link', start: text.length - label.length, end: text.length, url: 'https://93.184.216.34/accounts.google.com' }];
+  const anchors = Format.messageLinkAnchors(text, [], spans);
+  assert.strictEqual(anchors[0].suspicious, true);
+});
+
 test('messageLinkAnchors flags a span link suspicious when a narrow space right after it continues with more URL-shaped text', () => {
   const narrowSpace = String.fromCharCode(0x202f);
   const label = 'https://evil.example';

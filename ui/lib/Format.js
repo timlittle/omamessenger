@@ -740,13 +740,13 @@ function linkLabelInfo(text, link, continues, hiddenCharAnywhere, cache) {
   // regex's natural stopping point), so both ends are checked
   // unconditionally: URL text running into either end, or a narrow
   // space with more URL-shaped text past it, means the span is part
-  // of a longer URL (see linkify's own matching checks). A span's
-  // label and address are set separately by the sender, so either
-  // one can carry an RTL letter.
+  // of a longer URL (see linkify's own matching checks). Any RTL letter
+  // in the message, not only in the label or address the sender set,
+  // can lay the label out right to left and reorder what it shows.
   const cutAfter = continues[link.end] || cutByHairSpace(text, link.end, continues);
   const cutBefore = (link.start > 0 && URL_TOKEN_CHAR.test(text[link.start - 1])) || cutByHairSpaceBefore(text, link.start);
   const suspicious = hiddenCharAnywhere || cutAfter || cutBefore ||
-    HIDDEN_CHAR_IN_LABEL.test(displayText) || RTL_LETTER.test(displayText) || RTL_LETTER.test(link.url);
+    HIDDEN_CHAR_IN_LABEL.test(displayText) || RTL_LETTER.test(text) || RTL_LETTER.test(link.url);
 
   const info = { displayText, suspicious };
   if (cache) {
