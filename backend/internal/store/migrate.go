@@ -278,12 +278,13 @@ var migrations = []migrationStep{
 	// ingest and scanMessage's own returned value, never the stored row
 	// itself (see clampdates.go).
 	{repair: clampStoredMessageDates},
-	// Older releases filled an incoming WhatsApp quote's author and text by
-	// the quoted id alone, which a sender can reuse. Those can't be checked
-	// now, so only the quoted id is kept. Telegram's ids come from its servers.
+	// Older releases filled a WhatsApp quote's author and text by the quoted
+	// id alone, which a sender can reuse, including on the user's own replies
+	// from their phone. Those can't be checked now, so only the quoted id is
+	// kept. Telegram's ids come from its servers.
 	{sql: `UPDATE messages
 		SET reply_to = json_remove(reply_to, '$.senderId', '$.senderName', '$.text')
-		WHERE reply_to <> '' AND json_valid(reply_to) AND outgoing = 0
+		WHERE reply_to <> '' AND json_valid(reply_to)
 			AND conversation_id IN (SELECT c.id FROM conversations c
 				JOIN accounts a ON a.id = c.account_id WHERE a.service = 'whatsapp');`},
 }

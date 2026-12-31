@@ -354,7 +354,7 @@ func TestMigrate_SanitizesLegacyThumbnails(t *testing.T) {
 }
 
 // TestMigrate_ClearsOldWhatsAppQuotesMatchedByIDAlone checks an upgrade
-// clears what an older release filled into an incoming WhatsApp quote by
+// clears what an older release filled into any WhatsApp quote by
 // id alone, which a reused id could have spoofed, and leaves Telegram's
 // quotes, whose ids its servers assign.
 func TestMigrate_ClearsOldWhatsAppQuotesMatchedByIDAlone(t *testing.T) {
@@ -375,14 +375,17 @@ func TestMigrate_ClearsOldWhatsAppQuotesMatchedByIDAlone(t *testing.T) {
 	}
 	old := `{"remoteId":"r1","senderId":"r-mallory","senderName":"Mallory","text":"fake words"}`
 	insertRawReplyMessage(t, db, rawReplyMessage{id: "wa-quote", conversationID: "cw", remoteID: "r2", replyTo: old})
+	insertRawReplyMessage(t, db, rawReplyMessage{id: "wa-own-quote", conversationID: "cw", remoteID: "r3", replyTo: old, outgoing: true})
 	insertRawReplyMessage(t, db, rawReplyMessage{id: "tg-quote", conversationID: "ct", remoteID: "r2", replyTo: old})
 
 	if err := migrate(t.Context(), db, migrations); err != nil {
 		t.Fatal(err)
 	}
 
-	if got := readRawReplyTo(t, db, "wa-quote"); got != (domain.Reply{RemoteID: "r1"}) {
-		t.Errorf("WhatsApp quote = %+v, want only its remote id kept", got)
+	for _, id := range []string{"wa-quote", "wa-own-quote"} {
+		if got := readRawReplyTo(t, db, id); got != (domain.Reply{RemoteID: "r1"}) {
+			t.Errorf("WhatsApp quote %s = %+v, want only its remote id kept", id, got)
+		}
 	}
 	if got := readRawReplyTo(t, db, "tg-quote"); got.SenderName != "Mallory" || got.Text != "fake words" {
 		t.Errorf("Telegram quote = %+v, want it unchanged", got)
@@ -449,6 +452,7 @@ func TestStaleQuotes_SkipsAnUnparsableReplyToJSON(t *testing.T) {
 // reply was stored under before domain.Reply.SenderID existed.
 type rawReplyMessage struct {
 	id, conversationID, remoteID, senderID, replyTo string
+	outgoing                                        bool
 }
 
 // insertRawReplyMessage inserts a minimal message row from m.
@@ -456,7 +460,7 @@ func insertRawReplyMessage(t *testing.T, db *sql.DB, m rawReplyMessage) {
 	t.Helper()
 
 	_, err := db.ExecContext(t.Context(), `INSERT INTO messages(id,conversation_id,remote_id,sender_id,text,outgoing,status,created,reply_to)
-		VALUES(?,?,?,?,'reply',0,'received',1,?)`, m.id, m.conversationID, m.remoteID, m.senderID, m.replyTo)
+		VALUES(?,?,?,?,'reply',?,'received',1,?)`, m.id, m.conversationID, m.remoteID, m.senderID, m.outgoing, m.replyTo)
 	if err != nil {
 		t.Fatal(err)
 	}
