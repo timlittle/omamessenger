@@ -353,11 +353,11 @@ func TestMigrate_SanitizesLegacyThumbnails(t *testing.T) {
 	}
 }
 
-// TestMigrate_ClearsOldWhatsAppQuotesMatchedByIDAlone checks an upgrade
-// clears what an older release filled into any WhatsApp quote by
-// id alone, which a reused id could have spoofed, and leaves Telegram's
-// quotes, whose ids its servers assign.
-func TestMigrate_ClearsOldWhatsAppQuotesMatchedByIDAlone(t *testing.T) {
+// TestMigrate_ClearsOldQuotesMatchedByIDAlone checks an upgrade clears
+// what an older release filled into a quote by id alone: a reused
+// WhatsApp id, or a Telegram post number from another chat, could have
+// spoofed it.
+func TestMigrate_ClearsOldQuotesMatchedByIDAlone(t *testing.T) {
 	t.Parallel()
 
 	db := openRaw(t, filepath.Join(t.TempDir(), "old-quotes.db"))
@@ -382,13 +382,10 @@ func TestMigrate_ClearsOldWhatsAppQuotesMatchedByIDAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, id := range []string{"wa-quote", "wa-own-quote"} {
+	for _, id := range []string{"wa-quote", "wa-own-quote", "tg-quote"} {
 		if got := readRawReplyTo(t, db, id); got != (domain.Reply{RemoteID: "r1"}) {
-			t.Errorf("WhatsApp quote %s = %+v, want only its remote id kept", id, got)
+			t.Errorf("quote %s = %+v, want only its remote id kept", id, got)
 		}
-	}
-	if got := readRawReplyTo(t, db, "tg-quote"); got.SenderName != "Mallory" || got.Text != "fake words" {
-		t.Errorf("Telegram quote = %+v, want it unchanged", got)
 	}
 }
 
