@@ -108,7 +108,7 @@ ShellRoot {
       onMediaWanted: id => root.wanted.push(id)
       onMediaOpen: id => root.opened.push(id)
       onReplyRequested: id => root.replied.push(id)
-      onQuoteOpened: remoteId => root.quoted.push(remoteId)
+      onQuoteOpened: quote => root.quoted.push(quote.remoteId)
       onReact: (id, emoji) => root.reacted.push(id + " " + emoji)
       onReactPickerRequested: id => root.pickerRequests.push(id)
       onVideoToggled: id => root.videoToggled.push(id)

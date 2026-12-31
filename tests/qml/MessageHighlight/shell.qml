@@ -90,7 +90,7 @@ ShellRoot {
           service.fakeMessage("m2", service.base - 1000, { text: "see https://example.com/offer" }),
           service.fakeMessage("m3", service.base - 2000, { outgoing: true, status: "failed", text: "oops" }),
           service.fakeMessage("m4", service.base - 3000, { media: { kind: "photo", width: 10, height: 10, thumb: "" } }),
-          service.fakeMessage("m5", service.base - 4000, { replyTo: { remoteId: "rm1", senderName: "Alex", text: "hi there" } })
+          service.fakeMessage("m5", service.base - 4000, { replyTo: { remoteId: "rm1", senderId: "s1", senderName: "Alex", text: "hi there" } })
         ] });
         return;
       }

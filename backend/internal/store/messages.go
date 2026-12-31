@@ -112,38 +112,6 @@ func alreadyExpired(m domain.Message) bool {
 	return m.ExpiresAt > 0 && m.ExpiresAt <= time.Now().UnixMilli()
 }
 
-// resolveReply fills a reply's quoted sender id, name and excerpt from
-// the message it answers, when the caller did not already supply all
-// three. The lookup is scoped to m's own conversation, since a remote
-// id is only unique within one. A quoted message not stored yet
-// leaves the reply as given.
-func (s *Store) resolveReply(ctx context.Context, m domain.Message) domain.Message {
-	if m.ReplyTo == nil || m.ReplyTo.RemoteID == "" {
-		return m
-	}
-	if m.ReplyTo.SenderID != "" && m.ReplyTo.SenderName != "" && m.ReplyTo.Text != "" {
-		return m
-	}
-
-	quoted, err := s.MessageByRemote(ctx, m.ConversationID, m.ReplyTo.RemoteID)
-	if err != nil {
-		return m
-	}
-	// A sender can reuse an id this device never stored, so a quote that
-	// names its author only matches a message from that author.
-	if m.ReplyTo.SenderID != "" && quoted.SenderID != m.ReplyTo.SenderID {
-		return m
-	}
-
-	reply := *m.ReplyTo
-	reply.SenderID = quoted.SenderID
-	reply.SenderName = quoted.SenderName
-	reply.Text = domain.Excerpt(quoted.Text)
-	m.ReplyTo = &reply
-
-	return m
-}
-
 // sameSender reports whether m's sender and direction match an
 // already-stored message's, so a second sender cannot attach media to
 // another sender's message by reusing its remote id.

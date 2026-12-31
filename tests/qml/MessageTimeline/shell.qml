@@ -260,12 +260,12 @@ ShellRoot {
     }
 
     timeline.upsert(Object.assign(root.message("m80", 80), { remoteId: "r80" }), false);
-    if (timeline.localIdForRemote("r80") !== "m80") {
-      Check.fail("localIdForRemote did not find the message by its remote id");
+    if (timeline.localIdForQuote({ remoteId: "r80", senderId: "s" }) !== "m80") {
+      Check.fail("localIdForQuote did not find the message by its remote id and author");
       return;
     }
-    if (timeline.localIdForRemote("missing") !== "") {
-      Check.fail("localIdForRemote did not return \"\" for an unknown remote id");
+    if (timeline.localIdForQuote({ remoteId: "missing", senderId: "s" }) !== "") {
+      Check.fail("localIdForQuote did not return \"\" for an unknown remote id");
       return;
     }
 

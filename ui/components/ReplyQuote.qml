@@ -13,8 +13,9 @@ Item {
   // excerpt), as the helper sends it.
   required property var reply
 
-  // opened reports the quoted message's remote id, to scroll to it.
-  signal opened(string remoteId)
+  // opened reports the quote (its remote id and checked author), to
+  // scroll to the message it points at.
+  signal opened(var quote)
 
   implicitWidth: Style.space(280)
   implicitHeight: column.implicitHeight + Theme.spacing.xs * 2
@@ -66,6 +67,6 @@ Item {
   MouseArea {
     anchors.fill: parent
     cursorShape: Qt.PointingHandCursor
-    onClicked: root.opened(root.reply.remoteId)
+    onClicked: root.opened(root.reply)
   }
 }

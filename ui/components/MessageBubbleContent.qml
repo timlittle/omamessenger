@@ -71,7 +71,7 @@ Column {
   // every video reads.
   signal videoMuteToggled()
   // quoteOpened asks the caller to scroll to the message this one quotes.
-  signal quoteOpened(string remoteId)
+  signal quoteOpened(var quote)
   // voted asks the caller to cast optionIds as the user's vote in this
   // message's poll.
   signal voted(var optionIds)
@@ -97,7 +97,7 @@ Column {
     width: Math.min(implicitWidth, root.maxTextWidth)
     visible: !!root.quote
     reply: root.quote ? root.quote : ({})
-    onOpened: remoteId => root.quoteOpened(remoteId)
+    onOpened: quote => root.quoteOpened(quote)
   }
 
   TextEdit {

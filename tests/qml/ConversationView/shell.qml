@@ -264,10 +264,10 @@ ShellRoot {
     delegateItem.replyRequested("m0");
     if (replied !== "m0") return Check.fail("replyRequested was not relayed to the view's signal");
 
-    let quoted = "";
-    view.quoteOpened.connect((remoteId) => { quoted = remoteId; });
-    delegateItem.quoteOpened("r9");
-    if (quoted !== "r9") return Check.fail("quoteOpened was not relayed to the view's signal");
+    let quoted = null;
+    view.quoteOpened.connect((quote) => { quoted = quote; });
+    delegateItem.quoteOpened({ remoteId: "r9", senderId: "s" });
+    if (!quoted || quoted.remoteId !== "r9" || quoted.senderId !== "s") return Check.fail("quoteOpened was not relayed to the view's signal with its quote");
 
     return root.checkScrollToMessage();
   }

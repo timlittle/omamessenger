@@ -157,10 +157,7 @@ QtObject {
   // replies to, if loaded, and scrolls to it.
   function goToQuote(timeline: var): void {
     const message = timeline.find(root.highlightedId);
-    const quote = message ? Timeline.replyTo(message) : null;
-    if (!quote || !quote.remoteId) return;
-
-    const id = timeline.localIdForRemote(quote.remoteId);
+    const id = message ? timeline.localIdForQuote(Timeline.replyTo(message)) : "";
     if (!id) return;
 
     root._jumpId = "";

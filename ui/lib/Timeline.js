@@ -354,6 +354,16 @@ function media(item) {
   return readJsonField(item, 'media', null);
 }
 
+// quoteTarget is the id of the loaded row a quote points at, or '': it
+// must have the quoted id and the author the helper checked, since a
+// sender can reuse another message's id.
+function quoteTarget(rows, quote) {
+  if (!quote || !quote.remoteId || !quote.senderId) return '';
+
+  const row = rows.find((m) => m.remoteId === quote.remoteId && (m.outgoing ? 'self' : m.senderId) === quote.senderId);
+  return row ? row.id : '';
+}
+
 // replyTo reads a row's quoted message, or null when it answers nothing.
 // It also accepts a message as the helper sends it.
 function replyTo(item) {

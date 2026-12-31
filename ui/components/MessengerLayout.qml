@@ -332,7 +332,7 @@ Item {
       onReplyCanceled: root.composerController.cancelReply()
       onEditCanceled: root.composerController.cancelEdit()
       onScheduledEditCanceled: root.composerController.cancelScheduledEdit()
-      onQuoteOpened: remoteId => root.conversationController.scrollToReply(remoteId)
+      onQuoteOpened: quote => root.conversationController.scrollToReply(quote)
       onFileAttached: path => root.composerController.attachFile(path)
       onAttachRequested: root.composerController.pickAttachFile()
       onAttachmentRemoveRequested: root.composerController.removeAttachment()

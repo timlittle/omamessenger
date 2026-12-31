@@ -7,25 +7,47 @@ import (
 	"github.com/timlittle/omamessenger/backend/internal/domain"
 )
 
-// TestAddMessage_LeavesAQuoteUnresolvedWhenAnotherSenderHoldsItsID covers a
-// group member reusing the id of a message this device never stored: a
-// reply quoting the real author must not show the reuser's name or text.
-func TestAddMessage_LeavesAQuoteUnresolvedWhenAnotherSenderHoldsItsID(t *testing.T) {
+// TestAddMessage_KeepsNoAuthorOnAQuoteThatFailsTheCheck covers a quote
+// whose named author doesn't match the stored message with its id, or
+// whose message isn't stored: the sender chose that author, so keeping it
+// would let a later name refresh label the quote with a real person's name.
+func TestAddMessage_KeepsNoAuthorOnAQuoteThatFailsTheCheck(t *testing.T) {
 	t.Parallel()
 
 	s, _ := openChatStore(t)
 	ctx := t.Context()
 	addMessages(t, s, domain.Message{ID: "reused", ConversationID: "chat", RemoteID: "1", SenderID: "r-mallory", Text: "fake words", SenderName: "Mallory", Created: 1})
 
+	for name, quoted := range map[string]string{"another sender's message": "1", "a message not stored": "missing"} {
+		reply, _, err := s.AddMessage(ctx, domain.Message{
+			ID: "reply-" + quoted, ConversationID: "chat", RemoteID: "2-" + quoted, Text: "sure", Created: 2,
+			ReplyTo: &domain.Reply{RemoteID: quoted, SenderID: "r-alice"},
+		})
+		if err != nil {
+			t.Fatalf("%s: AddMessage: %v", name, err)
+		}
+		if reply.ReplyTo == nil || *reply.ReplyTo != (domain.Reply{RemoteID: quoted}) {
+			t.Errorf("%s: reply.ReplyTo = %+v, want only the quoted id", name, reply.ReplyTo)
+		}
+	}
+}
+
+// TestAddMessage_FillsAQuoteOfTheUsersOwnMessage checks a quote naming the
+// user ("self") matches their own message, which, sent from this app, is
+// stored with no sender id of its own.
+func TestAddMessage_FillsAQuoteOfTheUsersOwnMessage(t *testing.T) {
+	t.Parallel()
+
+	s, _ := openChatStore(t)
+	ctx := t.Context()
+	addMessages(t, s, domain.Message{ID: "mine", ConversationID: "chat", RemoteID: "1", Outgoing: true, Text: "my words", SenderName: "You", Created: 1})
+
 	reply, _, err := s.AddMessage(ctx, domain.Message{
 		ID: "reply", ConversationID: "chat", RemoteID: "2", Text: "sure", Created: 2,
-		ReplyTo: &domain.Reply{RemoteID: "1", SenderID: "r-alice"},
+		ReplyTo: &domain.Reply{RemoteID: "1", SenderID: "self"},
 	})
-	if err != nil {
-		t.Fatalf("AddMessage: %v", err)
-	}
-	if reply.ReplyTo == nil || reply.ReplyTo.SenderID != "r-alice" || reply.ReplyTo.SenderName != "" || reply.ReplyTo.Text != "" {
-		t.Errorf("reply.ReplyTo = %+v, want it credited to r-alice with nothing taken from Mallory's message", reply.ReplyTo)
+	if err != nil || reply.ReplyTo == nil || reply.ReplyTo.SenderID != "self" || reply.ReplyTo.Text != "my words" {
+		t.Errorf("AddMessage = %+v, %v; want the user's own quoted text, credited to self", reply.ReplyTo, err)
 	}
 }
 

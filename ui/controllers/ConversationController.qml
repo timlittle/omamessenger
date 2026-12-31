@@ -362,9 +362,9 @@ Item {
   }
 
   // scrollToReply asks the caller to scroll to the message a reply
-  // quotes, by the remote id Telegram gave it, when it is loaded.
-  function scrollToReply(remoteId: string): void {
-    const id = timeline.localIdForRemote(remoteId);
+  // quotes, when it is loaded and from the quoted author.
+  function scrollToReply(quote: var): void {
+    const id = timeline.localIdForQuote(quote);
     if (id) root.scrollToMessageRequested(id);
   }
 

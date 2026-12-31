@@ -1181,3 +1181,24 @@ test('applyUpsert caps a 100000-message flood even while every upsert protects t
   assert.strictEqual(Object.keys(index).length, Timeline.MAX_LOADED_ROWS);
   assert.strictEqual(index[protectId], undefined, 'the protected row should have fallen out of the index once the flood aged it past the cap');
 });
+
+// A quote jumps only to a loaded message with its id and its named author,
+// so a message reusing the id, or a quote with no checked author, goes nowhere.
+test('quoteTarget finds only the quoted id from the quoted author', () => {
+  const rows = [
+    { id: 'a', remoteId: 'r1', senderId: 'alice', outgoing: false },
+    { id: 'm', remoteId: 'r2', senderId: '', outgoing: true },
+  ];
+  const cases = [
+    [{ remoteId: 'r1', senderId: 'alice' }, 'a'],
+    [{ remoteId: 'r2', senderId: 'self' }, 'm'],
+    [{ remoteId: 'r1', senderId: 'mallory' }, ''],
+    [{ remoteId: 'r1' }, ''],
+    [{ remoteId: 'r1', senderId: '' }, ''],
+    [{ remoteId: 'missing', senderId: 'alice' }, ''],
+    [null, ''],
+  ];
+  for (const [quote, want] of cases) {
+    assert.strictEqual(Timeline.quoteTarget(rows, quote), want, JSON.stringify(quote));
+  }
+});

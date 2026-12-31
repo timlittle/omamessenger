@@ -182,8 +182,8 @@ Item {
   // own edit in progress, leaving it queued unchanged.
   signal scheduledEditCanceled()
   // quoteOpened asks the caller to scroll to the message a reply quotes,
-  // by the remote id the quote carries.
-  signal quoteOpened(string remoteId)
+  // by the quote's remote id and checked author.
+  signal quoteOpened(var quote)
   // fileAttached reports a file the portal's own file chooser picked
   // for the composer's attach button.
   signal fileAttached(string path)
@@ -407,7 +407,7 @@ Item {
           onMediaRetry: id => root.mediaRetry(id)
           onMediaOpen: id => root.mediaOpen(id)
           onReplyRequested: id => root.replyRequested(id)
-          onQuoteOpened: remoteId => root.quoteOpened(remoteId)
+          onQuoteOpened: quote => root.quoteOpened(quote)
           onReact: (id, emoji) => root.react(id, emoji)
           onReactPickerRequested: id => root.reactPickerRequested(id)
           onDeleteRequested: id => root.deleteRequested(id)

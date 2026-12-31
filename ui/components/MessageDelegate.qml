@@ -117,7 +117,7 @@ Item {
   // replyRequested asks the caller to start replying to this message.
   signal replyRequested(string id)
   // quoteOpened asks the caller to scroll to the message this one quotes.
-  signal quoteOpened(string remoteId)
+  signal quoteOpened(var quote)
   // react asks the caller to toggle this message's reaction with emoji.
   signal react(string id, string emoji)
   // reactPickerRequested asks the caller to open the emoji picker for
@@ -298,7 +298,7 @@ Item {
           onMediaOpen: root.mediaOpen(root.message.id)
           onVideoToggled: root.videoToggled(root.message.id)
           onVideoMuteToggled: root.videoMuteToggled(root.message.id)
-          onQuoteOpened: remoteId => root.quoteOpened(remoteId)
+          onQuoteOpened: quote => root.quoteOpened(quote)
           onVoted: optionIds => root.voted(root.message.id, optionIds)
           onLinkOpenRequested: (url, displayText, suspicious) => root.linkOpenRequested(url, displayText, suspicious)
         }

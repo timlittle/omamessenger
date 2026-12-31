@@ -197,11 +197,10 @@ Item {
     return at !== undefined ? messagesModel.get(at) : null;
   }
 
-  // localIdForRemote returns the loaded message id whose remote id is
-  // remoteId, or "" when it is not loaded.
-  function localIdForRemote(remoteId: string): string {
-    const row = root._snapshot().find((m) => m.remoteId === remoteId);
-    return row ? row.id : "";
+  // localIdForQuote returns the loaded message id a reply quote points at,
+  // or "" when it is not loaded or its author can't be matched.
+  function localIdForQuote(quote: var): string {
+    return Timeline.quoteTarget(root._snapshot(), quote);
   }
 
   // mediaPath returns where a message's downloaded media is, or "".
