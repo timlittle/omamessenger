@@ -856,9 +856,16 @@ Item {
     }
   }
 
+  // A restored chat's page can load before the list says it is a group,
+  // so sender names are recomputed whenever that becomes known.
+  onIsGroupChanged: timeline.reannotate(root.isGroup)
+
   MessageTimeline {
     id: timeline
-    onInitialLoaded: highlight.applyInitial(timeline)
+    onInitialLoaded: {
+      timeline.reannotate(root.isGroup); // the page was annotated with isGroup as it was when requested
+      highlight.applyInitial(timeline);
+    }
   }
 
   MessageHighlight {

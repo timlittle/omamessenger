@@ -422,6 +422,12 @@ Item {
     root._reconcile();
   }
 
+  // reannotate recomputes every loaded row's annotation, for when the
+  // conversation turns out to be a group only after its page loaded.
+  function reannotate(isGroup: bool): void {
+    root.annotations = Timeline.annotate(root._snapshot(), isGroup, Date.now());
+  }
+
   // _snapshot copies the loaded messages, newest first.
   function _snapshot(): var {
     const out = [];
