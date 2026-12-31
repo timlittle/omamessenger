@@ -83,6 +83,22 @@ func TestCheckTopLevelBoxes(t *testing.T) {
 		"second box's size runs past the end": {boxes: func() [][]byte {
 			return [][]byte{rawBox("ftyp", 8, 0), rawBox("moov", 1000, 8)}
 		}, wantErr: true},
+		"free, skip and wide padding is fine": {boxes: func() [][]byte {
+			return [][]byte{rawBox("ftyp", 8, 0), rawBox("moov", 16, 8), rawBox("free", 8, 0), rawBox("skip", 8, 0), rawBox("wide", 8, 0), rawBox("mdat", 8, 0)}
+		}},
+		"a fragment box is refused": {boxes: func() [][]byte {
+			// mp4ff reads a moof in full and sizes slices from its sample counts.
+			return [][]byte{rawBox("ftyp", 8, 0), rawBox("moof", 16, 8), rawBox("moov", 16, 8), rawBox("mdat", 8, 0)}
+		}, wantErr: true},
+		"an unknown box is refused": {boxes: func() [][]byte {
+			return [][]byte{rawBox("ftyp", 8, 0), rawBox("uuid", 16, 8), rawBox("moov", 16, 8), rawBox("mdat", 8, 0)}
+		}, wantErr: true},
+		"oversized ftyp": {boxes: func() [][]byte {
+			return [][]byte{rawBox("ftyp", maxFtypBytes+8, maxFtypBytes), rawBox("moov", 16, 8), rawBox("mdat", 8, 0)}
+		}, wantErr: true},
+		"ftyp at exactly the cap is fine": {boxes: func() [][]byte {
+			return [][]byte{rawBox("ftyp", maxFtypBytes, maxFtypBytes-8), rawBox("moov", 16, 8), rawBox("mdat", 8, 0)}
+		}},
 	}
 
 	for name, tt := range tests {

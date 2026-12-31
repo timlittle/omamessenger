@@ -41,16 +41,19 @@ const maxRemuxAudioSampleBytes = 32 << 10
 // leaves roughly 4x that as headroom.
 const maxMoovBytes = 2 << 20
 
+// maxFtypBytes bounds an ftyp box's declared size, since mp4ff reads
+// it in full; ffmpeg writes one of a few dozen bytes.
+const maxFtypBytes = 4 << 10
+
 // maxTopLevelBoxes bounds how many top-level boxes
 // checkTopLevelBoxes walks before refusing: an ordinary faststart MP4
 // this package produces has four (ftyp, moov, free, mdat).
 const maxTopLevelBoxes = 8
 
 // checkTopLevelBoxes walks f's top-level boxes, reading only each
-// header and seeking past the body, refusing more than one moov box,
-// a moov over maxMoovBytes, more than maxTopLevelBoxes boxes, or any
-// box reaching past the file's end. openIntermediate rewinds f
-// afterwards.
+// header and seeking past the body, refusing a box checkBoxType
+// refuses, more than maxTopLevelBoxes boxes, or any box reaching past
+// the file's end. openIntermediate rewinds f afterwards.
 func checkTopLevelBoxes(f io.ReadSeeker) error {
 	fileSize, err := f.Seek(0, io.SeekEnd)
 	if err != nil {
@@ -74,7 +77,7 @@ func checkTopLevelBoxes(f io.ReadSeeker) error {
 		if err := checkBoxFitsFile(header, pos, fileSize); err != nil {
 			return err
 		}
-		if err := checkMoovSize(header, &moovCount); err != nil {
+		if err := checkBoxType(header, &moovCount); err != nil {
 			return err
 		}
 
@@ -98,20 +101,31 @@ func checkBoxFitsFile(header mp4.BoxHeader, pos, fileSize int64) error {
 	return nil
 }
 
-// checkMoovSize updates moovCount for header and refuses a second
-// moov box, or one over maxMoovBytes.
-func checkMoovSize(header mp4.BoxHeader, moovCount *int) error {
-	if header.Name != "moov" {
+// checkBoxType refuses any top-level box this package's own ffmpeg
+// settings never write, so mp4ff never parses one (a moof, say, which
+// it reads in full and sizes slices from). It also updates moovCount
+// and refuses a second moov, or an ftyp or moov over its cap: mp4ff
+// reads both in full, and skips only mdat and padding bodies.
+func checkBoxType(header mp4.BoxHeader, moovCount *int) error {
+	switch header.Name {
+	case "mdat", "free", "skip", "wide":
+		return nil
+	case "ftyp":
+		if header.Size > maxFtypBytes {
+			return fmt.Errorf("%w: ftyp box is %d bytes, more than %d allowed", ErrFailed, header.Size, maxFtypBytes)
+		}
+		return nil
+	case "moov":
+		*moovCount++
+		if *moovCount > 1 {
+			return fmt.Errorf("%w: more than one moov box", ErrFailed)
+		}
+		if header.Size > maxMoovBytes {
+			return fmt.Errorf("%w: moov box is %d bytes, more than %d allowed", ErrFailed, header.Size, maxMoovBytes)
+		}
 		return nil
 	}
-	*moovCount++
-	if *moovCount > 1 {
-		return fmt.Errorf("%w: more than one moov box", ErrFailed)
-	}
-	if header.Size > maxMoovBytes {
-		return fmt.Errorf("%w: moov box is %d bytes, more than %d allowed", ErrFailed, header.Size, maxMoovBytes)
-	}
-	return nil
+	return fmt.Errorf("%w: unexpected top-level box %q", ErrFailed, header.Name)
 }
 
 // remuxCaps bounds what remuxMP4 accepts from the sandboxed file it
