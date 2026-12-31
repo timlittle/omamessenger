@@ -162,6 +162,8 @@ Item {
   // or "spam"), for BlockConfirm to show the right title and wording.
   property bool blockConfirmOpen: false
   property string blockConfirmKind: "block"
+  // blockConfirmTitle names the chat the question acts on.
+  property string blockConfirmTitle: ""
 
   // _blockConfirmId is the conversation blockConfirmOpen's question
   // applies to, captured when it was asked so a list change in the
@@ -585,6 +587,7 @@ Item {
     if (!conversation || conversation.blocked) return;
 
     root._blockConfirmId = id;
+    root.blockConfirmTitle = conversation.title;
     root.blockConfirmKind = "block";
     root.blockConfirmOpen = true;
   }
@@ -612,9 +615,11 @@ Item {
   // chat, so it asks first, the same as blocking alone.
   function _askReportSpam(): void {
     const id = root._currentId();
-    if (!id || !root.findConversation(id)) return;
+    const conversation = id ? root.findConversation(id) : null;
+    if (!conversation) return;
 
     root._blockConfirmId = id;
+    root.blockConfirmTitle = conversation.title;
     root.blockConfirmKind = "spam";
     root.blockConfirmOpen = true;
   }

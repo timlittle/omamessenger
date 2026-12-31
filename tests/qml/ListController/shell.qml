@@ -1210,8 +1210,9 @@ ShellRoot {
     blockList.selectId("b1");
     blockList.run("chat.block");
 
-    if (!blockList.blockConfirmOpen || blockList.blockConfirmKind !== "block") {
-      Check.fail("chat.block did not open the block confirmation: open " + blockList.blockConfirmOpen + ", kind " + blockList.blockConfirmKind);
+    if (!blockList.blockConfirmOpen || blockList.blockConfirmKind !== "block" || blockList.blockConfirmTitle !== "Spammer") {
+      Check.fail("chat.block did not open the block confirmation naming the chat: open " + blockList.blockConfirmOpen
+        + ", kind " + blockList.blockConfirmKind + ", title " + blockList.blockConfirmTitle);
       return;
     }
 
@@ -1295,8 +1296,9 @@ ShellRoot {
     }
 
     blockList.run("chat.reportSpam");
-    if (!blockList.blockConfirmOpen || blockList.blockConfirmKind !== "spam") {
-      Check.fail("chat.reportSpam did not open the spam confirmation: open " + blockList.blockConfirmOpen + ", kind " + blockList.blockConfirmKind);
+    if (!blockList.blockConfirmOpen || blockList.blockConfirmKind !== "spam" || blockList.blockConfirmTitle !== "Spammer") {
+      Check.fail("chat.reportSpam did not open the spam confirmation naming the chat: open " + blockList.blockConfirmOpen
+        + ", kind " + blockList.blockConfirmKind + ", title " + blockList.blockConfirmTitle);
       return;
     }
 

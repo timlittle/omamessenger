@@ -11,6 +11,9 @@ ChoiceDialog {
 
   // kind is "block" or "spam", deciding the title and description shown.
   property string kind: "block"
+  // conversationTitle names the chat this acts on, which can differ
+  // from the chat open on screen.
+  property string conversationTitle: ""
 
   // confirmed blocks the contact, or reports it as spam, depending on
   // kind.
@@ -20,7 +23,7 @@ ChoiceDialog {
 
   objectName: "blockConfirm"
   titleObjectName: "blockQuestion"
-  title: root.kind === "spam" ? "Report this contact as spam?" : "Block this contact?"
+  title: root.kind === "spam" ? "Report " + root.conversationTitle + " as spam?" : "Block " + root.conversationTitle + "?"
   description: root.kind === "spam"
     ? "They will be blocked and the chat removed from your list."
     : "You will no longer receive messages from them."

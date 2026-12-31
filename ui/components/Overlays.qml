@@ -207,6 +207,7 @@ Item {
   BlockConfirm {
     open: root.listController?.blockConfirmOpen ?? false
     kind: root.listController?.blockConfirmKind ?? "block"
+    conversationTitle: root.listController?.blockConfirmTitle ?? ""
     routeKey: root.routeKey
     onConfirmed: root.listController.confirmBlock()
     onCancelled: root.listController.cancelBlock()
