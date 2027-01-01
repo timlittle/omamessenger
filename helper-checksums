@@ -8,5 +8,5 @@
 # for the new version until that follow-up pin lands.
 #
 # sha256  oma-messenger-service-<version>-linux-<arch>
-86be5e63a873c25df6ea17dde03ac92b65d749aa1f8e450f0acb6d7de7698593  oma-messenger-service-0.3.10-linux-amd64
-0e833aed100595c4bf5f52ea65a30774459ef7229946bedbbaa434e648e79b4e  oma-messenger-service-0.3.10-linux-arm64
+e7f8a93d8ee258243fb3f10632b34bc777233766d6aca9ece00083362f463699  oma-messenger-service-0.3.11-linux-amd64
+12a908e480417a14313da15e1bef5c41f572a5bb3acf566b5c6cc6d96fdcb917  oma-messenger-service-0.3.11-linux-arm64
