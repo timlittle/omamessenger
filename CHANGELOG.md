@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.3.11](https://github.com/timlittle/omamessenger/compare/v0.3.10...v0.3.11) (2026-12-31)
+
+
+### Bug Fixes
+
+* **scheduled:** send the latest version of a due scheduled message ([ed928c8](https://github.com/timlittle/omamessenger/commit/ed928c8b77f2e71924d3808bdf8fae8c7f8b3911))
+* **store:** clear old reply quotes on every service ([028bc68](https://github.com/timlittle/omamessenger/commit/028bc682c86eac53885e48d7824f1fe50c740363))
+* **transcode:** refuse unexpected boxes in a converted video ([029194a](https://github.com/timlittle/omamessenger/commit/029194ae8617f2775e11b0d0b9ddeb7f6d7c7fd7))
+* **ui:** ask before opening a link in right-to-left text ([5456ccf](https://github.com/timlittle/omamessenger/commit/5456ccf2b3d595d12156edc19a0bc9400c83566e))
+* **ui:** name the chat in the block and report-spam question ([583a60c](https://github.com/timlittle/omamessenger/commit/583a60c594b79e56346bb7962acf3a73e8edff88))
+* **ui:** show sender names in a group chat restored on reopen ([9e80f9c](https://github.com/timlittle/omamessenger/commit/9e80f9c2adcf932bc3c8a86676c6b658573d703f))
+* **whatsapp:** clear old reply quotes on the user's own replies too ([b3f28a2](https://github.com/timlittle/omamessenger/commit/b3f28a2e1e813ede2db35513223ad5edb2d1046b))
+* **whatsapp:** clear reply quotes older releases matched by id alone ([18bb243](https://github.com/timlittle/omamessenger/commit/18bb24387c25d312ada33e0f06b5203db5d9c401))
+* **whatsapp:** credit a reply quote only to the author WhatsApp names ([c4eafe3](https://github.com/timlittle/omamessenger/commit/c4eafe3639b543a55861e7fb5901d61cb647f700))
+* **whatsapp:** keep no author on an unchecked quote and jump only to its checked author ([9c2dcb5](https://github.com/timlittle/omamessenger/commit/9c2dcb53cb3c5e1f32f915f5779c9f939ef7b72a))
+
 ## [0.3.10](https://github.com/timlittle/omamessenger/compare/v0.3.9...v0.3.10) (2026-12-22)
 
 
